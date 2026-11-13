@@ -17,3 +17,6 @@ spike/raw/
 .DS_Store
 Thumbs.db
 ~$*.docx
+
+# 本地工具配置
+.claude/
