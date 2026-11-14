@@ -52,8 +52,11 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `ALLOW_DEMO_SESSIONS` | `false` | live 模式下是否允许 `demoMode=true` 的会话（这类会话拿到演示数据） |
 | `DATABASE_PATH` | `data/kanshan.db` | SQLite 文件路径；测试使用 `:memory:` |
 | `SESSION_TTL_MINUTES` / `SESSION_RENEW_GRACE_HOURS` | `120` / `24` | 会话有效期；过期后仍可凭旧 token 续期（继承任务归属）的宽限期 |
+| `TRUSTED_PROXIES` | 空 | 可信反向代理的 IP 或 CIDR，逗号分隔；为空时忽略转发头并按直接连接的 IP 限流 |
 | `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
 | `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
+
+生产部署在反向代理之后时，只把实际代理的地址或受控网段填入 `TRUSTED_PROXIES`，例如 `127.0.0.1,::1`。代理必须清理或正确追加客户端转发头，并限制后端只能从受信任的代理访问；不要信任可由普通客户端访问的共享网络。没有可信代理时留空即可。
 
 密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头；异常只记录类型、错误码、上游分类和**核验过的**调用栈帧（`core/log.ts` 的 `safeError`），**不记录异常消息**，因为消息里可能有上游请求内容、用户问题或密钥。调用栈先按 `name: message` 精确切掉头部，剩余每行都必须符合 V8 栈帧格式，否则整段不输出（多行消息无法伪造栈帧混进日志）。有测试保证密钥、会话 token 和用户问题不出现在任何响应或日志中。
 

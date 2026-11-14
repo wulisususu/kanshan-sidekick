@@ -3,6 +3,7 @@
  * 密钥用 Secret 包装，toString / JSON 序列化都不会泄露原值；日志、响应、错误信息中只能出现 "[configured]"。
  */
 import { existsSync } from 'node:fs';
+import { isIP } from 'node:net';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -57,6 +58,8 @@ export interface AppConfig {
   /** 会话过期后仍可凭旧 token 续期（继承任务归属）的时长。 */
   sessionRenewGraceHours: number;
   rateLimitPerMinute: number;
+  /** 明确可信的反向代理 IP 或 CIDR；空数组表示忽略所有代理转发头。 */
+  trustedProxies: string[];
   sseKeepAliveMs: number;
   /** 任务结束后事件日志保留时长；超过后 Last-Event-ID 续传返回 409 EVENT_CURSOR_EXPIRED。 */
   taskEventRetentionMinutes: number;
@@ -154,6 +157,26 @@ function validTimeZone(tz: string): boolean {
   }
 }
 
+function trustedProxies(env: Env): string[] {
+  const value = env.TRUSTED_PROXIES?.trim();
+  if (!value) return [];
+  return value.split(',').map((item) => {
+    const entry = item.trim();
+    const parts = entry.split('/');
+    const family = isIP(parts[0] ?? '');
+    const prefix = parts[1];
+    const maxPrefix = family === 4 ? 32 : 128;
+    if (
+      !family ||
+      parts.length > 2 ||
+      (prefix !== undefined && (!/^[1-9]\d*$/.test(prefix) || Number(prefix) > maxPrefix))
+    ) {
+      throw new ConfigError('TRUSTED_PROXIES 必须是逗号分隔的可信代理 IP 或 CIDR，不能使用全网');
+    }
+    return entry;
+  });
+}
+
 export function loadConfig(env: Env = process.env): AppConfig {
   const nodeEnv = str(env, 'NODE_ENV', 'development');
   if (!['development', 'test', 'production'].includes(nodeEnv)) throw new ConfigError('NODE_ENV 必须是 development、test 或 production');
@@ -177,6 +200,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     sessionTtlMinutes: int(env, 'SESSION_TTL_MINUTES', 120, 5, 24 * 60),
     sessionRenewGraceHours: int(env, 'SESSION_RENEW_GRACE_HOURS', 24, 1, 24 * 30),
     rateLimitPerMinute: int(env, 'RATE_LIMIT_PER_MINUTE', 120, 1),
+    trustedProxies: trustedProxies(env),
     sseKeepAliveMs: int(env, 'SSE_KEEPALIVE_MS', 15_000, 10),
     taskEventRetentionMinutes: int(env, 'TASK_EVENT_RETENTION_MINUTES', 30, 1),
     taskRetentionHours: int(env, 'TASK_RETENTION_HOURS', 24, 1),

@@ -23,6 +23,15 @@ describe('配置管理', () => {
     expect(() => loadConfig({ ALLOW_DEMO_SESSIONS: 'maybe' })).toThrow(/ALLOW_DEMO_SESSIONS/);
   });
 
+  it('可信代理只接受明确的 IP 或网段，不接受通配、全网或错误掩码', () => {
+    expect(loadConfig({}).trustedProxies).toEqual([]);
+    expect(loadConfig({ TRUSTED_PROXIES: '127.0.0.1, 10.1.0.0/16, ::1, 2001:db8::/32' }).trustedProxies)
+      .toEqual(['127.0.0.1', '10.1.0.0/16', '::1', '2001:db8::/32']);
+    for (const bad of ['*', 'true', '0.0.0.0/0', '::/0', '10.0.0.1/33', '2001:db8::/129', 'not-an-ip', '127.0.0.1,,::1']) {
+      expect(() => loadConfig({ TRUSTED_PROXIES: bad }), bad).toThrow(/TRUSTED_PROXIES/);
+    }
+  });
+
   it('生产环境禁止以 mock 模式启动', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/mock/);
     expect(loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live' }).mode).toBe('live');

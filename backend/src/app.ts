@@ -62,7 +62,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     },
     genReqId: (req) => requestIdFrom(req.headers['x-request-id'], newRequestId),
     requestIdHeader: false,
-    trustProxy: config.env === 'production',
+    trustProxy: config.trustedProxies.length ? config.trustedProxies : false,
     bodyLimit: 64 * 1024,
     routerOptions: { ignoreTrailingSlash: true },
   });

@@ -105,6 +105,32 @@ describe('统一错误包装（规范 2.2）', () => {
   });
 });
 
+describe('可信代理与限流', () => {
+  it('生产环境默认不信任客户端伪造的转发 IP', async () => {
+    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', RATE_LIMIT_PER_MINUTE: '1' });
+    const request = (ip: string) => app.inject({
+      method: 'GET', url: '/api/v1/health', remoteAddress: '203.0.113.10', headers: { 'x-forwarded-for': ip },
+    });
+    expect((await request('198.51.100.1')).statusCode).toBe(200);
+    expect((await request('198.51.100.2')).statusCode).toBe(429);
+  });
+
+  it('仅来自明确配置的可信代理时使用转发 IP', async () => {
+    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', RATE_LIMIT_PER_MINUTE: '1', TRUSTED_PROXIES: '127.0.0.1, ::1' });
+    const request = (remoteAddress: string, ip: string) => app.inject({
+      method: 'GET', url: '/api/v1/health', remoteAddress, headers: { 'x-forwarded-for': ip },
+    });
+    expect((await request('127.0.0.1', '198.51.100.1')).statusCode).toBe(200);
+    expect((await request('127.0.0.1', '198.51.100.2')).statusCode).toBe(200);
+    expect((await request('127.0.0.1', '198.51.100.1')).statusCode).toBe(429);
+    // 代理附加了实际客户端地址时，客户端提供的左侧伪造地址不能改变限流身份。
+    expect((await request('127.0.0.1', '192.0.2.1, 198.51.100.10')).statusCode).toBe(200);
+    expect((await request('127.0.0.1', '192.0.2.2, 198.51.100.10')).statusCode).toBe(429);
+    expect((await request('203.0.113.10', '198.51.100.3')).statusCode).toBe(200);
+    expect((await request('203.0.113.10', '198.51.100.4')).statusCode).toBe(429);
+  });
+});
+
 describe('匿名会话（API-01）', () => {
   it('签发不可预测的 token，功能开关如实反映 mock 能力', async () => {
     app = await makeApp();
