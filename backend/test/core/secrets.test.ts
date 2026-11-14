@@ -101,4 +101,58 @@ describe('safeError 调用栈核验', () => {
     expect(frames.length).toBeGreaterThan(0);
     expect(frames.every((f) => f.startsWith('at '))).toBe(true);
   });
+
+  // 以下栈帧取自 Windows 上 Node 24 的真实输出（ESM 为 file:///C:/…，CJS 为 C:\…），另加 UNC 与含空格 / 中文的用户目录。
+  const withStack = (header: string, frames: string[]) => {
+    const err = new Error(header.replace(/^Error: /, ''));
+    err.stack = [header, ...frames.map((f) => `    ${f}`)].join('\n');
+    return err;
+  };
+
+  it('Windows 路径的正常调用栈被保留', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const frames = [
+      'at inner (file:///C:/Users/Administrator/AppData/Local/Temp/probe/probe.mjs:1:43)',
+      'at async Promise.all (index 0)',
+      'at async file:///D:/kanshan-sidekick/backend/src/app.ts:3:7',
+      'at Array.map (<anonymous>)',
+      'at Object.openSync (node:fs:560:18)',
+      'at Object.<anonymous> (C:\\Users\\Administrator\\AppData\\Local\\Temp\\probe\\probe.cjs:1:20)',
+      'at Module.executeUserEntryPoint [as runMain] (node:internal/modules/run_main:154:5)',
+      'at D:\\kanshan-sidekick\\backend\\dist\\index.js:10:5',
+    ];
+    expect(safeError(withStack('Error: boom', frames)).frames).toEqual(frames);
+    const moreFrames = [
+      'at run (\\\\fileserver\\share\\kanshan\\x.js:2:9)',
+      'at C:\\Users\\张 三\\My Projects\\kanshan-sidekick\\backend\\x.js:4:1',
+      'at load (file:///C:/Users/%E5%BC%A0%20%E4%B8%89/kanshan/x.mjs:5:6)',
+    ];
+    expect(safeError(withStack('Error: boom', moreFrames)).frames).toEqual(moreFrames);
+  });
+
+  it('Windows 形式的伪造行仍会让整段调用栈被丢弃', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const secret = 'sk-win-WWWWXXXXYYYYZZZZ';
+    for (const bad of [
+      `at leak (C:\\tmp\\${secret}:token=abc.js:1:1)`, // 路径中带冒号
+      `at leak (C:\\tmp\\"${secret}".js:1:1)`, // 引号
+      `at leak (C:tmp\\${secret}.js:1:1)`, // 不是绝对路径
+      `at leak (file://C:/${secret}.js:1:1)`, // file URL 少一个斜杠
+      `C:\\tmp\\${secret}.js:1:1`, // 没有 at
+    ]) {
+      const err = withStack('Error: boom', ['at ok (C:\\app\\x.js:1:1)', bad]);
+      expect(safeError(err).frames, bad).toBeUndefined();
+    }
+  });
+
+  it('当前平台上真实抛出的异常（含 async 栈）保留调用栈', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const inner = async () => {
+      await null;
+      throw new Error('real');
+    };
+    const err = await inner().catch((e: Error) => e);
+    const frames = safeError(err).frames ?? [];
+    expect(frames.length, String(err.stack)).toBeGreaterThan(0);
+  });
 });

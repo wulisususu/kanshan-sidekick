@@ -8,7 +8,10 @@
  * 续期（跨会话恢复任务）：POST /sessions 时在 Authorization 中携带上一个会话 token。
  * - 条件：同一 deviceId、未吊销、过期后仍在宽限期内 → 新会话继承 ownerKey，并记录 renewed_from；
  * - **旧 token 在新会话首次被使用时才吊销**：续期响应丢失时，客户端用旧 token 重试仍能拿到继承归属的新会话，
- *   之前那个从未使用过的继任会话随之作废（同一时刻只有一个有效继任者）；
+ *   之前从这个 token 续出、从未使用过的整棵继任子树随之作废（同一时刻只有一条有效继任链）；
+ * - 续期可以连续发生（A → B → C，B 未使用就又续成 C）。某个会话**首次被使用**时，同一归属下除它自己和它的后代
+ *   以外的会话全部吊销：整条祖先链（B、A）和其他未使用的分支都失效，更早的凭据不能再续期或访问任务；
+ *   它自己的未使用后代保留，以便续期响应丢失后仍可安全重试；
  * - 携带的 token 不满足条件 → 401 AUTH_REQUIRED（reason=renewal_rejected），明确告诉客户端旧任务无法恢复，
  *   而不是悄悄发一个新归属的会话；客户端应丢弃旧 token、不带 Authorization 重新领取，并把旧任务视为结果未知。
  * - 不携带 Authorization：签发全新归属。知道别人的 deviceId 和 taskId 也无法访问其任务。
@@ -52,6 +55,13 @@ export const renewalRejected = () =>
     details: [{ field: 'authorization', reason: 'renewal_rejected' }],
   });
 
+/** 递归 CTE：从某个 token_hash（第一个绑定参数）续出的全部后代会话。 */
+const DESCENDANTS = `descendants(h) AS (
+  SELECT token_hash FROM sessions WHERE renewed_from = ?
+  UNION
+  SELECT s.token_hash FROM sessions s JOIN descendants d ON s.renewed_from = d.h
+)`;
+
 export class SessionStore {
   constructor(
     private readonly db: Db,
@@ -74,10 +84,11 @@ export class SessionStore {
         if (!prev || prev.revoked_at !== null || prev.device_id !== req.deviceId || prev.expires_at + this.renewGraceMs <= now) throw renewalRejected();
         ownerKey = prev.owner_key;
         renewedFrom = prev.token_hash;
-        // 重试续期：作废之前签发但从未使用过的继任会话，保证只有一个有效继任者。
+        // 重试续期：作废之前从它续出的整棵继任子树（含 B 未使用又续出的 C 等），保证只有一条有效继任链。
+        // prev 未被吊销，说明它的后代都还没被使用过（否则 prev 已在后代首次使用时被吊销）。
         this.db
-          .prepare('UPDATE sessions SET revoked_at = ? WHERE renewed_from = ? AND used_at IS NULL AND revoked_at IS NULL')
-          .run(now, renewedFrom);
+          .prepare(`WITH RECURSIVE ${DESCENDANTS} UPDATE sessions SET revoked_at = ? WHERE revoked_at IS NULL AND token_hash IN (SELECT h FROM descendants)`)
+          .run(renewedFrom, now);
       }
       const token = newToken();
       const session: AppSession = {
@@ -99,7 +110,10 @@ export class SessionStore {
     });
   }
 
-  /** 校验 token。续期得到的会话首次被使用时，吊销前一个会话和其他未使用的继任会话（完成轮换）。 */
+  /**
+   * 校验 token。会话首次被使用时完成轮换：吊销同一归属下除自己和自己后代以外的所有会话
+   * （整条祖先链 + 其他未使用分支）。自己的未使用后代保留，供续期响应丢失后重试。
+   */
   verify(token: string): AppSession | null {
     const now = this.clock.now();
     const hash = sha256(token);
@@ -109,10 +123,13 @@ export class SessionStore {
       transaction(this.db, () => {
         this.db.prepare('UPDATE sessions SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').run(now, hash);
         if (row.renewed_from) {
-          this.db.prepare('UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL').run(now, row.renewed_from);
           this.db
-            .prepare('UPDATE sessions SET revoked_at = ? WHERE renewed_from = ? AND token_hash <> ? AND used_at IS NULL AND revoked_at IS NULL')
-            .run(now, row.renewed_from, hash);
+            .prepare(
+              `WITH RECURSIVE ${DESCENDANTS}
+               UPDATE sessions SET revoked_at = ?
+               WHERE owner_key = ? AND token_hash <> ? AND revoked_at IS NULL AND token_hash NOT IN (SELECT h FROM descendants)`,
+            )
+            .run(hash, now, row.owner_key, hash);
         }
       });
     }

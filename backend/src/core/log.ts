@@ -6,6 +6,8 @@
  * 1. V8 的 stack 以 `${name}: ${message}` 开头，先按当前 name / message 精确切掉这段头部；
  *    对不上（message 被改过、自定义 stack 等）就整段放弃，不输出任何帧；
  * 2. 剩余每一行都必须严格符合 V8 栈帧格式，且位置是绝对路径 / file:// / node: 内部模块；任何一行不符合也整段放弃。
+ *    绝对路径同时覆盖 POSIX（/opt/app/x.js）和 Windows（C:\app\x.js、file:///C:/app/x.js、\\server\share\x.js），
+ *    路径中允许空格、中文等非 ASCII 字母（Windows 用户目录常见），但不允许冒号、引号、括号等其他符号。
  */
 import { AppError, UpstreamError } from './errors.js';
 
@@ -19,10 +21,19 @@ export interface SafeErrorLog {
 }
 
 const MAX_FRAMES = 8;
-// 例：at fn (/opt/app/dist/x.js:12:34) | at new Promise (<anonymous>) | at async Promise.all (index 0) | at /opt/app/x.js:1:2 | at node:internal/foo:1:2
-const LOCATION = String.raw`(?:file:\/\/)?\/[A-Za-z0-9_@.\/+-]{1,300}:\d{1,7}:\d{1,7}|node:[A-Za-z0-9_\/.-]{1,120}:\d{1,7}:\d{1,7}`;
+// 例：at fn (/opt/app/dist/x.js:12:34) | at new Promise (<anonymous>) | at async Promise.all (index 0) | at /opt/app/x.js:1:2
+//     at node:internal/foo:1:2 | at fn (C:\app\x.js:1:2) | at async file:///C:/app/x.js:3:7 | at fn (\\server\share\x.js:1:2)
+const SEG = String.raw`[\p{L}\p{N}_@.+~% \-]`; // 路径片段字符（不含分隔符）
+const POS = String.raw`:\d{1,7}:\d{1,7}`;
+const LOCATION = [
+  String.raw`(?:file:\/\/)?\/(?:${SEG}|\/){1,300}${POS}`, // POSIX 绝对路径 / file:///opt/...
+  String.raw`file:\/\/\/[A-Za-z]:\/(?:${SEG}|\/){1,300}${POS}`, // file:///C:/...
+  String.raw`[A-Za-z]:\\(?:${SEG}|[\\\/]){1,300}${POS}`, // C:\...
+  String.raw`\\\\(?:${SEG}|\\){1,300}${POS}`, // \\server\share\...
+  String.raw`node:[A-Za-z0-9_\/.\-]{1,120}${POS}`,
+].join('|');
 const SPECIAL = String.raw`<anonymous>|native|index \d{1,4}`;
-const FRAME = new RegExp(String.raw`^at (?:(?:async |new )?[A-Za-z0-9_$.<>\[\] ]{1,120} \((?:${LOCATION}|${SPECIAL})\)|(?:async )?(?:${LOCATION}))$`);
+const FRAME = new RegExp(String.raw`^at (?:(?:async |new )?[A-Za-z0-9_$.<>\[\] ]{1,120} \((?:${LOCATION}|${SPECIAL})\)|(?:async )?(?:${LOCATION}))$`, 'u');
 
 function headerCandidates(err: Error): string[] {
   const names = new Set([err.name, err.constructor?.name, 'Error'].filter((n): n is string => typeof n === 'string'));

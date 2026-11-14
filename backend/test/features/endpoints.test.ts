@@ -396,6 +396,55 @@ describe('通用任务（API-10/12）', () => {
     expect((await get(lost, `/tasks/${taskId}`)).statusCode).toBe(401);
   });
 
+  it('连续续期 A→B→C（B 未使用）：C 首次使用后整条旧链失效，A、B 都不能再续期或访问任务', async () => {
+    const clock = new FakeClock();
+    app = await makeApp({ SESSION_TTL_MINUTES: '5' }, { clock });
+    const a = await newSession(app);
+    const taskId = (await post(a, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data.taskId;
+    const b = sessionFrom(a.deviceId, await renew(a.deviceId, a.token));
+    const c = sessionFrom(a.deviceId, await renew(a.deviceId, b.token)); // B 还没用于业务请求就又续期
+    expect((await get(c, `/tasks/${taskId}`)).statusCode).toBe(200);
+
+    for (const old of [a, b]) {
+      expect((await get(old, `/tasks/${taskId}`)).statusCode).toBe(401);
+      const r = await renew(a.deviceId, old.token);
+      expect(r.statusCode).toBe(401);
+      expect(r.json().error.details).toEqual([{ field: 'authorization', reason: 'renewal_rejected' }]);
+    }
+    expect((await get(c, `/tasks/${taskId}`)).statusCode).toBe(200);
+    clock.advance(6 * 60_000); // C 过期后，仍只有 C 能续期
+    expect((await renew(a.deviceId, a.token)).statusCode).toBe(401);
+    expect((await renew(a.deviceId, c.token)).statusCode).toBe(200);
+  });
+
+  it('连续续期的响应丢失：从链上任一未失效 token 重试，都会作废它下面整棵未使用的继任子树', async () => {
+    app = await makeApp();
+    const a = await newSession(app);
+    const taskId = (await post(a, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data.taskId;
+    const b = sessionFrom(a.deviceId, await renew(a.deviceId, a.token));
+    const c = sessionFrom(a.deviceId, await renew(a.deviceId, b.token)); // B→C 的响应丢失，客户端仍持有 B
+    const c2 = sessionFrom(a.deviceId, await renew(a.deviceId, b.token));
+    expect((await get(c, `/tasks/${taskId}`)).statusCode).toBe(401); // 作废了 B 之前的未使用继任者
+    // 客户端还可能退回到 A 重试（例如 B 也没保存成功）：A 下面的整棵子树 B、C2 一起作废
+    const d = sessionFrom(a.deviceId, await renew(a.deviceId, a.token));
+    expect((await get(c2, `/tasks/${taskId}`)).statusCode).toBe(401);
+    expect((await renew(a.deviceId, b.token)).statusCode).toBe(401);
+    expect((await get(d, `/tasks/${taskId}`)).statusCode).toBe(200);
+    expect((await get(a, `/tasks/${taskId}`)).statusCode).toBe(401);
+  });
+
+  it('首次使用中间节点 B 时保留它的未使用后代 C：C 的续期响应丢失也能继续用', async () => {
+    app = await makeApp();
+    const a = await newSession(app);
+    const taskId = (await post(a, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data.taskId;
+    const b = sessionFrom(a.deviceId, await renew(a.deviceId, a.token));
+    const c = sessionFrom(a.deviceId, await renew(a.deviceId, b.token));
+    expect((await get(b, `/tasks/${taskId}`)).statusCode).toBe(200); // B 首次使用 → A 失效
+    expect((await get(a, `/tasks/${taskId}`)).statusCode).toBe(401);
+    expect((await get(c, `/tasks/${taskId}`)).statusCode).toBe(200); // C 首次使用 → B 失效
+    expect((await get(b, `/tasks/${taskId}`)).statusCode).toBe(401);
+  });
+
   it('无法续期时明确返回 401 renewal_rejected：其他设备、超出宽限期、未知或格式错误的 token', async () => {
     const clock = new FakeClock();
     app = await makeApp({ SESSION_TTL_MINUTES: '5', SESSION_RENEW_GRACE_HOURS: '1' }, { clock });
