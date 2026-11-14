@@ -67,8 +67,12 @@ export const coreMigrations: Migration[] = [
         demo INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
         expires_at INTEGER NOT NULL,
-        revoked_at INTEGER
+        revoked_at INTEGER,
+        -- 续期链：前一个会话的 token 摘要；本会话首次被使用时才吊销前一个会话（响应丢失可安全重试）。
+        renewed_from TEXT,
+        used_at INTEGER
       );
+      CREATE INDEX sessions_renewed_from ON sessions(renewed_from);
       CREATE INDEX sessions_expires ON sessions(expires_at);
       CREATE INDEX sessions_owner ON sessions(owner_key);
 
@@ -115,6 +119,7 @@ export const coreMigrations: Migration[] = [
       CREATE TABLE conversations (
         conversation_id TEXT PRIMARY KEY,
         owner_key TEXT NOT NULL,
+        data_mode TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );

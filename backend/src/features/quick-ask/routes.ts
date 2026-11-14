@@ -38,7 +38,7 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return withIdempotency(req, reply, 'ask', () => {
-      const conversationId = conversations.resolve(req.body.conversationId, session.ownerKey);
+      const conversationId = conversations.resolve(req.body.conversationId, session.ownerKey, mode);
       const input: AskTaskInput = { question, conversationId, sourceContext: req.body.sourceContext ?? 'panel' };
       const snap = app.tasks.create<AskTaskInput>({
         kind: 'ask',

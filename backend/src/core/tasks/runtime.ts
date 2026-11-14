@@ -112,6 +112,10 @@ export class TaskRuntime {
         if (controller.signal.aborted) return;
         this.append(taskId, type, data);
       },
+      markEvidenceComplete: () => {
+        if (controller.signal.aborted) return;
+        this.db.prepare('UPDATE tasks SET evidence_complete = 1 WHERE task_id = ? AND finished_at IS NULL').run(taskId);
+      },
       now: () => this.clock.now(),
       sleep: (ms) =>
         new Promise<boolean>((resolve) => {
@@ -167,16 +171,10 @@ export class TaskRuntime {
       const snapshot = applyEvent(JSON.parse(row.snapshot_json) as TaskSnapshot, event);
       const now = this.clock.now();
       const terminal = TERMINAL_EVENTS.has(type);
-      // 检索完成：所有检索角度都已返回（completed ≥ total）。之后才允许深入分析复用证据。
-      let evidenceComplete = row.evidence_complete;
-      if (type === 'search.progress') {
-        const p = data as TaskEventPayloads['search.progress'];
-        if (p.total > 0 && p.completed >= p.total) evidenceComplete = 1;
-      }
       this.db.prepare('INSERT INTO task_events (task_id, seq, type, occurred_at, data_json) VALUES (?, ?, ?, ?, ?)').run(taskId, seq, type, occurredAt, JSON.stringify(data));
       this.db
-        .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, evidence_complete = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
-        .run(seq, snapshot.status, JSON.stringify(snapshot), evidenceComplete, now, terminal ? now : null, taskId);
+        .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
+        .run(seq, snapshot.status, JSON.stringify(snapshot), now, terminal ? now : null, taskId);
       return event;
     });
     if (!stored) return null;

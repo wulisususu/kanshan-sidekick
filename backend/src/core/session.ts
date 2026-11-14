@@ -3,10 +3,15 @@
  *
  * 归属模型：
  * - deviceId 是客户端自报的，只用于体验与软额度，**不是身份凭证**；
- * - 每个会话带一个服务端随机生成的 ownerKey，任务、追问会话、幂等记录都归属 ownerKey；
- * - 跨会话恢复（会话过期、应用重启）：客户端在 POST /sessions 时用 Authorization 携带上一个会话 token。
- *   该 token 在续期宽限期内、属于同一 deviceId、且未被吊销时，新会话继承 ownerKey，旧 token 立即吊销（轮换）。
- *   拿不出旧 token 的请求只会得到全新的 ownerKey，知道别人的 deviceId 和 taskId 也无法访问其任务。
+ * - 每个会话带一个服务端随机生成、不下发的 ownerKey，任务、追问会话、幂等记录都归属 ownerKey。
+ *
+ * 续期（跨会话恢复任务）：POST /sessions 时在 Authorization 中携带上一个会话 token。
+ * - 条件：同一 deviceId、未吊销、过期后仍在宽限期内 → 新会话继承 ownerKey，并记录 renewed_from；
+ * - **旧 token 在新会话首次被使用时才吊销**：续期响应丢失时，客户端用旧 token 重试仍能拿到继承归属的新会话，
+ *   之前那个从未使用过的继任会话随之作废（同一时刻只有一个有效继任者）；
+ * - 携带的 token 不满足条件 → 401 AUTH_REQUIRED（reason=renewal_rejected），明确告诉客户端旧任务无法恢复，
+ *   而不是悄悄发一个新归属的会话；客户端应丢弃旧 token、不带 Authorization 重新领取，并把旧任务视为结果未知。
+ * - 不携带 Authorization：签发全新归属。知道别人的 deviceId 和 taskId 也无法访问其任务。
  */
 import type { FastifyRequest } from 'fastify';
 import type { Db } from './db.js';
@@ -28,6 +33,7 @@ export interface AppSession {
 }
 
 interface SessionRow {
+  token_hash: string;
   session_id: string;
   owner_key: string;
   device_id: string;
@@ -36,7 +42,15 @@ interface SessionRow {
   demo: number;
   expires_at: number;
   revoked_at: number | null;
+  renewed_from: string | null;
+  used_at: number | null;
 }
+
+export const renewalRejected = () =>
+  new AppError('AUTH_REQUIRED', {
+    message: '无法续期：上一个会话已失效，原有任务无法恢复，请不带旧凭据重新连接',
+    details: [{ field: 'authorization', reason: 'renewal_rejected' }],
+  });
 
 export class SessionStore {
   constructor(
@@ -48,21 +62,23 @@ export class SessionStore {
   ) {}
 
   /**
-   * 创建会话。previousToken 可选：满足续期条件时继承其 ownerKey 并吊销它；否则签发新 ownerKey。
-   * 返回 renewed 便于记录，不影响响应结构。
+   * 创建会话。previousToken 为 null 时签发新归属；否则按续期规则继承归属，不满足条件抛 renewal_rejected。
    */
   create(req: SessionRequest, demo: boolean, previousToken: string | null = null): { token: string; session: AppSession; renewed: boolean } {
     const now = this.clock.now();
     return transaction(this.db, () => {
       let ownerKey: string | null = null;
-      if (previousToken) {
-        const prev = this.row(previousToken);
-        if (prev && prev.revoked_at === null && prev.device_id === req.deviceId && prev.expires_at + this.renewGraceMs > now) {
-          ownerKey = prev.owner_key;
-          this.db.prepare('UPDATE sessions SET revoked_at = ? WHERE token_hash = ?').run(now, sha256(previousToken));
-        }
+      let renewedFrom: string | null = null;
+      if (previousToken !== null) {
+        const prev = this.row(sha256(previousToken));
+        if (!prev || prev.revoked_at !== null || prev.device_id !== req.deviceId || prev.expires_at + this.renewGraceMs <= now) throw renewalRejected();
+        ownerKey = prev.owner_key;
+        renewedFrom = prev.token_hash;
+        // 重试续期：作废之前签发但从未使用过的继任会话，保证只有一个有效继任者。
+        this.db
+          .prepare('UPDATE sessions SET revoked_at = ? WHERE renewed_from = ? AND used_at IS NULL AND revoked_at IS NULL')
+          .run(now, renewedFrom);
       }
-      const renewed = ownerKey !== null;
       const token = newToken();
       const session: AppSession = {
         sessionId: newId('ses'),
@@ -75,16 +91,31 @@ export class SessionStore {
       };
       this.db
         .prepare(
-          'INSERT INTO sessions (token_hash, session_id, owner_key, device_id, platform, app_version, demo, created_at, expires_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          `INSERT INTO sessions (token_hash, session_id, owner_key, device_id, platform, app_version, demo, created_at, expires_at, renewed_from)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, demo ? 1 : 0, now, session.expiresAt);
-      return { token, session, renewed };
+        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, demo ? 1 : 0, now, session.expiresAt, renewedFrom);
+      return { token, session, renewed: renewedFrom !== null };
     });
   }
 
+  /** 校验 token。续期得到的会话首次被使用时，吊销前一个会话和其他未使用的继任会话（完成轮换）。 */
   verify(token: string): AppSession | null {
-    const row = this.row(token);
-    if (!row || row.revoked_at !== null || row.expires_at <= this.clock.now()) return null;
+    const now = this.clock.now();
+    const hash = sha256(token);
+    const row = this.row(hash);
+    if (!row || row.revoked_at !== null || row.expires_at <= now) return null;
+    if (row.used_at === null) {
+      transaction(this.db, () => {
+        this.db.prepare('UPDATE sessions SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').run(now, hash);
+        if (row.renewed_from) {
+          this.db.prepare('UPDATE sessions SET revoked_at = ? WHERE token_hash = ? AND revoked_at IS NULL').run(now, row.renewed_from);
+          this.db
+            .prepare('UPDATE sessions SET revoked_at = ? WHERE renewed_from = ? AND token_hash <> ? AND used_at IS NULL AND revoked_at IS NULL')
+            .run(now, row.renewed_from, hash);
+        }
+      });
+    }
     return {
       sessionId: row.session_id,
       ownerKey: row.owner_key,
@@ -101,10 +132,8 @@ export class SessionStore {
     return Number(this.db.prepare('DELETE FROM sessions WHERE expires_at + ? <= ?').run(this.renewGraceMs, this.clock.now()).changes);
   }
 
-  private row(token: string): SessionRow | undefined {
-    return this.db
-      .prepare('SELECT session_id, owner_key, device_id, platform, app_version, demo, expires_at, revoked_at FROM sessions WHERE token_hash = ?')
-      .get(sha256(token)) as SessionRow | undefined;
+  private row(hash: string): SessionRow | undefined {
+    return this.db.prepare('SELECT * FROM sessions WHERE token_hash = ?').get(hash) as SessionRow | undefined;
   }
 }
 

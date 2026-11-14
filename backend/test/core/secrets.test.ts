@@ -1,6 +1,6 @@
 /** 密钥只在后端环境变量中：不得出现在任何响应或日志里（规范 0.7、§10 验收）。 */
 import { Writable } from 'node:stream';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { makeApp, newSession } from '../helpers.js';
 
@@ -72,4 +72,33 @@ it('引擎或路由抛出含敏感信息的异常时，日志只记录脱敏字�
   expect(logs).toContain('"upstreamKind":"unavailable"');
   expect(logs).not.toContain(secret);
   expect(logs).not.toContain(question);
+});
+
+describe('safeError 调用栈核验', () => {
+  it('多行异常消息里伪造的栈帧行不会被当成调用栈输出', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const secret = 'sk-multiline-MMMMNNNNOOOOPPPP';
+    const err = new Error(`upstream failed\n    at /tmp/${secret}/x.js:1:1\n    at leak (${'/opt/' + secret}.js:2:2)`);
+    const out = JSON.stringify(safeError(err));
+    expect(out).not.toContain(secret);
+    expect(safeError(err).frames?.length).toBeGreaterThan(0);
+  });
+
+  it('message 在生成 stack 之后被改写：头部对不上就整段放弃', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const err = new Error('original');
+    void err.stack;
+    err.message = 'changed';
+    expect(safeError(err).frames).toBeUndefined();
+    const custom = new Error('x');
+    custom.stack = `Error: x\n    at fake (/opt/sk-custom-QQQQRRRRSSSSTTTT:1:1)\nnot a frame sk-custom-QQQQRRRRSSSSTTTT`;
+    expect(JSON.stringify(safeError(custom))).not.toContain('sk-custom');
+  });
+
+  it('普通异常保留核验过的调用栈帧，便于排查', async () => {
+    const { safeError } = await import('../../src/core/log.js');
+    const frames = safeError(new TypeError('boom')).frames ?? [];
+    expect(frames.length).toBeGreaterThan(0);
+    expect(frames.every((f) => f.startsWith('at '))).toBe(true);
+  });
 });

@@ -2,8 +2,9 @@
 
 ## 2026-11-14 — V1.0.1（队长批准，PR #2 评审）
 - `SessionRequest.platform` 增加 `linux`，仅用于开发与测试环境；桌面端在 Linux 开发机上发送 `linux`。
-- `POST /sessions` 的 `security` 改为可选 bearer：携带上一个会话 token 可续期并继承任务归属，旧 token 吊销。
+- `POST /sessions` 的 `security` 改为可选 bearer：携带上一个会话 token 可续期并继承任务归属。旧 token 在新会话首次使用时才吊销，续期响应丢失可用旧 token 安全重试；无法续期返回 401（`details.reason=renewal_rejected`），不悄悄签发新归属。
 - 明确 `deviceId` 不是身份凭证：任务、追问会话和幂等记录按服务端签发的归属判断，不按 `deviceId`。
+- 深入分析只复用证据完整（引擎显式标记）且数据模式一致的父任务；演示追问会话不能在真实模式下继续。
 - 字段与响应结构不变；不携带旧 token 的客户端行为与 V1.0 相同（只是不能跨会话恢复任务）。
 
 ## 2026-11-14 — KANS-API-001 V1.0 machine-readable baseline

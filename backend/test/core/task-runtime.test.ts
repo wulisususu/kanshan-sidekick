@@ -163,21 +163,32 @@ describe('TaskRuntime', () => {
     expect(rt.snapshot(snap.taskId, 'dev').snapshot.status).toBe('failed');
   });
 
-  it('search.progress 达到 total 才记为检索完整；中途取消保持不完整', async () => {
+  it('证据完整只由引擎显式标记：进度到 100% 不算；标记必须在终态之前', async () => {
     const rt = runtime();
-    const full = ask(rt, async (ctx) => {
-      ctx.emit('search.progress', { completed: 1, total: 2 });
+    const progressOnly = ask(rt, async (ctx) => {
       ctx.emit('search.progress', { completed: 2, total: 2 });
+      ctx.emit('decision.evidence', { items: [] });
     });
-    await until(() => !rt.isRunning(full.taskId));
-    expect(rt.meta(full.taskId, 'dev').evidenceComplete).toBe(true);
-    const partial = ask(rt, async (ctx) => {
-      ctx.emit('search.progress', { completed: 1, total: 3 });
+    await until(() => !rt.isRunning(progressOnly.taskId));
+    expect(rt.meta(progressOnly.taskId, 'dev').evidenceComplete).toBe(false);
+
+    const marked = ask(rt, async (ctx) => {
+      ctx.emit('decision.evidence', { items: [] });
+      ctx.markEvidenceComplete();
+    });
+    await until(() => !rt.isRunning(marked.taskId));
+    expect(rt.meta(marked.taskId, 'dev').evidenceComplete).toBe(true);
+
+    let markAfterCancel: (() => void) | null = null;
+    const cancelled = ask(rt, async (ctx) => {
+      ctx.emit('search.progress', { completed: 3, total: 3 });
+      markAfterCancel = () => ctx.markEvidenceComplete();
       await ctx.sleep(10_000);
     });
-    await until(() => rt.eventsAfter(partial.taskId, 0).length === 1);
-    rt.cancel(partial.taskId, 'dev');
-    expect(rt.meta(partial.taskId, 'dev').evidenceComplete).toBe(false);
+    await until(() => rt.eventsAfter(cancelled.taskId, 0).length === 1);
+    rt.cancel(cancelled.taskId, 'dev');
+    markAfterCancel!();
+    expect(rt.meta(cancelled.taskId, 'dev').evidenceComplete).toBe(false);
   });
 
   it('清理不会删除仍在运行（长时间没有事件）的任务', async () => {

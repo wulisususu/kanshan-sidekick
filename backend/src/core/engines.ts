@@ -41,7 +41,7 @@ export interface DecisionTaskInput {
 export interface DecisionEnginePort {
   /** API-07：生成 2–3 个可编辑检索角度（不发起深度分析）。 */
   plan(input: { question: string; sourceContext: DecisionSourceContext; sourceRef: SourceRef | null }, signal?: AbortSignal): Promise<SearchAngle[]>;
-  /** API-08：检索 → 先推证据 → 分析 → 校验 → 报告。 */
+  /** API-08：检索 → 先推证据 → 分析 → 校验 → 报告。推完最后一批 decision.evidence 后必须调用 ctx.markEvidenceComplete()。 */
   run(ctx: TaskContext<DecisionTaskInput>): Promise<void>;
   /** API-09：复用父任务证据做深入分析，不新增知乎调用。 */
   deepen(ctx: TaskContext<DecisionTaskInput>, parent: { evidence: unknown[] }): Promise<void>;
@@ -55,7 +55,16 @@ export function mockAskEngine(mock: MockData, profile: MockProfile, timeScale: n
 export function mockDecisionEngine(mock: MockData, profile: MockProfile, timeScale: number): DecisionEnginePort {
   return {
     plan: async ({ question }) => mock.angles(question),
-    run: (ctx) => scriptEngine<DecisionTaskInput>(mock.decisionScript(ctx.input.question, ctx.input.depth, profile, false), timeScale)(ctx),
+    run: (ctx) => {
+      const script = mock.decisionScript(ctx.input.question, ctx.input.depth, profile, false);
+      // 脚本中最后一批证据写入后才算证据集完整（最后一条 search.progress 早于最后一批证据）。
+      const lastEvidence = script.map((e) => e.type).lastIndexOf('decision.evidence');
+      return scriptEngine<DecisionTaskInput>(script, timeScale, {
+        afterEmit: (i, c) => {
+          if (i === lastEvidence) c.markEvidenceComplete();
+        },
+      })(ctx);
+    },
     deepen: (ctx) => scriptEngine<DecisionTaskInput>(mock.decisionScript(ctx.input.question, ctx.input.depth, profile, true), timeScale)(ctx),
   };
 }

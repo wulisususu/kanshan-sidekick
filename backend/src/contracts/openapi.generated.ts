@@ -17,7 +17,10 @@ export interface paths {
          * 创建短期匿名应用会话
          * @description 首次连接使用；deviceId 仅用于体验和软额度辅助，不是身份凭证，也不能据此访问任务。知乎 OAuth 默认关闭。
          *     续期（可选）：在 Authorization 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在服务端宽限期内），
-         *     新会话继承其任务与追问会话的归属，旧 token 随即吊销；不携带或不满足条件时签发全新归属，不能恢复旧任务。
+         *     新会话继承其任务与追问会话的归属。旧 token 在新会话首次被使用时才吊销，因此续期响应丢失时可用旧 token 安全重试
+         *     （之前未使用的继任会话随之作废）。携带的 token 无法续期时返回 401 AUTH_REQUIRED，
+         *     details 为 [{field: authorization, reason: renewal_rejected}]：客户端应丢弃旧 token、不带 Authorization 重新领取，
+         *     并把旧任务视为结果未知。不携带 Authorization 时签发全新归属。
          */
         post: operations["createSession"];
         delete?: never;
@@ -762,6 +765,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

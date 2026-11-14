@@ -4,7 +4,7 @@
  */
 import { iso } from '../http.js';
 import type { TaskEventType } from '../types.js';
-import type { TaskEngine } from './types.js';
+import type { TaskContext, TaskEngine } from './types.js';
 
 export interface ScriptedEvent {
   at: number;
@@ -12,16 +12,22 @@ export interface ScriptedEvent {
   data: unknown;
 }
 
-export function scriptEngine<I>(script: ScriptedEvent[], timeScale: number): TaskEngine<I> {
+export interface ScriptHooks<I> {
+  /** 每个事件发出后同步调用（与 emit 之间没有可被取消打断的间隙）。 */
+  afterEmit?(index: number, ctx: TaskContext<I>): void;
+}
+
+export function scriptEngine<I>(script: ScriptedEvent[], timeScale: number, hooks: ScriptHooks<I> = {}): TaskEngine<I> {
   return async (ctx) => {
     const start = ctx.now();
-    for (const step of script) {
+    for (const [index, step] of script.entries()) {
       const due = start + step.at * timeScale;
       const wait = due - ctx.now();
       if (wait > 0 && !(await ctx.sleep(wait))) return;
       if (ctx.signal.aborted) return;
       const data = step.type === 'task.done' ? { ...(step.data as object), finishedAt: iso(ctx.now()) } : step.data;
       ctx.emit(step.type, data as never);
+      hooks.afterEmit?.(index, ctx);
     }
   };
 }

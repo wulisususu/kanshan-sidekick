@@ -276,6 +276,22 @@ describe('帮我拿主意（API-07/08/09）', () => {
     expect(deep.json().error.code).toBe('EVIDENCE_UNAVAILABLE');
   });
 
+  it('深入分析：最后一条进度到 100% 但最后一批证据未写入时取消 → 409', async () => {
+    app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '1' });
+    const s = await newSession(app);
+    const parent = await decide(s);
+    // 共享脚本：search.progress 3/3 在 1800ms，最后一批 decision.evidence 在 2000ms
+    for (let i = 0; i < 400; i++) {
+      const done = app.tasks.eventsAfter(parent, 0).some((e) => e.type === 'search.progress' && (e.data as { completed: number }).completed === 3);
+      if (done) break;
+      await new Promise((r) => setTimeout(r, 5));
+    }
+    expect((await post(s, `/tasks/${parent}/cancel`, {})).json().data.status).toBe('cancelled');
+    const evidenceBatches = app.tasks.eventsAfter(parent, 0).filter((e) => e.type === 'decision.evidence').length;
+    expect(evidenceBatches).toBe(2);
+    expect((await post(s, `/decision/${parent}/deepen`, { depth: 'full' })).statusCode).toBe(409);
+  });
+
   it('深入分析：原任务完成后复用证据（新 taskId + parentTaskId）；进行中 / 无证据 / 随手问 → 409；不存在 → 404', async () => {
     app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '0.05' });
     const s = await newSession(app);
@@ -322,7 +338,19 @@ describe('通用任务（API-10/12）', () => {
     expect((await get(victim, `/tasks/${created.taskId}`)).json().data.status).not.toBe('cancelled');
   });
 
-  it('携带上一个会话 token 续期：继承任务归属，旧 token 吊销；他人 token / 其他设备 / 超出宽限期都不能继承', async () => {
+  const renew = (deviceId: string, token: string | null, raw?: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      headers: raw !== undefined ? { authorization: raw } : token ? { authorization: `Bearer ${token}` } : {},
+      payload: { deviceId, appVersion: '0.1.0', platform: 'windows' },
+    });
+  const sessionFrom = (deviceId: string, res: { json(): any }): TestSession => {
+    const token = res.json().data.sessionToken as string;
+    return { token, deviceId, auth: { authorization: `Bearer ${token}` } };
+  };
+
+  it('续期：携带上一个 token 继承任务归属；新会话首次使用后旧 token 才吊销', async () => {
     const clock = new FakeClock();
     app = await makeApp({ SESSION_TTL_MINUTES: '5', SESSION_RENEW_GRACE_HOURS: '1' }, { clock });
     const s1 = await newSession(app);
@@ -330,20 +358,48 @@ describe('通用任务（API-10/12）', () => {
     clock.advance(10 * 60_000); // s1 已过期，但仍在 1 小时宽限期内
     expect((await get(s1, `/tasks/${taskId}`)).statusCode).toBe(401);
 
-    // 其他设备拿着这个 token 也不能继承
-    const wrongDevice = await newSession(app, { headers: s1.auth });
-    expect((await get(wrongDevice, `/tasks/${taskId}`)).statusCode).toBe(404);
-
-    const s2 = await newSession(app, { deviceId: s1.deviceId, headers: s1.auth });
+    const r = await renew(s1.deviceId, s1.token);
+    expect(r.statusCode).toBe(200);
+    const s2 = sessionFrom(s1.deviceId, r);
     expect((await get(s2, `/tasks/${taskId}`)).statusCode).toBe(200);
-    // 旧 token 已被轮换，不能再用来续期第二次
-    const replay = await newSession(app, { deviceId: s1.deviceId, headers: s1.auth });
-    expect((await get(replay, `/tasks/${taskId}`)).statusCode).toBe(404);
+    // s2 已被使用 → s1 被吊销，不能再续期第二次（明确 401，而不是悄悄换新归属）
+    const again = await renew(s1.deviceId, s1.token);
+    expect(again.statusCode).toBe(401);
+    expect(again.json().error.details).toEqual([{ field: 'authorization', reason: 'renewal_rejected' }]);
+  });
 
-    // 超出宽限期后不能继承
+  it('续期响应丢失：用旧 token 重试仍继承归属，之前未使用的继任会话作废', async () => {
+    const clock = new FakeClock();
+    app = await makeApp({ SESSION_TTL_MINUTES: '5' }, { clock });
+    const s1 = await newSession(app);
+    const taskId = (await post(s1, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data.taskId;
+    clock.advance(6 * 60_000);
+    const lost = sessionFrom(s1.deviceId, await renew(s1.deviceId, s1.token)); // 服务端已处理，但客户端没收到
+    const retry = await renew(s1.deviceId, s1.token);
+    expect(retry.statusCode).toBe(200);
+    const s2 = sessionFrom(s1.deviceId, retry);
+    expect((await get(s2, `/tasks/${taskId}`)).statusCode).toBe(200);
+    expect((await get(lost, `/tasks/${taskId}`)).statusCode).toBe(401);
+  });
+
+  it('无法续期时明确返回 401 renewal_rejected：其他设备、超出宽限期、未知或格式错误的 token', async () => {
+    const clock = new FakeClock();
+    app = await makeApp({ SESSION_TTL_MINUTES: '5', SESSION_RENEW_GRACE_HOURS: '1' }, { clock });
+    const s1 = await newSession(app);
+    for (const res of [
+      await renew(crypto.randomUUID(), s1.token),
+      await renew(s1.deviceId, 'unknown-token-0000000000000000'),
+      await renew(s1.deviceId, null, 'Basic abc'),
+    ]) {
+      expect(res.statusCode).toBe(401);
+      expect(res.json().error.details).toEqual([{ field: 'authorization', reason: 'renewal_rejected' }]);
+      expectContract(app, res);
+    }
+    // 其他设备的失败尝试不影响本设备续期
     clock.advance(2 * 3600_000);
-    const late = await newSession(app, { deviceId: s1.deviceId, headers: s2.auth });
-    expect((await get(late, `/tasks/${taskId}`)).statusCode).toBe(404);
+    expect((await renew(s1.deviceId, s1.token)).statusCode).toBe(401);
+    // 不带 Authorization 始终可以领取全新会话
+    expect((await renew(s1.deviceId, null)).statusCode).toBe(200);
   });
 
   it('取消返回 CancelResult；重复取消幂等', async () => {
@@ -355,5 +411,58 @@ describe('通用任务（API-10/12）', () => {
     expect(a.json().data.status).toBe('cancelled');
     const b = await app.inject({ method: 'POST', url: `/api/v1/tasks/${taskId}/cancel`, headers: s.auth });
     expect(b.json().data).toEqual(a.json().data);
+  });
+});
+
+describe('跨数据模式隔离', () => {
+  it('演示会话产生的证据 / 追问会话不能被续期后的真实会话复用', async () => {
+    const { mockDecisionEngine, mockAskEngine } = await import('../../src/core/engines.js');
+    let liveDeepenCalled = false;
+    let mockData!: FastifyInstance['mock'];
+    const profile = () => mockData.profile('default');
+    app = await makeApp(
+      { KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' },
+      {
+        liveEngines: {
+          decision: {
+            plan: async ({ question }) => mockData.angles(question),
+            run: (ctx) => mockDecisionEngine(mockData, profile(), 0.01).run(ctx),
+            deepen: async () => {
+              liveDeepenCalled = true;
+            },
+          },
+          ask: { run: (ctx, hooks) => mockAskEngine(mockData, profile(), 0.01).run(ctx, hooks) },
+        },
+      },
+    );
+    mockData = app.mock;
+    const demo = await newSession(app, { demoMode: true });
+    const angles = [
+      { angleId: 'a1', query: '角度一' },
+      { angleId: 'a2', query: '角度二' },
+    ];
+    const created = await post(demo, '/decision', { question: '演示问题', planId: 'p', angles, depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null });
+    expect(created.json().meta.dataMode).toBe('mock');
+    const parent = created.json().data.taskId;
+    await waitForTask(app, demo, parent, (t) => t.status === 'succeeded');
+    const conv = (await post(demo, '/ask', { question: '演示里的问题', conversationId: null })).json().data.conversationId;
+
+    const renewed = await app.inject({
+      method: 'POST',
+      url: '/api/v1/sessions',
+      headers: demo.auth,
+      payload: { deviceId: demo.deviceId, appVersion: '0.1.0', platform: 'windows', demoMode: false },
+    });
+    expect(renewed.statusCode).toBe(200);
+    const live: TestSession = { token: renewed.json().data.sessionToken, deviceId: demo.deviceId, auth: { authorization: `Bearer ${renewed.json().data.sessionToken}` } };
+    // 同一归属仍能读到原任务（快照如实标 mock）
+    expect((await get(live, `/tasks/${parent}`)).json().meta.dataMode).toBe('mock');
+    const deep = await post(live, `/decision/${parent}/deepen`, { depth: 'full' });
+    expect(deep.statusCode).toBe(409);
+    expect(deep.json().error.code).toBe('EVIDENCE_UNAVAILABLE');
+    expect(liveDeepenCalled).toBe(false);
+    const follow = await post(live, '/ask', { question: '真实模式下追问', conversationId: conv });
+    expect(follow.statusCode).toBe(400);
+    expect(follow.json().error.details).toContainEqual({ field: 'conversationId', reason: 'not_found' });
   });
 });

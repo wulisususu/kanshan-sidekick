@@ -55,7 +55,7 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
 | `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
 
-密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头；异常只记录类型、错误码、上游分类和调用栈帧（`core/log.ts` 的 `safeError`），**不记录异常消息**，因为消息里可能有上游请求内容、用户问题或密钥。有测试保证密钥、会话 token 和用户问题不出现在任何响应或日志中。
+密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头；异常只记录类型、错误码、上游分类和**核验过的**调用栈帧（`core/log.ts` 的 `safeError`），**不记录异常消息**，因为消息里可能有上游请求内容、用户问题或密钥。调用栈先按 `name: message` 精确切掉头部，剩余每行都必须符合 V8 栈帧格式，否则整段不输出（多行消息无法伪造栈帧混进日志）。有测试保证密钥、会话 token 和用户问题不出现在任何响应或日志中。
 
 ## 目录与负责人
 
@@ -106,8 +106,8 @@ backend/src/
 - 事件按 `seq` 写入 SQLite，事件 ID 格式为 `{taskId}:{seq}`。重连时带上 `Last-Event-ID` 可以续传。任务结束超过 `TASK_EVENT_RETENTION_MINUTES` 后事件日志会被清理，此时续传返回 `409 EVENT_CURSOR_EXPIRED`，客户端应改为查询快照。
 - 任务结束超过 `TASK_RETENTION_HOURS` 后会被删除，查询返回 `404 TASK_NOT_FOUND`（客户端应视为「结果未知」，不是失败）。
 - **归属**：`deviceId` 是客户端自报的，不是身份凭证。每个会话有一个服务端随机生成、不下发的 `ownerKey`，任务、追问会话、幂等记录都属于它；不属于本归属的任务一律返回 404。
-- **跨会话恢复**：`POST /sessions` 时在 `Authorization` 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在 `SESSION_RENEW_GRACE_HOURS` 内），新会话继承 `ownerKey`，旧 token 立即吊销。拿不出旧 token 时只会得到新归属，知道别人的 deviceId 和 taskId 也无法访问其任务。
-- **深入分析**只复用检索完整的证据集：收到所有角度的 `search.progress`（completed ≥ total）才算完整，检索中途取消或失败的任务返回 409。
+- **跨会话恢复**：`POST /sessions` 时在 `Authorization` 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在 `SESSION_RENEW_GRACE_HOURS` 内），新会话继承 `ownerKey`。旧 token 在新会话**首次被使用时**才吊销，所以续期响应丢失时可以用旧 token 安全重试（之前未使用的继任会话随之作废）。携带的 token 无法续期时返回 `401`（`details.reason=renewal_rejected`），不会悄悄换成新归属。不带 token 只会得到新归属，知道别人的 deviceId 和 taskId 也无法访问其任务。
+- **深入分析**只复用证据完整、且数据模式一致的父任务。「完整」由决策引擎在写完最后一批 `decision.evidence` 后调用 `ctx.markEvidenceComplete()` 显式标记，**不按 `search.progress` 的数字推断**（进度可能先于最后一批证据）。演示任务的证据不能进入真实分析，演示追问会话也不能在真实模式下继续。
 - 创建后在引擎启动前就被取消的任务，引擎不会启动；清理只删除已结束的任务。
 - 进程重启时，仍在运行的任务会被标记为 `failed`，`retryable=true`，原因如实写明「服务重启，任务已中断」。
 - 心跳是注释帧 `: keep-alive`，默认每 15 秒一次。发出终态事件后服务器会主动结束响应。

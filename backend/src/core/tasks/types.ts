@@ -18,6 +18,11 @@ export interface TaskContext<I = unknown> {
   /** 用户取消或任务进入终态时中止；所有上游调用都必须传入它。 */
   readonly signal: AbortSignal;
   emit<T extends TaskEventType>(type: T, data: TaskEventPayloads[T]): void;
+  /**
+   * 证据集已全部写入（决策引擎在推送最后一批 decision.evidence 之后调用）。
+   * 只有标记过的任务才能被深入分析复用；不能用 search.progress 的数字推断（进度可能先于最后一批证据）。
+   */
+  markEvidenceComplete(): void;
   now(): number;
   /** 可被取消打断的等待；被打断时 resolve(false)。 */
   sleep(ms: number): Promise<boolean>;
@@ -36,7 +41,7 @@ export interface CreateTaskOptions<I> {
   engine: TaskEngine<I>;
   parentTaskId?: string | null;
   conversationId?: string | null;
-  /** 深入分析继承父任务的完整证据集时为 true；普通任务由 search.progress 判定。 */
+  /** 深入分析继承父任务的完整证据集时为 true；普通任务由引擎调用 ctx.markEvidenceComplete() 标记。 */
   evidenceComplete?: boolean;
 }
 

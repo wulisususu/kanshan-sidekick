@@ -94,6 +94,8 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
       const parentMeta = app.tasks.meta(req.params.taskId, session.ownerKey);
       const { snapshot: parent } = app.tasks.snapshot(req.params.taskId, session.ownerKey);
       if (parentMeta.kind !== 'decision') throw new AppError('EVIDENCE_UNAVAILABLE', { message: '只有决策任务可以深入分析' });
+      // 证据的数据模式必须与本次一致：演示证据不能进入真实分析，真实证据也不能被标成演示结果。
+      if (parentMeta.dataMode !== dataModeOf(req)) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务的证据来自不同的数据模式，需要重新搜索' });
       if (app.tasks.isRunning(parentMeta.taskId)) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务还在检索，证据尚不完整' });
       // 只复用检索已完成的完整证据集：检索中途取消 / 失败的任务即使有部分证据也不能复用。
       if (!parentMeta.evidenceComplete || parent.evidence.length === 0) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务的检索没有完成，需要重新搜索' });

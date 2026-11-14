@@ -52,7 +52,7 @@ export class HttpApiClient implements ApiClient {
       return { ok: true, data: this.session, meta: { requestId: 'cached', dataMode: 'live', servedAt: new Date().toISOString() } };
     }
     if (!this.pendingSession) {
-      this.pendingSession = this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false, false, this.lastToken).finally(() => {
+      this.pendingSession = this.requestSession().finally(() => {
         this.pendingSession = null;
       });
     }
@@ -60,6 +60,21 @@ export class HttpApiClient implements ApiClient {
     if (r.ok) {
       this.session = r.data;
       this.lastToken = r.data.sessionToken;
+    }
+    return r;
+  }
+
+  /**
+   * 领取会话：有上一个 token 时先尝试续期（继承任务归属，响应丢失可安全重试）。
+   * 服务端明确拒绝续期（401 renewal_rejected）时丢弃旧 token，不带 Authorization 重新领取；
+   * 旧任务随后查询会得到 404，按“结果未知”处理。
+   */
+  private async requestSession(): Promise<ApiResult<SessionData>> {
+    const previous = this.lastToken;
+    const r = await this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false, false, previous);
+    if (!r.ok && previous && r.error.code === 'AUTH_REQUIRED') {
+      this.lastToken = null;
+      return this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false);
     }
     return r;
   }
