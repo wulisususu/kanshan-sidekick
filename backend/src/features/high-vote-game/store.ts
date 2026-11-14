@@ -20,7 +20,7 @@ export class PackStore {
   ) {}
 
   latest(): StoredPack | null {
-    const row = this.db.prepare('SELECT pack_id, generated_at, captured_at, questions_json FROM game_packs ORDER BY created_at DESC LIMIT 1').get() as
+    const row = this.db.prepare('SELECT pack_id, generated_at, captured_at, questions_json FROM game_packs ORDER BY created_at DESC, rowid DESC LIMIT 1').get() as
       | { pack_id: string; generated_at: string; captured_at: string; questions_json: string }
       | undefined;
     if (!row) return null;
@@ -31,6 +31,16 @@ export class PackStore {
     this.db
       .prepare('INSERT INTO game_packs (pack_id, generated_at, captured_at, questions_json, created_at) VALUES (?, ?, ?, ?, ?)')
       .run(pack.packId, pack.generatedAt, pack.capturedAt, JSON.stringify(pack.questions), this.clock.now());
+  }
+
+  /** 只保留最近 keep 个题包（按写入顺序），返回删除的数量。 */
+  prune(keep: number): number {
+    const k = Math.max(1, Math.floor(keep));
+    return Number(
+      this.db
+        .prepare('DELETE FROM game_packs WHERE pack_id NOT IN (SELECT pack_id FROM game_packs ORDER BY created_at DESC, rowid DESC LIMIT ?)')
+        .run(k).changes,
+    );
   }
 }
 

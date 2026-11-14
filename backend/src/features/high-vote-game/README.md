@@ -4,15 +4,23 @@
 
 | 文件 | 说明 |
 |---|---|
-| `routes.ts` | 已完成：校验 limit（1–50，默认 20）；Mock 读共享题包；live 只读 `PackStore` 最新题包（`dataMode=cache`），**GET 绝不调用知乎** |
-| `store.ts` | `PackStore.latest()/save()`、`toGamePack()`（只返回 `qualityStatus=valid`、按 limit 裁剪） |
-| `migrations.ts` | `game_packs` 表；新增字段请追加新迁移 |
-| `builder.ts` | **`buildQuestionPack()` 待实现**，步骤写在文件注释里；每日调度由队长接入 |
+| `routes.ts` | 校验 limit（1–50，默认 20）；Mock 读共享题包；live 只读 `PackStore` 最新题包（`dataMode=cache`），**GET 绝不调用知乎** |
+| `store.ts` | `PackStore.latest()/save()/prune()`、`toGamePack()`（只返回 `qualityStatus=valid`、按 limit 裁剪） |
+| `builder.ts` | `buildQuestionPack()`：选题 → 搜索 → URL 解析同题回答 → 校验 → 配对过滤 → `StoredPack` |
+| `classics.ts` | 经典问题候选清单（只是搜索词；精确匹配不上会被自动淘汰，上线前请运营核对） |
+| `migrations.ts` | `game_packs` 表 |
 
-## 待办（TODO B）
+每日调度在 `src/jobs/pack-refresh.ts`（队长）：没有题包或最新题包超过 24 小时就生成一次；新题包没有合格题时**保留旧题包**；只保留最近 7 个。手动生成：`npm run pack:build`。
 
-1. 实现 `buildQuestionPack()`：选题 → `zhihu_search` → URL 解析同题回答 → 3 倍与 ≥20 过滤 → 产出 `StoredPack`。
-2. 补齐 `test/features/teammate-todo.test.ts` 中「队友 B」的用例。
-3. 如需题包版本、淘汰率统计等字段，在 `migrations.ts` 追加迁移。
+## 口径（已实现）
+
+- **选题**：热榜问题（复用看山报缓存，只取 URL 里有问题 ID 的）最多占一半，其余用经典问题；按问题 ID / 标题去重。每题 `zhihu_search` ×1，先扣 `zhihuSearch` 额度。
+- **同题关系**：只用 `parseZhihuRef` 解析 `/question/{qid}/answer/{aid}`，`ContentID` 永不当 `answerId`；热榜问题按问题 ID 匹配，经典问题按标题精确匹配（只忽略“ - 知乎”、空白和句末标点）后取回答最多的问题 ID。
+- **淘汰**：URL 不可信、不是同题回答（文章、`/answer/` 无问题段）、缺赞同数、摘录不足 30 字、重复回答（同 ID 或摘录前 60 字相同）、差距不够。
+- **配对**：较高赞 ≥ 20 **且** ≥ 较低赞 × 3（含等号）；同题最多 3 条回答 → 最多 3 组，默认每个问题最多出 2 道；题目在问题之间交错排列。M0 实测数据（5 题 15 组）按此规则得到 10 组，与报告一致。
+- **题目**：A/B 顺序随机，`correctOptionId` 指向高赞；摘录去标签、截断到 280 字；保留作者（空为 `null`）、`authorHeadline`（实测字段 Headline）、`createTime`（实测字段 CreateTime）；`capturedAt` 为该题那次搜索的真实时间，题包 `capturedAt` 取最早一次，`generatedAt` 为生成完成时间。
+- **额度纪律**：本地额度耗尽、上游 30001 / 20001、未配置时立即停止整轮生成；其他单题错误跳过该题。生成报告（`BuildReport`）记录各类淘汰数，写入服务日志。
+
+测试：`test/features/high-vote-game.test.ts`、`test/features/teammate-todo.test.ts`（队友 B 部分）、`test/core/jobs-and-raw.test.ts`（本地真实响应）。
 
 不需要：计分 / 排行榜 HTTP 接口（成绩只存本地）。
