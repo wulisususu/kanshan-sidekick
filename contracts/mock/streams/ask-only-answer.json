@@ -1,0 +1,84 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 500,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "running"
+    }
+  },
+  {
+    "at": 1400,
+    "type": "ask.sources",
+    "data": {
+      "sources": [],
+      "sourceStatus": "failed"
+    }
+  },
+  {
+    "at": 2600,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "［示意］RAG（检索增强生成）是在回答前先从资料库里检索相关片段，"
+    }
+  },
+  {
+    "at": 3300,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "再把片段和问题一起交给模型生成答案；"
+    }
+  },
+  {
+    "at": 4000,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "微调则是用你的数据继续训练模型本身。\n\n"
+    }
+  },
+  {
+    "at": 4700,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "简单说：知识经常变化、需要给出处时更适合 RAG；"
+    }
+  },
+  {
+    "at": 5400,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "需要模型掌握固定的格式、语气或专门技能时更适合微调。"
+    }
+  },
+  {
+    "at": 6100,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "两者也可以结合使用。"
+    }
+  },
+  {
+    "at": 6800,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "completed"
+    }
+  },
+  {
+    "at": 6850,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": "2026-11-14T06:00:20Z"
+    }
+  }
+]

@@ -1,0 +1,855 @@
+{
+  "capturedAt": "2026-11-14T05:50:00Z",
+  "topics": [
+    {
+      "rank": 1,
+      "questionId": "700100",
+      "title": "［示意］为什么国内止痛药普遍使用布洛芬而不是阿司匹林？",
+      "url": "https://www.zhihu.com/question/700100",
+      "thumbnailUrl": null,
+      "summary": "［示意］从药理机制和不良反应两方面看，两者适用场景不同……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 2,
+      "questionId": "700101",
+      "title": "［示意］在图书馆看闲书而不是自习的人，是怎么想的？",
+      "url": "https://www.zhihu.com/question/700101",
+      "thumbnailUrl": null,
+      "summary": "［示意］有人觉得图书馆的安静本身就值得……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 3,
+      "questionId": "700102",
+      "title": "［示意］人一定要有一份“稳定”的工作才算好吗？",
+      "url": "https://www.zhihu.com/question/700102",
+      "thumbnailUrl": null,
+      "summary": null,
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 4,
+      "questionId": "700103",
+      "title": "［示意］高架上的风筝线为什么能割坏汽车？遇到该怎么办？",
+      "url": "https://www.zhihu.com/question/700103",
+      "thumbnailUrl": null,
+      "summary": "［示意］细线在高速下的切割力远超直觉……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 5,
+      "questionId": "700104",
+      "title": "［示意］早餐适合吃什么？",
+      "url": "https://www.zhihu.com/question/700104",
+      "thumbnailUrl": null,
+      "summary": null,
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 6,
+      "questionId": "700105",
+      "title": "［示意］大模型写的代码，团队里应该怎么评审？",
+      "url": "https://www.zhihu.com/question/700105",
+      "thumbnailUrl": null,
+      "summary": "［示意］多位工程师分享了评审清单和踩过的坑……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 7,
+      "questionId": "700106",
+      "title": "［示意］应届生第一份工作选大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/700106",
+      "thumbnailUrl": null,
+      "summary": "［示意］回答集中在成长速度、稳定性与家庭托底三个方面……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 8,
+      "questionId": "700107",
+      "title": "［示意］租房时有哪些容易被忽略的细节？",
+      "url": "https://www.zhihu.com/question/700107",
+      "thumbnailUrl": null,
+      "summary": "［示意］采光、噪音、水压和合同条款被反复提到……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 9,
+      "questionId": "700108",
+      "title": "［示意］新能源车冬天续航打折是怎么回事？",
+      "url": "https://www.zhihu.com/question/700108",
+      "thumbnailUrl": null,
+      "summary": "［示意］电池化学特性与热管理策略决定了衰减幅度……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 10,
+      "questionId": "700109",
+      "title": "［示意］如何看待越来越多年轻人选择回老家工作？",
+      "url": "https://www.zhihu.com/question/700109",
+      "thumbnailUrl": null,
+      "summary": null,
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 11,
+      "questionId": "700110",
+      "title": "［示意］手机芯片的“制程”到底意味着什么？",
+      "url": "https://www.zhihu.com/question/700110",
+      "thumbnailUrl": null,
+      "summary": "［示意］制程数字与实际性能并非一一对应……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "rank": 12,
+      "questionId": "700111",
+      "title": "［示意］养猫之前应该做哪些准备？",
+      "url": "https://www.zhihu.com/question/700111",
+      "thumbnailUrl": null,
+      "summary": "［示意］疫苗、绝育、预算与时间投入是高频建议……",
+      "fetchedAt": "2026-11-14T05:50:00Z"
+    }
+  ],
+  "gamePack": {
+    "packId": "pack_mock_20261114",
+    "generatedAt": "2026-11-14T05:00:00Z",
+    "capturedAt": "2026-11-14T04:58:00Z",
+    "questions": [
+      {
+        "id": "qg_001",
+        "gameType": "high-vote",
+        "questionId": "800101",
+        "stem": "［示意］在图书馆看闲书而不是自习的人，是怎么想的？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9900",
+            "authorName": "示例答主甲",
+            "authorHeadline": null,
+            "excerpt": "［示意］看闲书本身就是一种学习，只是没有考试。",
+            "sourceUrl": "https://www.zhihu.com/question/800101/answer/9900",
+            "voteUpCount": 1848,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9901",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］图书馆的安静让我更容易读进去。",
+            "sourceUrl": "https://www.zhihu.com/question/800101/answer/9901",
+            "voteUpCount": 34,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800101/answer/9900",
+          "https://www.zhihu.com/question/800101/answer/9901"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_002",
+        "gameType": "high-vote",
+        "questionId": "800102",
+        "stem": "［示意］为什么很多人工作后反而不爱看书了？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9902",
+            "authorName": "示例答主乙",
+            "authorHeadline": null,
+            "excerpt": "［示意］不是不爱看，是下班后的注意力被耗尽了。",
+            "sourceUrl": "https://www.zhihu.com/question/800102/answer/9902",
+            "voteUpCount": 2310,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9903",
+            "authorName": "示例答主丙",
+            "authorHeadline": null,
+            "excerpt": "［示意］因为工作本身就需要大量阅读。",
+            "sourceUrl": "https://www.zhihu.com/question/800102/answer/9903",
+            "voteUpCount": 120,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800102/answer/9902",
+          "https://www.zhihu.com/question/800102/answer/9903"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_003",
+        "gameType": "high-vote",
+        "questionId": "800103",
+        "stem": "［示意］第一次养猫最容易犯什么错？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9904",
+            "authorName": "示例答主丁",
+            "authorHeadline": null,
+            "excerpt": "［示意］以为猫不需要陪伴。",
+            "sourceUrl": "https://www.zhihu.com/question/800103/answer/9904",
+            "voteUpCount": 88,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9905",
+            "authorName": "示例答主戊",
+            "authorHeadline": null,
+            "excerpt": "［示意］没提前做好家里的防护网。",
+            "sourceUrl": "https://www.zhihu.com/question/800103/answer/9905",
+            "voteUpCount": 905,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800103/answer/9904",
+          "https://www.zhihu.com/question/800103/answer/9905"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_004",
+        "gameType": "high-vote",
+        "questionId": "800104",
+        "stem": "［示意］程序员如何避免“越写越不会写”？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9906",
+            "authorName": "示例答主己",
+            "authorHeadline": null,
+            "excerpt": "［示意］定期写不依赖框架的小项目。",
+            "sourceUrl": "https://www.zhihu.com/question/800104/answer/9906",
+            "voteUpCount": 640,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9907",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］把每次评审意见整理成自己的清单。",
+            "sourceUrl": "https://www.zhihu.com/question/800104/answer/9907",
+            "voteUpCount": 41,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800104/answer/9906",
+          "https://www.zhihu.com/question/800104/answer/9907"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_005",
+        "gameType": "high-vote",
+        "questionId": "800105",
+        "stem": "［示意］租房最该先看合同还是先看房？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9908",
+            "authorName": "示例答主庚",
+            "authorHeadline": null,
+            "excerpt": "［示意］先看房，再逐条读合同。",
+            "sourceUrl": "https://www.zhihu.com/question/800105/answer/9908",
+            "voteUpCount": 75,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9909",
+            "authorName": "示例答主辛",
+            "authorHeadline": null,
+            "excerpt": "［示意］先确认房东身份和产权，再谈别的。",
+            "sourceUrl": "https://www.zhihu.com/question/800105/answer/9909",
+            "voteUpCount": 1203,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800105/answer/9908",
+          "https://www.zhihu.com/question/800105/answer/9909"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_006",
+        "gameType": "high-vote",
+        "questionId": "800106",
+        "stem": "［示意］早起真的能提高效率吗？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9910",
+            "authorName": "示例答主壬",
+            "authorHeadline": null,
+            "excerpt": "［示意］关键是固定作息，不是几点起。",
+            "sourceUrl": "https://www.zhihu.com/question/800106/answer/9910",
+            "voteUpCount": 3420,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9911",
+            "authorName": "示例答主癸",
+            "authorHeadline": null,
+            "excerpt": "［示意］早上的大块时间确实更难被打断。",
+            "sourceUrl": "https://www.zhihu.com/question/800106/answer/9911",
+            "voteUpCount": 516,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800106/answer/9910",
+          "https://www.zhihu.com/question/800106/answer/9911"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_007",
+        "gameType": "high-vote",
+        "questionId": "800107",
+        "stem": "［示意］应届生怎么判断一家公司值不值得去？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9912",
+            "authorName": "示例答主子",
+            "authorHeadline": null,
+            "excerpt": "［示意］看带你的人，而不是看公司名气。",
+            "sourceUrl": "https://www.zhihu.com/question/800107/answer/9912",
+            "voteUpCount": 1980,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9913",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］看现金流和最近一年的人员变动。",
+            "sourceUrl": "https://www.zhihu.com/question/800107/answer/9913",
+            "voteUpCount": 260,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800107/answer/9912",
+          "https://www.zhihu.com/question/800107/answer/9913"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_008",
+        "gameType": "high-vote",
+        "questionId": "800108",
+        "stem": "［示意］为什么有人喜欢一个人旅行？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9914",
+            "authorName": "示例答主丑",
+            "authorHeadline": null,
+            "excerpt": "［示意］节奏完全由自己决定。",
+            "sourceUrl": "https://www.zhihu.com/question/800108/answer/9914",
+            "voteUpCount": 99,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9915",
+            "authorName": "示例答主寅",
+            "authorHeadline": null,
+            "excerpt": "［示意］一个人才会和当地人说更多话。",
+            "sourceUrl": "https://www.zhihu.com/question/800108/answer/9915",
+            "voteUpCount": 734,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800108/answer/9914",
+          "https://www.zhihu.com/question/800108/answer/9915"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_009",
+        "gameType": "high-vote",
+        "questionId": "800109",
+        "stem": "［示意］新手做饭最该先学什么？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9916",
+            "authorName": "示例答主卯",
+            "authorHeadline": null,
+            "excerpt": "［示意］先学会控制火候。",
+            "sourceUrl": "https://www.zhihu.com/question/800109/answer/9916",
+            "voteUpCount": 1520,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9917",
+            "authorName": "示例答主辰",
+            "authorHeadline": null,
+            "excerpt": "［示意］先学会三道常吃的家常菜。",
+            "sourceUrl": "https://www.zhihu.com/question/800109/answer/9917",
+            "voteUpCount": 330,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800109/answer/9916",
+          "https://www.zhihu.com/question/800109/answer/9917"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_010",
+        "gameType": "high-vote",
+        "questionId": "800110",
+        "stem": "［示意］怎样和父母聊自己的职业选择？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9918",
+            "authorName": "示例答主巳",
+            "authorHeadline": null,
+            "excerpt": "［示意］先讲清楚你打算怎么兜底。",
+            "sourceUrl": "https://www.zhihu.com/question/800110/answer/9918",
+            "voteUpCount": 2766,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9919",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］别指望一次聊完，分几次说。",
+            "sourceUrl": "https://www.zhihu.com/question/800110/answer/9919",
+            "voteUpCount": 410,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800110/answer/9918",
+          "https://www.zhihu.com/question/800110/answer/9919"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_011",
+        "gameType": "high-vote",
+        "questionId": "800111",
+        "stem": "［示意］电动车冬天要怎么保养电池？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9920",
+            "authorName": "示例答主午",
+            "authorHeadline": null,
+            "excerpt": "［示意］尽量停在室内或带保温的地方。",
+            "sourceUrl": "https://www.zhihu.com/question/800111/answer/9920",
+            "voteUpCount": 58,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9921",
+            "authorName": "示例答主未",
+            "authorHeadline": null,
+            "excerpt": "［示意］电量别长期低于两成。",
+            "sourceUrl": "https://www.zhihu.com/question/800111/answer/9921",
+            "voteUpCount": 640,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800111/answer/9920",
+          "https://www.zhihu.com/question/800111/answer/9921"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_012",
+        "gameType": "high-vote",
+        "questionId": "800112",
+        "stem": "［示意］读研和工作，哪个更能提升竞争力？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9922",
+            "authorName": "示例答主申",
+            "authorHeadline": null,
+            "excerpt": "［示意］取决于行业是否认学历。",
+            "sourceUrl": "https://www.zhihu.com/question/800112/answer/9922",
+            "voteUpCount": 1130,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9923",
+            "authorName": "示例答主酉",
+            "authorHeadline": null,
+            "excerpt": "［示意］先工作两年再决定，信息会多很多。",
+            "sourceUrl": "https://www.zhihu.com/question/800112/answer/9923",
+            "voteUpCount": 3880,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800112/answer/9922",
+          "https://www.zhihu.com/question/800112/answer/9923"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      }
+    ]
+  },
+  "evidence": [
+    {
+      "evidenceId": "E1",
+      "sourceType": "answer",
+      "questionId": "600100",
+      "answerId": "990100",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600100/answer/990100",
+      "excerpt": "［示意］大厂前两年学到的流程和协作方式，换到哪里都用得上；但要警惕只做边缘模块。",
+      "authorName": "示例答主甲",
+      "authorHeadline": "互联网从业者",
+      "authorBadgeText": null,
+      "voteUpCount": 1800,
+      "commentCount": 126,
+      "featuredComments": [
+        {
+          "authorName": "示例评论者",
+          "content": "［示意］同意，关键是别一直待在边缘组。",
+          "likeCount": 32
+        }
+      ],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E2",
+      "sourceType": "answer",
+      "questionId": "600101",
+      "answerId": "990101",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600101/answer/990101",
+      "excerpt": "［示意］创业公司一个人顶几个岗位，成长快，但要先看清公司还能活多久。",
+      "authorName": "示例答主乙",
+      "authorHeadline": null,
+      "authorBadgeText": null,
+      "voteUpCount": 293,
+      "commentCount": 41,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E3",
+      "sourceType": "answer",
+      "questionId": "600102",
+      "answerId": "990102",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600102/answer/990102",
+      "excerpt": "［示意］家里没有托底的话，第一份工作先选稳定收入，别把试错成本压在自己身上。",
+      "authorName": null,
+      "authorHeadline": null,
+      "authorBadgeText": null,
+      "voteUpCount": 46,
+      "commentCount": 9,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E4",
+      "sourceType": "answer",
+      "questionId": "600100",
+      "answerId": "990103",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600100/answer/990103",
+      "excerpt": "［示意］我们团队的应届生里，成长最快的是被扔进核心项目的那几个，跟公司大小关系不大。",
+      "authorName": "示例答主丙",
+      "authorHeadline": "前创业公司技术负责人",
+      "authorBadgeText": null,
+      "voteUpCount": 812,
+      "commentCount": 77,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E5",
+      "sourceType": "answer",
+      "questionId": "600101",
+      "answerId": "990104",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600101/answer/990104",
+      "excerpt": "［示意］大厂的螺丝钉也分位置，核心业务的螺丝钉和边缘业务的螺丝钉是两回事。",
+      "authorName": "示例答主丁",
+      "authorHeadline": null,
+      "authorBadgeText": null,
+      "voteUpCount": 1204,
+      "commentCount": 98,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E6",
+      "sourceType": "answer",
+      "questionId": "600102",
+      "answerId": "990105",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600102/answer/990105",
+      "excerpt": "［示意］简历上第一段经历的公司名，在之后几年的筛选里确实有分量，这是现实。",
+      "authorName": "示例答主戊",
+      "authorHeadline": "人力资源",
+      "authorBadgeText": null,
+      "voteUpCount": 655,
+      "commentCount": 132,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E7",
+      "sourceType": "answer",
+      "questionId": "600100",
+      "answerId": "990106",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600100/answer/990106",
+      "excerpt": "［示意］创业公司倒闭后我花了半年才找到下一份工作，期间心态很差。",
+      "authorName": "示例答主己",
+      "authorHeadline": null,
+      "authorBadgeText": null,
+      "voteUpCount": 389,
+      "commentCount": 64,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E8",
+      "sourceType": "answer",
+      "questionId": "600101",
+      "answerId": "990107",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600101/answer/990107",
+      "excerpt": "［示意］与其问大厂还是创业公司，不如先问自己三年后想具备什么能力。",
+      "authorName": "示例答主庚",
+      "authorHeadline": "职业规划咨询",
+      "authorBadgeText": null,
+      "voteUpCount": 921,
+      "commentCount": 55,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    },
+    {
+      "evidenceId": "E9",
+      "sourceType": "answer",
+      "questionId": "600102",
+      "answerId": "990108",
+      "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+      "url": "https://www.zhihu.com/question/600102/answer/990108",
+      "excerpt": "［示意］我去了大厂，第一年几乎在写文档和对齐，第二年才真正碰到代码核心。",
+      "authorName": "示例答主辛",
+      "authorHeadline": null,
+      "authorBadgeText": null,
+      "voteUpCount": 274,
+      "commentCount": 38,
+      "featuredComments": [],
+      "authorityLevel": null,
+      "createTime": "2026-10-02T08:00:00Z",
+      "editTime": null,
+      "capturedAt": "2026-11-14T05:59:00Z"
+    }
+  ],
+  "reportTemplate": {
+    "summary": "［示意］多数回答认为第一份工作的关键不是公司大小，而是能否接触核心业务、有人带；经济压力大时稳定收入的权重更高。",
+    "consensus": [
+      {
+        "text": "［示意］能否进入核心项目、有没有人带，比公司规模更影响成长速度。",
+        "evidenceIds": [
+          "E1",
+          "E4",
+          "E5"
+        ],
+        "confidence": "high"
+      },
+      {
+        "text": "［示意］第一段经历的公司名在之后几年的求职筛选中有实际分量。",
+        "evidenceIds": [
+          "E6",
+          "E1"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "disagreements": [
+      {
+        "topic": "［示意］试错成本由谁承担",
+        "sides": [
+          {
+            "label": "A",
+            "claim": {
+              "text": "［示意］年轻时试错成本低，创业公司成长更快。",
+              "evidenceIds": [
+                "E2",
+                "E4"
+              ],
+              "confidence": "medium"
+            }
+          },
+          {
+            "label": "B",
+            "claim": {
+              "text": "［示意］没有家庭托底时，失败的代价会持续很久。",
+              "evidenceIds": [
+                "E3",
+                "E7"
+              ],
+              "confidence": "medium"
+            }
+          }
+        ]
+      }
+    ],
+    "minorityViews": [
+      {
+        "text": "［示意］与其在两者间选，不如先明确三年后想具备的能力，再倒推选择。",
+        "evidenceIds": [
+          "E8"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "risks": [
+      {
+        "text": "［示意］大厂边缘岗位前一两年可能主要在写文档和对齐，接触不到核心。",
+        "evidenceIds": [
+          "E9",
+          "E5"
+        ],
+        "confidence": "medium"
+      },
+      {
+        "text": "［示意］创业公司倒闭后的空窗期对心态和简历都有影响。",
+        "evidenceIds": [
+          "E7"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "applicability": [
+      {
+        "text": "［示意］以上经验主要来自互联网行业，其他行业的参考价值有限。",
+        "evidenceIds": [
+          "E1",
+          "E2"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "limitations": [
+      "［示意］样本主要来自互联网从业者，其他行业回答较少。",
+      "［示意］摘录不是全文，个别观点可能被截断。"
+    ],
+    "evidenceRefs": [
+      "E1",
+      "E2",
+      "E3",
+      "E4",
+      "E5",
+      "E6",
+      "E7",
+      "E8",
+      "E9"
+    ]
+  },
+  "answerChunks": [
+    "［示意］RAG（检索增强生成）是在回答前先从资料库里检索相关片段，",
+    "再把片段和问题一起交给模型生成答案；",
+    "微调则是用你的数据继续训练模型本身。\n\n",
+    "简单说：知识经常变化、需要给出处时更适合 RAG；",
+    "需要模型掌握固定的格式、语气或专门技能时更适合微调。",
+    "两者也可以结合使用。"
+  ],
+  "sources": [
+    {
+      "title": "［示意］RAG 评测方法综述",
+      "url": "https://www.zhihu.com/question/500100/answer/900100",
+      "authorName": "示例答主丙",
+      "voteUpCount": 128,
+      "excerpt": "［示意］从召回率和答案忠实度两个维度评估……",
+      "capturedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "title": "［示意］微调和 RAG 怎么选？",
+      "url": "https://www.zhihu.com/question/500101/answer/900101",
+      "authorName": null,
+      "voteUpCount": 56,
+      "excerpt": null,
+      "capturedAt": "2026-11-14T05:50:00Z"
+    },
+    {
+      "title": "［示意］企业知识库落地踩坑记录",
+      "url": "https://www.zhihu.com/question/500102/answer/900102",
+      "authorName": "示例答主丁",
+      "voteUpCount": null,
+      "excerpt": "［示意］文档切分粒度比模型选择更影响效果……",
+      "capturedAt": "2026-11-14T05:50:00Z"
+    }
+  ]
+}

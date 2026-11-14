@@ -1,7 +1,7 @@
 # kanshan-desktop · 刘看山 AI 桌面伙伴客户端
 
 Electron + React + TypeScript + Vite（electron-vite），状态管理用 Zustand。
-设计依据：`docs/design/`；接口契约：`docs/api/刘看山_统一接口规范_V1.0.md`；执行计划：`docs/ai/FRONTEND_EXECUTION_PLAN.md`。
+设计依据：`docs/design/`；接口契约：`docs/api/刘看山_统一接口规范_V1.0.md` + 仓库根目录 `contracts/openapi.yaml`；共享 Mock：仓库根目录 `contracts/mock/`；执行计划：`docs/ai/FRONTEND_EXECUTION_PLAN.md`。
 
 ## 常用命令
 
@@ -14,6 +14,9 @@ npm run typecheck    # 主进程 + 渲染进程类型检查
 npm test             # Vitest 单元测试
 npm run test:e2e     # 构建后用 Playwright 启动 Electron 冒烟测试（Linux 需 X 显示，如 Xvfb）
 npm run check:bundle # 检查产物里没有图片素材、密钥特征、本机路径
+npm run api:lint      # 校验 OpenAPI 契约
+npm run api:types     # 生成 OpenAPI TypeScript 类型
+npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 ```
 
 ## 运行模式
@@ -22,7 +25,7 @@ npm run check:bundle # 检查产物里没有图片素材、密钥特征、本机
 |---|---|
 | 不设置 | 默认 **Mock 模式**：所有数据 `dataMode=mock`，界面显示“演示数据” |
 | `KANSHAN_API_MODE=http` + `KANSHAN_API_BASE=https://…` | 连接真实后端（F8 联调） |
-| `KANSHAN_MOCK_SCENARIO=<name>` | 选择 Mock 场景，见 `src/shared/mock/scenarios.ts`（开发版也可在“设置 › 关于看山”切换） |
+| `KANSHAN_MOCK_SCENARIO=<name>` | 选择 Mock 场景，见仓库根目录 `contracts/mock/scenarios.json`（开发版也可在“设置 › 关于看山”切换） |
 | `KANSHAN_ASSETS_DIR=<dir>` | 官方刘看山动作 GIF 所在目录；默认读仓库根目录未入库的 `刘看山素材/刘看山动态` |
 | `KANSHAN_USER_DATA=<dir>` | 隔离本地数据目录（测试用） |
 

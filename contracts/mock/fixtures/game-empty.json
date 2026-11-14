@@ -1,0 +1,13 @@
+{
+  "data": {
+    "packId": null,
+    "generatedAt": null,
+    "capturedAt": null,
+    "questions": []
+  },
+  "meta": {
+    "requestId": "mock-game",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}

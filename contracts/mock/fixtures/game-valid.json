@@ -1,0 +1,434 @@
+{
+  "data": {
+    "packId": "pack_mock_20261114",
+    "generatedAt": "2026-11-14T05:00:00Z",
+    "capturedAt": "2026-11-14T04:58:00Z",
+    "questions": [
+      {
+        "id": "qg_001",
+        "gameType": "high-vote",
+        "questionId": "800101",
+        "stem": "［示意］在图书馆看闲书而不是自习的人，是怎么想的？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9900",
+            "authorName": "示例答主甲",
+            "authorHeadline": null,
+            "excerpt": "［示意］看闲书本身就是一种学习，只是没有考试。",
+            "sourceUrl": "https://www.zhihu.com/question/800101/answer/9900",
+            "voteUpCount": 1848,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9901",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］图书馆的安静让我更容易读进去。",
+            "sourceUrl": "https://www.zhihu.com/question/800101/answer/9901",
+            "voteUpCount": 34,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800101/answer/9900",
+          "https://www.zhihu.com/question/800101/answer/9901"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_002",
+        "gameType": "high-vote",
+        "questionId": "800102",
+        "stem": "［示意］为什么很多人工作后反而不爱看书了？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9902",
+            "authorName": "示例答主乙",
+            "authorHeadline": null,
+            "excerpt": "［示意］不是不爱看，是下班后的注意力被耗尽了。",
+            "sourceUrl": "https://www.zhihu.com/question/800102/answer/9902",
+            "voteUpCount": 2310,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9903",
+            "authorName": "示例答主丙",
+            "authorHeadline": null,
+            "excerpt": "［示意］因为工作本身就需要大量阅读。",
+            "sourceUrl": "https://www.zhihu.com/question/800102/answer/9903",
+            "voteUpCount": 120,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800102/answer/9902",
+          "https://www.zhihu.com/question/800102/answer/9903"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_003",
+        "gameType": "high-vote",
+        "questionId": "800103",
+        "stem": "［示意］第一次养猫最容易犯什么错？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9904",
+            "authorName": "示例答主丁",
+            "authorHeadline": null,
+            "excerpt": "［示意］以为猫不需要陪伴。",
+            "sourceUrl": "https://www.zhihu.com/question/800103/answer/9904",
+            "voteUpCount": 88,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9905",
+            "authorName": "示例答主戊",
+            "authorHeadline": null,
+            "excerpt": "［示意］没提前做好家里的防护网。",
+            "sourceUrl": "https://www.zhihu.com/question/800103/answer/9905",
+            "voteUpCount": 905,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800103/answer/9904",
+          "https://www.zhihu.com/question/800103/answer/9905"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_004",
+        "gameType": "high-vote",
+        "questionId": "800104",
+        "stem": "［示意］程序员如何避免“越写越不会写”？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9906",
+            "authorName": "示例答主己",
+            "authorHeadline": null,
+            "excerpt": "［示意］定期写不依赖框架的小项目。",
+            "sourceUrl": "https://www.zhihu.com/question/800104/answer/9906",
+            "voteUpCount": 640,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9907",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］把每次评审意见整理成自己的清单。",
+            "sourceUrl": "https://www.zhihu.com/question/800104/answer/9907",
+            "voteUpCount": 41,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800104/answer/9906",
+          "https://www.zhihu.com/question/800104/answer/9907"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_005",
+        "gameType": "high-vote",
+        "questionId": "800105",
+        "stem": "［示意］租房最该先看合同还是先看房？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9908",
+            "authorName": "示例答主庚",
+            "authorHeadline": null,
+            "excerpt": "［示意］先看房，再逐条读合同。",
+            "sourceUrl": "https://www.zhihu.com/question/800105/answer/9908",
+            "voteUpCount": 75,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9909",
+            "authorName": "示例答主辛",
+            "authorHeadline": null,
+            "excerpt": "［示意］先确认房东身份和产权，再谈别的。",
+            "sourceUrl": "https://www.zhihu.com/question/800105/answer/9909",
+            "voteUpCount": 1203,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800105/answer/9908",
+          "https://www.zhihu.com/question/800105/answer/9909"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_006",
+        "gameType": "high-vote",
+        "questionId": "800106",
+        "stem": "［示意］早起真的能提高效率吗？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9910",
+            "authorName": "示例答主壬",
+            "authorHeadline": null,
+            "excerpt": "［示意］关键是固定作息，不是几点起。",
+            "sourceUrl": "https://www.zhihu.com/question/800106/answer/9910",
+            "voteUpCount": 3420,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9911",
+            "authorName": "示例答主癸",
+            "authorHeadline": null,
+            "excerpt": "［示意］早上的大块时间确实更难被打断。",
+            "sourceUrl": "https://www.zhihu.com/question/800106/answer/9911",
+            "voteUpCount": 516,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800106/answer/9910",
+          "https://www.zhihu.com/question/800106/answer/9911"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_007",
+        "gameType": "high-vote",
+        "questionId": "800107",
+        "stem": "［示意］应届生怎么判断一家公司值不值得去？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9912",
+            "authorName": "示例答主子",
+            "authorHeadline": null,
+            "excerpt": "［示意］看带你的人，而不是看公司名气。",
+            "sourceUrl": "https://www.zhihu.com/question/800107/answer/9912",
+            "voteUpCount": 1980,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9913",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］看现金流和最近一年的人员变动。",
+            "sourceUrl": "https://www.zhihu.com/question/800107/answer/9913",
+            "voteUpCount": 260,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800107/answer/9912",
+          "https://www.zhihu.com/question/800107/answer/9913"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_008",
+        "gameType": "high-vote",
+        "questionId": "800108",
+        "stem": "［示意］为什么有人喜欢一个人旅行？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9914",
+            "authorName": "示例答主丑",
+            "authorHeadline": null,
+            "excerpt": "［示意］节奏完全由自己决定。",
+            "sourceUrl": "https://www.zhihu.com/question/800108/answer/9914",
+            "voteUpCount": 99,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9915",
+            "authorName": "示例答主寅",
+            "authorHeadline": null,
+            "excerpt": "［示意］一个人才会和当地人说更多话。",
+            "sourceUrl": "https://www.zhihu.com/question/800108/answer/9915",
+            "voteUpCount": 734,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800108/answer/9914",
+          "https://www.zhihu.com/question/800108/answer/9915"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_009",
+        "gameType": "high-vote",
+        "questionId": "800109",
+        "stem": "［示意］新手做饭最该先学什么？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9916",
+            "authorName": "示例答主卯",
+            "authorHeadline": null,
+            "excerpt": "［示意］先学会控制火候。",
+            "sourceUrl": "https://www.zhihu.com/question/800109/answer/9916",
+            "voteUpCount": 1520,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9917",
+            "authorName": "示例答主辰",
+            "authorHeadline": null,
+            "excerpt": "［示意］先学会三道常吃的家常菜。",
+            "sourceUrl": "https://www.zhihu.com/question/800109/answer/9917",
+            "voteUpCount": 330,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800109/answer/9916",
+          "https://www.zhihu.com/question/800109/answer/9917"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_010",
+        "gameType": "high-vote",
+        "questionId": "800110",
+        "stem": "［示意］怎样和父母聊自己的职业选择？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9918",
+            "authorName": "示例答主巳",
+            "authorHeadline": null,
+            "excerpt": "［示意］先讲清楚你打算怎么兜底。",
+            "sourceUrl": "https://www.zhihu.com/question/800110/answer/9918",
+            "voteUpCount": 2766,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9919",
+            "authorName": null,
+            "authorHeadline": null,
+            "excerpt": "［示意］别指望一次聊完，分几次说。",
+            "sourceUrl": "https://www.zhihu.com/question/800110/answer/9919",
+            "voteUpCount": 410,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "A",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800110/answer/9918",
+          "https://www.zhihu.com/question/800110/answer/9919"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_011",
+        "gameType": "high-vote",
+        "questionId": "800111",
+        "stem": "［示意］电动车冬天要怎么保养电池？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9920",
+            "authorName": "示例答主午",
+            "authorHeadline": null,
+            "excerpt": "［示意］尽量停在室内或带保温的地方。",
+            "sourceUrl": "https://www.zhihu.com/question/800111/answer/9920",
+            "voteUpCount": 58,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9921",
+            "authorName": "示例答主未",
+            "authorHeadline": null,
+            "excerpt": "［示意］电量别长期低于两成。",
+            "sourceUrl": "https://www.zhihu.com/question/800111/answer/9921",
+            "voteUpCount": 640,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800111/answer/9920",
+          "https://www.zhihu.com/question/800111/answer/9921"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      },
+      {
+        "id": "qg_012",
+        "gameType": "high-vote",
+        "questionId": "800112",
+        "stem": "［示意］读研和工作，哪个更能提升竞争力？",
+        "options": [
+          {
+            "optionId": "A",
+            "answerId": "9922",
+            "authorName": "示例答主申",
+            "authorHeadline": null,
+            "excerpt": "［示意］取决于行业是否认学历。",
+            "sourceUrl": "https://www.zhihu.com/question/800112/answer/9922",
+            "voteUpCount": 1130,
+            "createTime": "2026-11-10T08:00:00Z"
+          },
+          {
+            "optionId": "B",
+            "answerId": "9923",
+            "authorName": "示例答主酉",
+            "authorHeadline": null,
+            "excerpt": "［示意］先工作两年再决定，信息会多很多。",
+            "sourceUrl": "https://www.zhihu.com/question/800112/answer/9923",
+            "voteUpCount": 3880,
+            "createTime": "2026-11-10T08:00:00Z"
+          }
+        ],
+        "correctOptionId": "B",
+        "sourceRefs": [
+          "https://www.zhihu.com/question/800112/answer/9922",
+          "https://www.zhihu.com/question/800112/answer/9923"
+        ],
+        "qualityStatus": "valid",
+        "capturedAt": "2026-11-14T04:58:00Z"
+      }
+    ]
+  },
+  "meta": {
+    "requestId": "mock-example",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}

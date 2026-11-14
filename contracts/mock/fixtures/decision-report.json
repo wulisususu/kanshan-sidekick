@@ -1,0 +1,112 @@
+{
+  "data": {
+    "summary": "［示意］多数回答认为第一份工作的关键不是公司大小，而是能否接触核心业务、有人带；经济压力大时稳定收入的权重更高。",
+    "consensus": [
+      {
+        "text": "［示意］能否进入核心项目、有没有人带，比公司规模更影响成长速度。",
+        "evidenceIds": [
+          "E1",
+          "E4",
+          "E5"
+        ],
+        "confidence": "high"
+      },
+      {
+        "text": "［示意］第一段经历的公司名在之后几年的求职筛选中有实际分量。",
+        "evidenceIds": [
+          "E6",
+          "E1"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "disagreements": [
+      {
+        "topic": "［示意］试错成本由谁承担",
+        "sides": [
+          {
+            "label": "A",
+            "claim": {
+              "text": "［示意］年轻时试错成本低，创业公司成长更快。",
+              "evidenceIds": [
+                "E2",
+                "E4"
+              ],
+              "confidence": "medium"
+            }
+          },
+          {
+            "label": "B",
+            "claim": {
+              "text": "［示意］没有家庭托底时，失败的代价会持续很久。",
+              "evidenceIds": [
+                "E3",
+                "E7"
+              ],
+              "confidence": "medium"
+            }
+          }
+        ]
+      }
+    ],
+    "minorityViews": [
+      {
+        "text": "［示意］与其在两者间选，不如先明确三年后想具备的能力，再倒推选择。",
+        "evidenceIds": [
+          "E8"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "risks": [
+      {
+        "text": "［示意］大厂边缘岗位前一两年可能主要在写文档和对齐，接触不到核心。",
+        "evidenceIds": [
+          "E9",
+          "E5"
+        ],
+        "confidence": "medium"
+      },
+      {
+        "text": "［示意］创业公司倒闭后的空窗期对心态和简历都有影响。",
+        "evidenceIds": [
+          "E7"
+        ],
+        "confidence": "medium"
+      }
+    ],
+    "applicability": [
+      {
+        "text": "［示意］以上经验主要来自互联网行业，其他行业的参考价值有限。",
+        "evidenceIds": [
+          "E1",
+          "E2"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "limitations": [
+      "［示意］样本主要来自互联网从业者，其他行业回答较少。",
+      "［示意］摘录不是全文，个别观点可能被截断。"
+    ],
+    "evidenceRefs": [
+      "E1",
+      "E2",
+      "E3",
+      "E4",
+      "E5",
+      "E6",
+      "E7",
+      "E8",
+      "E9"
+    ],
+    "query": "示意问题",
+    "depth": "compact",
+    "createdAt": "2026-11-14T06:00:20Z"
+  },
+  "meta": {
+    "requestId": "mock-example",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}

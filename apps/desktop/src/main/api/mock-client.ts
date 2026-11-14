@@ -1,6 +1,6 @@
 /**
- * 前端自建 Mock Adapter（接口规范第 10 节场景）。所有响应 meta.dataMode = 'mock'。
- * 共享 Mock 由队长提供后替换本文件的数据来源，接口形状不变。
+ * 共享 Mock Adapter（接口规范第 10 节场景）。成功响应 meta.dataMode = 'mock'。
+ * 数据和事件序列来自 contracts/mock，运行时仅注入问题和任务时间。
  */
 import type {
   ApiErrorBody,
@@ -21,7 +21,16 @@ import type {
   TaskSnapshot,
   UsageData,
 } from '../../shared/api/types';
-import { MOCK_ANGLES, MOCK_ANSWER_CHUNKS, MOCK_EVIDENCE, MOCK_PACK, MOCK_SOURCES, MOCK_TOPICS, mockReport } from '../../shared/mock/fixtures';
+import { MOCK_ANGLES, MOCK_PACK, MOCK_TOPICS } from '../../shared/mock/fixtures';
+import askSuccess from '../../../../../contracts/mock/streams/ask-success.json';
+import askOnlyAnswer from '../../../../../contracts/mock/streams/ask-only-answer.json';
+import askOnlySources from '../../../../../contracts/mock/streams/ask-only-sources.json';
+import askQuotaFallback from '../../../../../contracts/mock/streams/ask-quota-fallback.json';
+import decisionEvidenceFirst from '../../../../../contracts/mock/streams/decision-evidence-first.json';
+import decisionAnalysisFail from '../../../../../contracts/mock/streams/decision-analysis-fail.json';
+import decisionDeepen from '../../../../../contracts/mock/streams/decision-deepen.json';
+import decisionDeepenFail from '../../../../../contracts/mock/streams/decision-deepen-fail.json';
+import transport from '../../../../../contracts/mock/streams/transport.json';
 import { resolveProfile, type MockProfile } from '../../shared/mock/scenarios';
 import { applyEvent, createTaskView, type TaskView } from '../../shared/task/model';
 import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
@@ -152,7 +161,7 @@ export class MockApiClient implements ApiClient {
     const parent = this.tasks.get(taskId);
     if (!parent) return this.fail(409, { code: 'EVIDENCE_UNAVAILABLE', message: '原来的证据已过期，需要重新搜索', retryable: false });
     const t = this.createTask('decision', parent.question, this.decisionScript(parent.question, depth, true));
-    return this.ok({ taskId: t.taskId, status: 'submitting', kind: 'decision', createdAt: iso(t.createdAt) });
+    return this.ok({ taskId: t.taskId, status: 'submitting', kind: 'decision', parentTaskId: taskId, createdAt: iso(t.createdAt) });
   }
 
   async getTask(taskId: string): Promise<ApiResult<TaskSnapshot>> {
@@ -195,7 +204,7 @@ export class MockApiClient implements ApiClient {
     handlers.onOpen?.();
     let index = lastEventId ? t.events.findIndex((e) => e.eventId === lastEventId) + 1 : 0;
     // 第一次连接在中途断开，用于演示重连 / 结果未知
-    const dropAfter = t.profile.stream !== 'normal' && attempt === 1 ? Math.min(4, t.events.length - 1) : Infinity;
+    const dropAfter = t.profile.stream !== 'normal' && attempt === 1 ? Math.min(transport.disconnectAfterEvents, t.events.length - 1) : Infinity;
     let sent = 0;
     let lastKeepAlive = this.now();
     while (!signal.aborted) {
@@ -229,7 +238,13 @@ export class MockApiClient implements ApiClient {
   private createTask(kind: TaskKind, question: string, script: ScriptedEvent[]): MockTask {
     const taskId = `tsk_${kind}_${Date.now().toString(36)}_${++this.seq}`;
     const t: MockTask = { taskId, kind, question, createdAt: this.now(), events: [], times: [], cancelledAt: null, connections: 0, profile: this.profile };
-    for (const s of script) this.pushEvent(t, this.scale(s.at), s.type, s.data);
+    for (const s of script) {
+      const at = this.scale(s.at);
+      const data = s.type === 'task.done'
+        ? { ...(s.data as object), finishedAt: iso(t.createdAt + at) }
+        : s.data;
+      this.pushEvent(t, at, s.type, data);
+    }
     this.tasks.set(taskId, t);
     return t;
   }
@@ -265,47 +280,28 @@ export class MockApiClient implements ApiClient {
   }
 
   private askScript(): ScriptedEvent[] {
-    const p = this.profile.ask;
-    const s: ScriptedEvent[] = [{ at: 300, type: 'task.status', data: { status: 'running', stage: 'answering' } }];
-    const provider = p === 'quota-fallback' ? 'general-model' : 'zhihu-direct';
-    s.push({ at: 500, type: 'ask.meta', data: { answerProvider: provider, answerStatus: 'running' } });
-    if (p === 'only-answer') s.push({ at: 1400, type: 'ask.sources', data: { sources: [], sourceStatus: 'failed' } });
-    else s.push({ at: 1200, type: 'ask.sources', data: { sources: MOCK_SOURCES, sourceStatus: 'available' } });
-    if (p === 'only-sources') {
-      s.push({ at: 3000, type: 'ask.meta', data: { answerProvider: null, answerStatus: 'failed' } });
-      s.push({ at: 3100, type: 'task.done', data: { status: 'succeeded', finishedAt: null } });
-      return s;
-    }
-    MOCK_ANSWER_CHUNKS.forEach((text, i) => s.push({ at: 2600 + i * 700, type: 'ask.answer.delta', data: { text } }));
-    const end = 2600 + MOCK_ANSWER_CHUNKS.length * 700;
-    s.push({ at: end, type: 'ask.meta', data: { answerProvider: provider, answerStatus: 'completed' } });
-    s.push({ at: end + 50, type: 'task.done', data: { status: 'succeeded', finishedAt: null } });
-    return s;
+    const scripts = {
+      success: askSuccess,
+      'only-answer': askOnlyAnswer,
+      'only-sources': askOnlySources,
+      'quota-fallback': askQuotaFallback,
+    };
+    return scripts[this.profile.ask] as ScriptedEvent[];
   }
 
   private decisionScript(question: string, depth: DecisionDepth, reuse = false): ScriptedEvent[] {
-    const angles = MOCK_ANGLES(question);
-    const s: ScriptedEvent[] = [{ at: 300, type: 'task.status', data: { status: 'running', stage: reuse ? 'analyzing' : 'planning' } }];
-    if (!reuse) {
-      s.push({ at: 400, type: 'decision.plan', data: { angles } });
-      s.push({ at: 800, type: 'search.progress', data: { completed: 1, total: 3 } });
-      s.push({ at: 1000, type: 'decision.evidence', data: { items: MOCK_EVIDENCE.slice(0, 4) } });
-      s.push({ at: 1300, type: 'search.progress', data: { completed: 2, total: 3 } });
-      s.push({ at: 1500, type: 'decision.evidence', data: { items: MOCK_EVIDENCE.slice(4, 7) } });
-      s.push({ at: 1800, type: 'search.progress', data: { completed: 3, total: 3 } });
-      s.push({ at: 2000, type: 'decision.evidence', data: { items: MOCK_EVIDENCE.slice(7) } });
-    } else {
-      s.push({ at: 500, type: 'decision.evidence', data: { items: MOCK_EVIDENCE } });
-    }
-    s.push({ at: 2500, type: 'analysis.stage', data: { stage: '正在比较观点' } });
-    if (this.profile.decision === 'analysis-fail') {
-      s.push({ at: 9000, type: 'task.error', data: { code: 'UPSTREAM_UNAVAILABLE', message: '分析服务暂时不可用，已找到的回答保留着', retryable: true } });
-      return s;
-    }
-    const total = depth === 'full' ? 22_000 : 12_000;
-    s.push({ at: total * 0.6, type: 'analysis.stage', data: { stage: '正在整理风险与适用条件' } });
-    s.push({ at: total, type: 'decision.report', data: { report: mockReport(question, depth) } });
-    s.push({ at: total + 50, type: 'task.done', data: { status: 'succeeded', finishedAt: null } });
-    return s;
+    const script = reuse
+      ? this.profile.decision === 'analysis-fail' ? decisionDeepenFail : decisionDeepen
+      : this.profile.decision === 'analysis-fail' ? decisionAnalysisFail : decisionEvidenceFirst;
+    return (script as ScriptedEvent[]).map((event) => {
+      if (event.type === 'decision.plan') {
+        return { ...event, data: { angles: MOCK_ANGLES(question) } };
+      }
+      if (event.type === 'decision.report') {
+        const data = event.data as { report: Record<string, unknown> };
+        return { ...event, data: { report: { ...data.report, query: question, depth } } };
+      }
+      return event;
+    });
   }
 }

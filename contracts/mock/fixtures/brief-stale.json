@@ -1,0 +1,122 @@
+{
+  "data": {
+    "items": [
+      {
+        "rank": 1,
+        "questionId": "700100",
+        "title": "［示意］为什么国内止痛药普遍使用布洛芬而不是阿司匹林？",
+        "url": "https://www.zhihu.com/question/700100",
+        "thumbnailUrl": null,
+        "summary": "［示意］从药理机制和不良反应两方面看，两者适用场景不同……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 2,
+        "questionId": "700101",
+        "title": "［示意］在图书馆看闲书而不是自习的人，是怎么想的？",
+        "url": "https://www.zhihu.com/question/700101",
+        "thumbnailUrl": null,
+        "summary": "［示意］有人觉得图书馆的安静本身就值得……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 3,
+        "questionId": "700102",
+        "title": "［示意］人一定要有一份“稳定”的工作才算好吗？",
+        "url": "https://www.zhihu.com/question/700102",
+        "thumbnailUrl": null,
+        "summary": null,
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 4,
+        "questionId": "700103",
+        "title": "［示意］高架上的风筝线为什么能割坏汽车？遇到该怎么办？",
+        "url": "https://www.zhihu.com/question/700103",
+        "thumbnailUrl": null,
+        "summary": "［示意］细线在高速下的切割力远超直觉……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 5,
+        "questionId": "700104",
+        "title": "［示意］早餐适合吃什么？",
+        "url": "https://www.zhihu.com/question/700104",
+        "thumbnailUrl": null,
+        "summary": null,
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 6,
+        "questionId": "700105",
+        "title": "［示意］大模型写的代码，团队里应该怎么评审？",
+        "url": "https://www.zhihu.com/question/700105",
+        "thumbnailUrl": null,
+        "summary": "［示意］多位工程师分享了评审清单和踩过的坑……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 7,
+        "questionId": "700106",
+        "title": "［示意］应届生第一份工作选大厂还是创业公司？",
+        "url": "https://www.zhihu.com/question/700106",
+        "thumbnailUrl": null,
+        "summary": "［示意］回答集中在成长速度、稳定性与家庭托底三个方面……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 8,
+        "questionId": "700107",
+        "title": "［示意］租房时有哪些容易被忽略的细节？",
+        "url": "https://www.zhihu.com/question/700107",
+        "thumbnailUrl": null,
+        "summary": "［示意］采光、噪音、水压和合同条款被反复提到……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 9,
+        "questionId": "700108",
+        "title": "［示意］新能源车冬天续航打折是怎么回事？",
+        "url": "https://www.zhihu.com/question/700108",
+        "thumbnailUrl": null,
+        "summary": "［示意］电池化学特性与热管理策略决定了衰减幅度……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 10,
+        "questionId": "700109",
+        "title": "［示意］如何看待越来越多年轻人选择回老家工作？",
+        "url": "https://www.zhihu.com/question/700109",
+        "thumbnailUrl": null,
+        "summary": null,
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 11,
+        "questionId": "700110",
+        "title": "［示意］手机芯片的“制程”到底意味着什么？",
+        "url": "https://www.zhihu.com/question/700110",
+        "thumbnailUrl": null,
+        "summary": "［示意］制程数字与实际性能并非一一对应……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      },
+      {
+        "rank": 12,
+        "questionId": "700111",
+        "title": "［示意］养猫之前应该做哪些准备？",
+        "url": "https://www.zhihu.com/question/700111",
+        "thumbnailUrl": null,
+        "summary": "［示意］疫苗、绝育、预算与时间投入是高频建议……",
+        "fetchedAt": "2026-11-14T05:50:00Z"
+      }
+    ],
+    "total": 12,
+    "stale": true,
+    "fetchedAt": "2026-11-14T05:50:00Z"
+  },
+  "meta": {
+    "requestId": "mock-example",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}

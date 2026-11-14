@@ -1,0 +1,1348 @@
+openapi: 3.1.0
+info:
+  title: 刘看山 AI 桌面伙伴 API
+  version: 1.0.0
+  description: |
+    KANS-API-001 的机器可读接口契约。它是本团队设计的应用 API，不是知乎官方 API。
+    当前接口规范状态为“契约定稿（尚未实现）”；OpenAPI 描述接口约定，不代表服务端已经上线。
+    人工规范：docs/api/刘看山_统一接口规范_V1.0.md。两份契约必须同步变更。
+servers:
+  - url: https://api.example.com
+    description: 占位地址，部署时替换；不是实际服务地址
+tags:
+  - name: Session
+    description: 匿名应用会话
+  - name: System
+    description: 健康状态与额度
+  - name: Daily Brief
+    description: 今日看山报
+  - name: High Vote Game
+    description: 离线高赞题包
+  - name: Quick Ask
+    description: 随手问
+  - name: Decision
+    description: 帮我拿主意
+  - name: Tasks
+    description: 随手问与决策台共用的任务、SSE 和取消接口
+security:
+  - bearerAuth: []
+paths:
+  /api/v1/sessions:
+    post:
+      tags: [Session]
+      operationId: createSession
+      summary: 创建短期匿名应用会话
+      description: 首次连接使用；deviceId 仅用于体验和软额度辅助，不是防刷身份凭证。知乎 OAuth 默认关闭。
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SessionRequest'
+      responses:
+        '200':
+          description: 会话创建成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/SessionData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/health:
+    get:
+      tags: [System]
+      operationId: getHealth
+      summary: 检查服务健康状态
+      description: 无需登录；不得返回密钥、内部数据库路径或个人信息。
+      security: []
+      responses:
+        '200':
+          description: 服务可响应
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/HealthData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/usage:
+    get:
+      tags: [System]
+      operationId: getUsage
+      summary: 获取当前额度与降级能力
+      description: 用于 UI 提示，不是每次业务调用的必需先决条件；额度由服务端配置。
+      responses:
+        '200':
+          description: 额度读取成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/UsageData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/brief:
+    get:
+      tags: [Daily Brief]
+      operationId: getDailyBrief
+      summary: 获取今日看山报热榜
+      description: 上游故障但有旧缓存时返回 200、stale=true、dataMode=cache；无缓存才返回 BRIEF_UNAVAILABLE。空列表不是故障。
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 默认 30；只允许 1–30。
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 30
+            default: 30
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 热榜读取成功（允许空列表或缓存数据）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/BriefData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '503':
+          description: 无实时结果且无可用旧缓存
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+  /api/v1/game/high-vote/pack:
+    get:
+      tags: [High Vote Game]
+      operationId: getHighVotePack
+      summary: 下载已生成的高赞猜猜猜题包
+      description: 只读已缓存题包；GET 绝不能触发在线知乎搜索。无题包返回 200 和空 questions。
+      parameters:
+        - name: limit
+          in: query
+          required: false
+          description: 默认 20；只允许 1–50，只裁剪已缓存题包。
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 50
+            default: 20
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 题包读取成功（允许空题包）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/GamePack'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/ask:
+    post:
+      tags: [Quick Ask]
+      operationId: createAskTask
+      summary: 提交问题或继续追问
+      description: 返回 202 和 taskId；结果与流式增量统一通过通用 Tasks 接口读取。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AskRequest'
+      responses:
+        '202':
+          description: 任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/AskTaskCreated'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '429':
+          description: 额度耗尽或请求频率受限
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/decision/plan:
+    post:
+      tags: [Decision]
+      operationId: createDecisionPlan
+      summary: 生成可编辑的检索计划
+      description: 返回 2–3 个检索角度；生成计划不自动发起深度分析。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlanRequest'
+      responses:
+        '200':
+          description: 检索计划生成成功
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DecisionPlan'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/decision:
+    post:
+      tags: [Decision]
+      operationId: createDecisionTask
+      summary: 创建决策分析任务
+      description: 先检索并推送证据，再进行分析；默认 compact，深度分析必须由用户主动发起。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DecisionRequest'
+      responses:
+        '202':
+          description: 决策任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DecisionTaskCreated'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/decision/{taskId}/deepen:
+    post:
+      tags: [Decision]
+      operationId: deepenDecisionTask
+      summary: 使用原任务证据创建深入分析任务
+      description: 仅复用仍在安全保留期内的完整 EvidenceSet；不得在证据不可复用时偷偷重新消耗搜索额度。
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/DeepenRequest'
+      responses:
+        '202':
+          description: 深入分析任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/DecisionTaskCreated'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '404':
+          $ref: '#/components/responses/TaskNotFound'
+        '409':
+          description: 原任务证据不可复用
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/tasks/{taskId}:
+    get:
+      tags: [Tasks]
+      operationId: getTaskSnapshot
+      summary: 获取任务最新快照
+      description: Task 状态由服务端持有；Stream 与 Result 状态由前端计算。404 TASK_NOT_FOUND 不得直接解释为任务失败。
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 任务快照
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/TaskSnapshot'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '404':
+          $ref: '#/components/responses/TaskNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/tasks/{taskId}/events:
+    get:
+      tags: [Tasks]
+      operationId: streamTaskEvents
+      summary: 订阅任务 SSE 事件
+      description: |
+        使用 fetch 读取 text/event-stream，不依赖无法附加任意 Authorization header 的原生 EventSource。
+        重连发送 Last-Event-ID。每帧由 id、event、data 组成；data 是 TaskEventEnvelope 的 JSON 字符串。
+        心跳使用注释帧 : keep-alive，不是业务事件。游标过期返回 409 EVENT_CURSOR_EXPIRED，前端改为查询任务快照。
+      x-event-schema:
+        $ref: '#/components/schemas/TaskEventEnvelope'
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - name: Last-Event-ID
+          in: header
+          required: false
+          description: 上一次收到的事件 ID，用于续传。
+          schema:
+            type: string
+      responses:
+        '200':
+          description: SSE 事件流
+          headers:
+            Content-Type:
+              schema:
+                type: string
+                example: text/event-stream; charset=utf-8
+            Cache-Control:
+              schema:
+                type: string
+                example: no-cache
+          content:
+            text/event-stream:
+              schema:
+                type: string
+              examples:
+                taskEvent:
+                  summary: 一帧业务事件
+                  value: |
+                    id: tsk_dec_001:3
+                    event: decision.evidence
+                    data: {"eventId":"tsk_dec_001:3","taskId":"tsk_dec_001","type":"decision.evidence","occurredAt":"2026-11-14T06:00:02Z","data":{"items":[]}}
+
+                    : keep-alive
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '404':
+          $ref: '#/components/responses/TaskNotFound'
+        '409':
+          description: 事件游标已过期，客户端应切换为 GET 任务快照
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/tasks/{taskId}/cancel:
+    post:
+      tags: [Tasks]
+      operationId: cancelTask
+      summary: 用户主动取消任务
+      description: 幂等；关闭窗口、卸载组件、网络断开或等待超时均不得自动调用。
+      parameters:
+        - $ref: '#/components/parameters/TaskId'
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+      responses:
+        '200':
+          description: 返回取消后的当前任务状态；已结束任务保持原状态
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/CancelResult'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '404':
+          $ref: '#/components/responses/TaskNotFound'
+        '500':
+          $ref: '#/components/responses/InternalError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: anonymous_app_session_token
+      description: 短期匿名应用会话 token；不是知乎 OAuth token 或服务端 API Key。
+  parameters:
+    XRequestId:
+      name: X-Request-Id
+      in: header
+      required: false
+      description: 客户端生成的请求追踪 ID；服务端未提供时自行生成。
+      schema:
+        type: string
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: false
+      description: 创建任务 POST 建议提供，防止重复提交和重复消耗额度。
+      schema:
+        type: string
+    TaskId:
+      name: taskId
+      in: path
+      required: true
+      schema:
+        type: string
+  responses:
+    BadRequest:
+      description: 请求参数不合法
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    AuthRequired:
+      description: 匿名应用会话缺失或过期
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    FeatureDisabled:
+      description: 当前功能未开放
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    TaskNotFound:
+      description: 无法找到任务；前端 Result State 应为 unknown，而非 failed
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    RateLimited:
+      description: 请求频率受限
+      headers:
+        Retry-After:
+          schema:
+            type: string
+          description: 建议等待秒数；客户端不得无限循环重试。
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    UpstreamUnavailable:
+      description: 上游知乎或模型暂时不可用
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+    InternalError:
+      description: 内部错误；响应必须脱敏，不返回堆栈或密钥
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/ApiErrorResponse'
+  schemas:
+    DataMode:
+      type: string
+      enum: [live, cache, mock]
+    ApiMeta:
+      type: object
+      required: [requestId, servedAt]
+      properties:
+        requestId:
+          type: string
+        dataMode:
+          $ref: '#/components/schemas/DataMode'
+        servedAt:
+          type: string
+          format: date-time
+    SuccessMeta:
+      allOf:
+        - $ref: '#/components/schemas/ApiMeta'
+        - type: object
+          required: [dataMode]
+    ApiErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - AUTH_REQUIRED
+        - FEATURE_DISABLED
+        - TASK_NOT_FOUND
+        - EVIDENCE_UNAVAILABLE
+        - EVENT_CURSOR_EXPIRED
+        - QUOTA_EXHAUSTED
+        - RATE_LIMITED
+        - UPSTREAM_UNAVAILABLE
+        - BRIEF_UNAVAILABLE
+        - INTERNAL_ERROR
+    ApiError:
+      type: object
+      required: [code, message, retryable]
+      properties:
+        code:
+          $ref: '#/components/schemas/ApiErrorCode'
+        message:
+          type: string
+        retryable:
+          type: boolean
+        details:
+          type: array
+          items:
+            type: object
+            required: [field, reason]
+            properties:
+              field:
+                type: string
+              reason:
+                type: string
+    ApiErrorResponse:
+      type: object
+      required: [error, meta]
+      properties:
+        error:
+          $ref: '#/components/schemas/ApiError'
+        meta:
+          $ref: '#/components/schemas/ApiMeta'
+    SessionRequest:
+      type: object
+      additionalProperties: false
+      required: [deviceId, appVersion, platform]
+      properties:
+        deviceId:
+          type: string
+          format: uuid
+        appVersion:
+          type: string
+        platform:
+          type: string
+          enum: [windows, macos]
+        demoMode:
+          type: boolean
+          default: false
+    FeatureFlags:
+      type: object
+      required: [dailyBrief, highVote, quickAsk, decision, oauth]
+      properties:
+        dailyBrief:
+          type: boolean
+        highVote:
+          type: boolean
+        quickAsk:
+          type: boolean
+        decision:
+          type: boolean
+        oauth:
+          type: boolean
+    SessionData:
+      type: object
+      required: [sessionToken, expiresAt, features]
+      properties:
+        sessionToken:
+          type: string
+          description: 服务端生成的短期不可预测 token；示例中的 token 仅为占位。
+        expiresAt:
+          type: string
+          format: date-time
+        features:
+          $ref: '#/components/schemas/FeatureFlags'
+    HealthData:
+      type: object
+      required: [status, version, now]
+      properties:
+        status:
+          type: string
+          enum: [ok, degraded]
+        version:
+          type: string
+        now:
+          type: string
+          format: date-time
+    UsageResource:
+      type: object
+      required: [key, limit, used, remaining, scope]
+      properties:
+        key:
+          type: string
+        limit:
+          type: [integer, 'null']
+        used:
+          type: [integer, 'null']
+        remaining:
+          type: [integer, 'null']
+        scope:
+          type: string
+          enum: [global, device]
+    UsageData:
+      type: object
+      required: [day, timeZone, resources, degraded]
+      properties:
+        day:
+          type: string
+          format: date
+        timeZone:
+          type: string
+          example: Asia/Shanghai
+        resources:
+          type: array
+          items:
+            $ref: '#/components/schemas/UsageResource'
+        degraded:
+          type: boolean
+    HotTopic:
+      type: object
+      required: [rank, questionId, title, url, thumbnailUrl, summary, fetchedAt]
+      properties:
+        rank:
+          type: integer
+          minimum: 1
+        questionId:
+          type: [string, 'null']
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        thumbnailUrl:
+          type: [string, 'null']
+          format: uri
+        summary:
+          type: [string, 'null']
+        fetchedAt:
+          type: string
+          format: date-time
+    BriefData:
+      type: object
+      required: [items, total, stale, fetchedAt]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/HotTopic'
+        total:
+          type: integer
+          minimum: 0
+        stale:
+          type: boolean
+        fetchedAt:
+          type: [string, 'null']
+          format: date-time
+    GameOption:
+      type: object
+      required: [optionId, answerId, authorName, authorHeadline, excerpt, sourceUrl, voteUpCount, createTime]
+      properties:
+        optionId:
+          type: string
+          enum: [A, B]
+        answerId:
+          type: string
+        authorName:
+          type: [string, 'null']
+        authorHeadline:
+          type: [string, 'null']
+        excerpt:
+          type: string
+        sourceUrl:
+          type: string
+          format: uri
+        voteUpCount:
+          type: integer
+          minimum: 0
+        createTime:
+          type: [string, 'null']
+          format: date-time
+    GameQuestion:
+      type: object
+      required: [id, gameType, questionId, stem, options, correctOptionId, sourceRefs, qualityStatus, capturedAt]
+      properties:
+        id:
+          type: string
+        gameType:
+          type: string
+          const: high-vote
+        questionId:
+          type: string
+        stem:
+          type: string
+        options:
+          type: array
+          minItems: 2
+          maxItems: 2
+          prefixItems:
+            - $ref: '#/components/schemas/GameOption'
+            - $ref: '#/components/schemas/GameOption'
+          items: false
+        correctOptionId:
+          type: string
+          enum: [A, B]
+        sourceRefs:
+          type: array
+          items:
+            type: string
+            format: uri
+        qualityStatus:
+          type: string
+        capturedAt:
+          type: string
+          format: date-time
+    GamePack:
+      type: object
+      required: [packId, generatedAt, capturedAt, questions]
+      properties:
+        packId:
+          type: [string, 'null']
+        generatedAt:
+          type: [string, 'null']
+          format: date-time
+        capturedAt:
+          type: [string, 'null']
+          format: date-time
+        questions:
+          type: array
+          items:
+            $ref: '#/components/schemas/GameQuestion'
+    AskRequest:
+      type: object
+      additionalProperties: false
+      required: [question, conversationId]
+      properties:
+        question:
+          type: string
+          minLength: 4
+          maxLength: 2000
+        conversationId:
+          type: [string, 'null']
+        sourceContext:
+          type: string
+          enum: [pet, panel, handoff]
+          default: panel
+    TaskStatus:
+      type: string
+      enum: [submitting, running, succeeded, failed, cancelled]
+    TaskKind:
+      type: string
+      enum: [ask, decision]
+    AskTaskCreated:
+      type: object
+      required: [taskId, conversationId, status, createdAt]
+      properties:
+        taskId:
+          type: string
+        conversationId:
+          type: string
+        kind:
+          type: string
+          const: ask
+        status:
+          type: string
+          const: submitting
+        createdAt:
+          type: string
+          format: date-time
+    DecisionTaskCreated:
+      type: object
+      required: [taskId, status, kind, createdAt]
+      properties:
+        taskId:
+          type: string
+        status:
+          type: string
+          const: submitting
+        kind:
+          type: string
+          const: decision
+        parentTaskId:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+    DecisionSourceContext:
+      type: string
+      enum: [panel, pet, hot-topic, high-vote]
+    SourceRef:
+      type: object
+      additionalProperties: false
+      properties:
+        questionId:
+          type: [string, 'null']
+        url:
+          type: [string, 'null']
+          format: uri
+    PlanRequest:
+      type: object
+      additionalProperties: false
+      required: [question, sourceContext, sourceRef]
+      properties:
+        question:
+          type: string
+        sourceContext:
+          $ref: '#/components/schemas/DecisionSourceContext'
+        sourceRef:
+          oneOf:
+            - $ref: '#/components/schemas/SourceRef'
+            - type: 'null'
+    SearchAngle:
+      type: object
+      required: [angleId, query]
+      properties:
+        angleId:
+          type: string
+        query:
+          type: string
+    DecisionPlan:
+      type: object
+      required: [planId, question, angles, expiresAt]
+      properties:
+        planId:
+          type: string
+        question:
+          type: string
+        angles:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/SearchAngle'
+        expiresAt:
+          type: string
+          format: date-time
+    DecisionDepth:
+      type: string
+      enum: [compact, full]
+    DecisionRequest:
+      type: object
+      additionalProperties: false
+      required: [question, planId, angles, depth, sourceContext, sourceRef, parentTaskId]
+      properties:
+        question:
+          type: string
+        planId:
+          type: string
+        angles:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/SearchAngle'
+        depth:
+          $ref: '#/components/schemas/DecisionDepth'
+        sourceContext:
+          $ref: '#/components/schemas/DecisionSourceContext'
+        sourceRef:
+          oneOf:
+            - $ref: '#/components/schemas/SourceRef'
+            - type: 'null'
+        parentTaskId:
+          type: [string, 'null']
+    DeepenRequest:
+      type: object
+      additionalProperties: false
+      required: [depth]
+      properties:
+        depth:
+          type: string
+          const: full
+    FeaturedComment:
+      type: object
+      required: [authorName, content, likeCount]
+      properties:
+        authorName:
+          type: [string, 'null']
+        content:
+          type: string
+        likeCount:
+          type: [integer, 'null']
+    ZhihuEvidence:
+      type: object
+      required: [evidenceId, sourceType, questionId, answerId, questionTitle, url, excerpt, authorName, authorHeadline, authorBadgeText, voteUpCount, commentCount, featuredComments, authorityLevel, createTime, editTime, capturedAt]
+      properties:
+        evidenceId:
+          type: string
+        sourceType:
+          type: string
+          enum: [answer, article]
+        questionId:
+          type: [string, 'null']
+        answerId:
+          type: [string, 'null']
+        questionTitle:
+          type: [string, 'null']
+        url:
+          type: string
+          format: uri
+        excerpt:
+          type: string
+        authorName:
+          type: [string, 'null']
+        authorHeadline:
+          type: [string, 'null']
+        authorBadgeText:
+          type: [string, 'null']
+        voteUpCount:
+          type: [integer, 'null']
+        commentCount:
+          type: [integer, 'null']
+        featuredComments:
+          type: array
+          items:
+            $ref: '#/components/schemas/FeaturedComment'
+        authorityLevel:
+          type: [string, 'null']
+        createTime:
+          type: [string, 'null']
+          format: date-time
+        editTime:
+          type: [string, 'null']
+          format: date-time
+        capturedAt:
+          type: string
+          format: date-time
+    Claim:
+      type: object
+      required: [text, evidenceIds, confidence]
+      properties:
+        text:
+          type: string
+        evidenceIds:
+          type: array
+          items:
+            type: string
+        confidence:
+          type: [string, 'null']
+          enum: [high, medium, low, null]
+    DisagreementSide:
+      type: object
+      required: [label, claim]
+      properties:
+        label:
+          type: string
+        claim:
+          $ref: '#/components/schemas/Claim'
+    Disagreement:
+      type: object
+      required: [topic, sides]
+      properties:
+        topic:
+          type: string
+        sides:
+          type: array
+          items:
+            $ref: '#/components/schemas/DisagreementSide'
+    DecisionReport:
+      type: object
+      required: [query, summary, consensus, disagreements, minorityViews, risks, applicability, limitations, depth, evidenceRefs, createdAt]
+      properties:
+        query:
+          type: string
+        summary:
+          type: string
+        consensus:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+        disagreements:
+          type: array
+          items:
+            $ref: '#/components/schemas/Disagreement'
+        minorityViews:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+        risks:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+        applicability:
+          type: array
+          items:
+            $ref: '#/components/schemas/Claim'
+        limitations:
+          type: array
+          items:
+            type: string
+        depth:
+          $ref: '#/components/schemas/DecisionDepth'
+        evidenceRefs:
+          type: array
+          items:
+            type: string
+        createdAt:
+          type: string
+          format: date-time
+    SourceCard:
+      type: object
+      required: [title, url, authorName, voteUpCount, excerpt, capturedAt]
+      properties:
+        title:
+          type: string
+        url:
+          type: string
+          format: uri
+        authorName:
+          type: [string, 'null']
+        voteUpCount:
+          type: [integer, 'null']
+        excerpt:
+          type: [string, 'null']
+        capturedAt:
+          type: [string, 'null']
+          format: date-time
+    AnswerProvider:
+      type: [string, 'null']
+      enum: [zhihu-direct, general-model, null]
+    AnswerStatus:
+      type: [string, 'null']
+      enum: [running, completed, failed, cancelled, null]
+    SourceStatus:
+      type: [string, 'null']
+      enum: [pending, available, empty, failed, null]
+    TaskError:
+      type: object
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean
+    TaskSnapshot:
+      type: object
+      required: [taskId, kind, status, stage, createdAt, updatedAt, evidence, report, answer, sources, answerProvider, answerStatus, sourceStatus, error]
+      properties:
+        taskId:
+          type: string
+        kind:
+          $ref: '#/components/schemas/TaskKind'
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        stage:
+          type: [string, 'null']
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+        evidence:
+          type: array
+          items:
+            $ref: '#/components/schemas/ZhihuEvidence'
+        report:
+          oneOf:
+            - $ref: '#/components/schemas/DecisionReport'
+            - type: 'null'
+        answer:
+          type: [string, 'null']
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceCard'
+        answerProvider:
+          $ref: '#/components/schemas/AnswerProvider'
+        answerStatus:
+          $ref: '#/components/schemas/AnswerStatus'
+        sourceStatus:
+          $ref: '#/components/schemas/SourceStatus'
+        error:
+          oneOf:
+            - $ref: '#/components/schemas/TaskError'
+            - type: 'null'
+    CancelResult:
+      type: object
+      required: [taskId, status, updatedAt]
+      properties:
+        taskId:
+          type: string
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        updatedAt:
+          type: string
+          format: date-time
+    TaskEventType:
+      type: string
+      enum:
+        - task.status
+        - decision.plan
+        - search.progress
+        - decision.evidence
+        - analysis.stage
+        - decision.report
+        - ask.answer.delta
+        - ask.sources
+        - ask.meta
+        - task.done
+        - task.error
+    TaskStatusEvent:
+      type: object
+      required: [status, stage]
+      properties:
+        status:
+          $ref: '#/components/schemas/TaskStatus'
+        stage:
+          type: [string, 'null']
+    DecisionPlanEvent:
+      type: object
+      required: [angles]
+      properties:
+        angles:
+          type: array
+          items:
+            $ref: '#/components/schemas/SearchAngle'
+    SearchProgressEvent:
+      type: object
+      required: [completed, total]
+      properties:
+        completed:
+          type: integer
+          minimum: 0
+        total:
+          type: integer
+          minimum: 0
+    DecisionEvidenceEvent:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: '#/components/schemas/ZhihuEvidence'
+    AnalysisStageEvent:
+      type: object
+      required: [stage]
+      properties:
+        stage:
+          type: string
+    DecisionReportEvent:
+      type: object
+      required: [report]
+      properties:
+        report:
+          $ref: '#/components/schemas/DecisionReport'
+    AskAnswerDeltaEvent:
+      type: object
+      required: [text]
+      properties:
+        text:
+          type: string
+    AskSourcesEvent:
+      type: object
+      required: [sources, sourceStatus]
+      properties:
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceCard'
+        sourceStatus:
+          $ref: '#/components/schemas/SourceStatus'
+    AskMetaEvent:
+      type: object
+      required: [answerProvider, answerStatus]
+      properties:
+        answerProvider:
+          $ref: '#/components/schemas/AnswerProvider'
+        answerStatus:
+          $ref: '#/components/schemas/AnswerStatus'
+    TaskDoneEvent:
+      type: object
+      required: [status, finishedAt]
+      properties:
+        status:
+          type: string
+          enum: [succeeded, cancelled]
+        finishedAt:
+          type: [string, 'null']
+          format: date-time
+    TaskErrorEvent:
+      type: object
+      required: [code, message, retryable]
+      properties:
+        code:
+          type: string
+        message:
+          type: string
+        retryable:
+          type: boolean
+    TaskEventEnvelope:
+      type: object
+      description: SSE 的 data 字段是此对象的 JSON 编码；type 决定 data 的结构。
+      required: [eventId, taskId, type, occurredAt, data]
+      properties:
+        eventId:
+          type: string
+        taskId:
+          type: string
+        type:
+          $ref: '#/components/schemas/TaskEventType'
+        occurredAt:
+          type: string
+          format: date-time
+        data:
+          type: object
+      oneOf:
+        - required: [type, data]
+          properties:
+            type:
+              const: task.status
+            data:
+              $ref: '#/components/schemas/TaskStatusEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.plan
+            data:
+              $ref: '#/components/schemas/DecisionPlanEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: search.progress
+            data:
+              $ref: '#/components/schemas/SearchProgressEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.evidence
+            data:
+              $ref: '#/components/schemas/DecisionEvidenceEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: analysis.stage
+            data:
+              $ref: '#/components/schemas/AnalysisStageEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.report
+            data:
+              $ref: '#/components/schemas/DecisionReportEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.answer.delta
+            data:
+              $ref: '#/components/schemas/AskAnswerDeltaEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.sources
+            data:
+              $ref: '#/components/schemas/AskSourcesEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.meta
+            data:
+              $ref: '#/components/schemas/AskMetaEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: task.done
+            data:
+              $ref: '#/components/schemas/TaskDoneEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: task.error
+            data:
+              $ref: '#/components/schemas/TaskErrorEvent'

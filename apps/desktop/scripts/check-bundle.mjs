@@ -1,8 +1,9 @@
 // 构建产物检查（执行计划 F1 / F8）：不得包含官方素材、密钥或本机路径。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = new URL('../out', import.meta.url).pathname;
+const root = fileURLToPath(new URL('../out', import.meta.url));
 const problems = [];
 const SECRET_PATTERNS = [
   [/sk-[A-Za-z0-9]{20,}/, '疑似 API Key'],

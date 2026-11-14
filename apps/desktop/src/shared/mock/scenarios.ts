@@ -1,4 +1,10 @@
-/** 统一 Mock 场景（接口规范第 10 节要求的 13 个场景 + 便于演示的默认组合）。 */
+/**
+ * Mock 场景配置的运行时投影。
+ * 场景定义唯一存放在仓库根目录 contracts/mock/scenarios.json，
+ * Electron 与后端测试共用同一份 profile。
+ */
+import mockContract from '../../../../../contracts/mock/scenarios.json';
+
 export interface MockProfile {
   brief: 'live' | 'stale' | 'empty' | 'unavailable';
   game: 'valid' | 'empty';
@@ -8,33 +14,11 @@ export interface MockProfile {
   service: 'available' | 'quota-exhausted';
 }
 
-export const DEFAULT_PROFILE: MockProfile = {
-  brief: 'live',
-  game: 'valid',
-  ask: 'success',
-  decision: 'evidence-first',
-  stream: 'normal',
-  service: 'available',
-};
-
-export const MOCK_SCENARIOS: Record<string, Partial<MockProfile>> = {
+export const DEFAULT_PROFILE = mockContract.default as MockProfile;
+export const MOCK_SCENARIOS = {
   default: {},
-  'brief-live': { brief: 'live' },
-  'brief-stale': { brief: 'stale' },
-  'brief-empty': { brief: 'empty' },
-  'brief-unavailable': { brief: 'unavailable' },
-  'game-valid': { game: 'valid' },
-  'game-empty': { game: 'empty' },
-  'ask-stream-success': { ask: 'success' },
-  'ask-only-answer': { ask: 'only-answer' },
-  'ask-only-sources': { ask: 'only-sources' },
-  'ask-quota-fallback': { ask: 'quota-fallback' },
-  'decision-evidence-first': { decision: 'evidence-first' },
-  'decision-analysis-fail': { decision: 'analysis-fail' },
-  'task-reconnecting': { stream: 'reconnecting' },
-  'task-result-unknown': { stream: 'result-unknown' },
-  'service-quota-exhausted': { service: 'quota-exhausted' },
-};
+  ...mockContract.scenarios,
+} as Record<string, Partial<MockProfile>>;
 
 export const scenarioNames = (): string[] => Object.keys(MOCK_SCENARIOS);
 

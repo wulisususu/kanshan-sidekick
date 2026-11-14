@@ -1,0 +1,5 @@
+{
+  "disconnectAfterEvents": 4,
+  "reconnecting": "resume from Last-Event-ID",
+  "resultUnknown": "subsequent streams and snapshot requests fail"
+}
