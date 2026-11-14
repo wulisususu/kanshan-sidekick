@@ -20,9 +20,22 @@ export interface AskTaskInput {
   sourceContext: 'pet' | 'panel' | 'handoff';
 }
 
+/** 追问上下文中的一轮问答（只保存在服务端，按会话归属隔离）。 */
+export interface AskTurn {
+  question: string;
+  answer: string;
+}
+
 export interface QuickAskHooks {
-  /** 队友 C 实现：把 zhihu_search 结果整理成来源卡（去重、可信 URL、匿名、截断）。不得补造字段。 */
-  mapSources(items: ZhihuSearchItem[], question: string): SourceCard[];
+  /**
+   * 队友 C 实现：把 zhihu_search 结果整理成来源卡（去重、可信 URL、匿名、截断）。不得补造字段。
+   * capturedAt 为这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间，不是“现在”）。
+   */
+  mapSources(items: ZhihuSearchItem[], question: string, capturedAt: string): SourceCard[];
+  /** 队友 C 实现（可选）：同一会话此前已完成的问答，供追问传递上下文；按时间顺序、已截断。 */
+  history?(conversationId: string): AskTurn[];
+  /** 队友 C 实现（可选）：回答完成后记录本轮问答。只在回答 completed 时调用。 */
+  recordTurn?(turn: { conversationId: string; taskId: string; question: string; answer: string; provider: 'zhihu-direct' | 'general-model' }): void;
 }
 
 export interface QuickAskEnginePort {

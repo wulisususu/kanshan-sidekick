@@ -26,3 +26,8 @@ export class UnconfiguredModel implements ModelPort {
     throw new UpstreamError('deepseek', 'not_configured', null, '通用模型尚未接入');
   }
 }
+
+/** 是否接入了真实通用模型。 */
+export function modelConfigured(port: ModelPort): boolean {
+  return !(port instanceof UnconfiguredModel);
+}

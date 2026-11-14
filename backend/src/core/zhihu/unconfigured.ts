@@ -28,3 +28,8 @@ export class UnconfiguredZhihuAdapter implements ZhihuPort {
     return fail('quota');
   }
 }
+
+/** 是否接入了真实知乎（未配置时业务层不应先扣额度再必然失败）。 */
+export function zhihuConfigured(port: ZhihuPort): boolean {
+  return !(port instanceof UnconfiguredZhihuAdapter);
+}
