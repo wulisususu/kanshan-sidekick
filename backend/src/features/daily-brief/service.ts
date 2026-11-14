@@ -4,10 +4,13 @@
  * BriefService 是路由与实现之间的唯一接口：路由根据数据模式选择 Mock 或 Live 实现。
  * 返回值里的 dataMode 必须如实：现取 live，缓存 cache（data.stale 标明是否过期），演示 mock。
  */
-import { AppError } from '../../core/errors.js';
+import { AppError, UpstreamError } from '../../core/errors.js';
+import { iso } from '../../core/http.js';
 import type { MockData, MockProfile } from '../../core/mock.js';
-import type { BriefData, DataMode } from '../../core/types.js';
+import type { BriefData, DataMode, HotTopic } from '../../core/types.js';
+import { zhihuConfigured } from '../../core/zhihu/unconfigured.js';
 import type { BriefDeps } from './deps.js';
+import { HOT_LIST_MAX, mapHotList } from './mapper.js';
 
 export interface BriefResult {
   data: BriefData;
@@ -35,26 +38,57 @@ export class MockBriefService implements BriefService {
   }
 }
 
+/** 热榜共享缓存：10 分钟（V1.2 建议 5–10 分钟；热榜每天只有 100 次、预留 20%，取上限以拉长可用时间）。 */
+export const BRIEF_TTL_MS = 10 * 60_000;
+/** 上游失败时旧缓存最长可用 24 小时，更旧的视为没有缓存。 */
+export const BRIEF_MAX_STALE_MS = 24 * 3600_000;
+export const HOT_LIST_CACHE_KEY = 'hot_list';
+
 /**
- * Live：真实热榜。TODO(队友 A)：按下列步骤实现，并补齐 test/features/daily-brief.test.ts 中的 todo 用例。
- *
- * 1. 用 deps.cache.getOrLoad('hot_list', loader, { ttlMs: 5–10 分钟, staleOnError: true })：
- *    - loader 内先 deps.quota.consume({ resource: 'hotList' })，再 deps.zhihu.hotList({ limit: 30 })；
- *    - 并发请求由 TtlCache 合并成一次上游调用；缓存持久化到 SQLite，重启后仍可作为旧缓存。
- * 2. 映射 ZhihuHotListItem → HotTopic（mapper.ts）：
- *    - url 用 core/zhihu/url.ts 的 sanitizeZhihuUrl 去掉 utm，不可信则丢弃该条；
- *    - questionId 用 parseZhihuRef 解析，失败为 null；summary / thumbnailUrl 为空时 null（不是空字符串）；
- *    - rank 为本次列表顺序（不是官方排名字段），fetchedAt 为真实采集时间（缓存条目的 storedAt）。
- * 3. 结果：fresh → dataMode=live, stale=false；缓存命中 → dataMode=cache, stale=false；
- *    上游失败用旧缓存 → dataMode=cache, stale=true；无缓存 → 抛 AppError('BRIEF_UNAVAILABLE')。
- * 4. 按 limit 裁剪 items，total = items.length；空列表返回 200。
+ * Live：真实热榜（队友 A）。
+ * - deps.cache.getOrLoad：TTL 内直接用缓存（dataMode=cache）；过期后 loader 先扣 hotList 额度再调 hot_list，
+ *   并发请求由 TtlCache 合并为一次上游调用；缓存持久化到 SQLite，重启后仍可兜底；
+ * - 缓存里存完整的 30 条（按 limit 裁剪在返回时做），fetchedAt 取缓存条目的真实写入时间；
+ * - 上游失败（含额度耗尽、未配置）有旧缓存 → dataMode=cache + stale=true；没有 → 503 BRIEF_UNAVAILABLE；
+ * - 上游正常返回空 → 200 + items=[]（空热榜不是故障）。
  * 不负责“30 秒看懂”（复用决策接口），不生成官方分类。
  */
 export class LiveBriefService implements BriefService {
   constructor(private readonly deps: BriefDeps) {}
 
-  async getBrief(_limit: number): Promise<BriefResult> {
-    void this.deps;
-    throw new AppError('BRIEF_UNAVAILABLE', { message: '实时热榜尚未接入，也没有缓存' });
+  async getBrief(limit: number): Promise<BriefResult> {
+    const { cache } = this.deps;
+    let result;
+    try {
+      result = await cache.getOrLoad(HOT_LIST_CACHE_KEY, () => this.load(), { ttlMs: BRIEF_TTL_MS, staleOnError: true, maxStaleMs: BRIEF_MAX_STALE_MS });
+    } catch (err) {
+      throw unavailable(err);
+    }
+    const fetchedAt = iso(result.storedAt);
+    // 旧缓存条目里的 fetchedAt 与条目写入时间一致；这里统一按条目时间重写，保证列表与外层时间一致。
+    const items = result.value.slice(0, limit).map((t) => ({ ...t, fetchedAt }));
+    const data: BriefData = { items, total: items.length, stale: result.stale, fetchedAt };
+    return { data, dataMode: result.fresh ? 'live' : 'cache' };
   }
+
+  private async load(): Promise<HotTopic[]> {
+    const { zhihu, quota, clock } = this.deps;
+    // 未接入知乎时不扣额度：调用必然失败，扣了只会让 /usage 失真。
+    if (!zhihuConfigured(zhihu)) throw new UpstreamError('zhihu', 'not_configured', null, '热榜尚未接入');
+    quota.consume({ resource: 'hotList' });
+    const raw = await zhihu.hotList({ limit: HOT_LIST_MAX });
+    return mapHotList(raw, iso(clock.now()));
+  }
+}
+
+function unavailable(err: unknown): AppError {
+  if (err instanceof AppError && err.code === 'QUOTA_EXHAUSTED') {
+    return new AppError('BRIEF_UNAVAILABLE', { message: '今天的热榜额度已用完，也没有可用的缓存', retryable: false });
+  }
+  if (err instanceof UpstreamError) {
+    if (err.kind === 'not_configured') return new AppError('BRIEF_UNAVAILABLE', { message: '实时热榜尚未接入，也没有缓存', retryable: false });
+    if (err.kind === 'auth') return new AppError('BRIEF_UNAVAILABLE', { message: '热榜服务鉴权失败，也没有缓存', retryable: false });
+    if (err.kind === 'rate_limit') return new AppError('BRIEF_UNAVAILABLE', { message: '热榜请求受限，也没有缓存，请稍后再试' });
+  }
+  return new AppError('BRIEF_UNAVAILABLE');
 }
