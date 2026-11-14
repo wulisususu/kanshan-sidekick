@@ -14,12 +14,32 @@ import { ConversationStore } from './conversations.js';
 import { mapSources } from './sources.js';
 import { normalizeQuestion } from './validate.js';
 
+/** 只含来源卡映射的钩子（不带追问上下文；测试与 Mock 引擎使用）。 */
 export const quickAskHooks: QuickAskHooks = {
-  mapSources: (items, question) => mapSources(items, question, new Date().toISOString()),
+  mapSources: (items, question, capturedAt) => mapSources(items, question, capturedAt),
 };
+
+/** 队友 C 提供给引擎的业务钩子：来源卡映射 + 追问上下文（按会话读取、回答完成后记录）。 */
+export function createQuickAskHooks(conversations: ConversationStore): QuickAskHooks {
+  return {
+    mapSources: (items, question, capturedAt) => mapSources(items, question, capturedAt),
+    history: (conversationId) => conversations.history(conversationId),
+    recordTurn: (turn) => conversations.recordTurn(turn),
+  };
+}
 
 export const quickAskRoutes: FastifyPluginAsync = async (app) => {
   const conversations = new ConversationStore(app.db, app.clock);
+  const hooks = createQuickAskHooks(conversations);
+  const purge = setInterval(() => {
+    try {
+      conversations.purge();
+    } catch (err) {
+      app.log.warn({ err: err instanceof Error ? err.name : typeof err }, 'conversation purge failed');
+    }
+  }, 30 * 60_000);
+  purge.unref();
+  app.addHook('onClose', async () => clearInterval(purge));
 
   app.post<{ Body: AskRequest }>('/ask', { schema: { body: ref('AskRequest') } }, async (req, reply) => {
     requireFeature(req, 'quickAsk');
@@ -47,7 +67,7 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
         dataMode: mode,
         input,
         conversationId,
-        engine: (ctx) => engine.run(ctx, quickAskHooks),
+        engine: (ctx) => engine.run(ctx, mode === 'mock' ? quickAskHooks : hooks),
       });
       if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: AskTaskCreated = { taskId: snap.taskId, conversationId, kind: 'ask', status: 'submitting', createdAt: snap.createdAt };
