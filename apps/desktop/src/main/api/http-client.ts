@@ -37,6 +37,8 @@ export interface HttpClientOptions {
 export class HttpApiClient implements ApiClient {
   readonly mode = 'http' as const;
   private session: SessionData | null = null;
+  /** 最近一次领到的会话 token：续期时交给服务端以继承任务归属（规范 API-01 V1.0.1）。 */
+  private lastToken: string | null = null;
   private pendingSession: Promise<ApiResult<SessionData>> | null = null;
 
   constructor(private readonly opts: HttpClientOptions) {}
@@ -50,20 +52,24 @@ export class HttpApiClient implements ApiClient {
       return { ok: true, data: this.session, meta: { requestId: 'cached', dataMode: 'live', servedAt: new Date().toISOString() } };
     }
     if (!this.pendingSession) {
-      this.pendingSession = this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false).finally(() => {
+      this.pendingSession = this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false, false, this.lastToken).finally(() => {
         this.pendingSession = null;
       });
     }
     const r = await this.pendingSession;
-    if (r.ok) this.session = r.data;
+    if (r.ok) {
+      this.session = r.data;
+      this.lastToken = r.data.sessionToken;
+    }
     return r;
   }
 
-  private async raw<T>(method: string, path: string, body: unknown, auth: boolean, idempotent = false): Promise<ApiResult<T>> {
+  private async raw<T>(method: string, path: string, body: unknown, auth: boolean, idempotent = false, bearer: string | null = null): Promise<ApiResult<T>> {
     const headers: Record<string, string> = { Accept: 'application/json', 'X-Request-Id': randomUUID() };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
     if (idempotent) headers['Idempotency-Key'] = randomUUID();
     if (auth && this.session) headers.Authorization = `Bearer ${this.session.sessionToken}`;
+    else if (bearer) headers.Authorization = `Bearer ${bearer}`;
     let res: Response;
     try {
       res = await this.opts.fetch(this.url(path), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });

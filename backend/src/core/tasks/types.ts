@@ -27,12 +27,17 @@ export type TaskEngine<I = unknown> = (ctx: TaskContext<I>) => Promise<void>;
 
 export interface CreateTaskOptions<I> {
   kind: TaskKind;
-  ownerDeviceId: string;
+  /** 归属凭据（会话的 ownerKey），用于快照 / SSE / 取消的访问控制。 */
+  ownerKey: string;
+  /** 客户端自报的设备 ID，只用于设备软额度。 */
+  deviceId: string;
   dataMode: Extract<DataMode, 'live' | 'mock'>;
   input: I;
   engine: TaskEngine<I>;
   parentTaskId?: string | null;
   conversationId?: string | null;
+  /** 深入分析继承父任务的完整证据集时为 true；普通任务由 search.progress 判定。 */
+  evidenceComplete?: boolean;
 }
 
 export interface StoredEvent {
@@ -45,7 +50,8 @@ export interface StoredEvent {
 export interface TaskRecordMeta {
   taskId: string;
   kind: TaskKind;
-  ownerDeviceId: string;
+  ownerKey: string;
+  deviceId: string;
   dataMode: Extract<DataMode, 'live' | 'mock'>;
   parentTaskId: string | null;
   conversationId: string | null;
@@ -53,6 +59,8 @@ export interface TaskRecordMeta {
   lastSeq: number;
   /** 仍保留在事件日志中的最小序号；小于它的游标已过期。 */
   firstSeq: number;
+  /** 检索是否完整：只有完整证据集才能被深入分析复用（API-09）。 */
+  evidenceComplete: boolean;
   createdAt: number;
   finishedAt: number | null;
 }

@@ -59,14 +59,18 @@ export const coreMigrations: Migration[] = [
       CREATE TABLE sessions (
         token_hash TEXT PRIMARY KEY,
         session_id TEXT NOT NULL UNIQUE,
+        -- 服务端随机生成的归属凭据：任务 / 会话 / 幂等记录都归属它，而不是客户端自报的 deviceId。
+        owner_key TEXT NOT NULL,
         device_id TEXT NOT NULL,
         platform TEXT NOT NULL,
         app_version TEXT NOT NULL,
         demo INTEGER NOT NULL,
         created_at INTEGER NOT NULL,
-        expires_at INTEGER NOT NULL
+        expires_at INTEGER NOT NULL,
+        revoked_at INTEGER
       );
       CREATE INDEX sessions_expires ON sessions(expires_at);
+      CREATE INDEX sessions_owner ON sessions(owner_key);
 
       CREATE TABLE usage_counters (
         day TEXT NOT NULL,
@@ -80,7 +84,8 @@ export const coreMigrations: Migration[] = [
       CREATE TABLE tasks (
         task_id TEXT PRIMARY KEY,
         kind TEXT NOT NULL,
-        owner_device TEXT NOT NULL,
+        owner_key TEXT NOT NULL,
+        device_id TEXT NOT NULL,
         status TEXT NOT NULL,
         data_mode TEXT NOT NULL,
         parent_task_id TEXT,
@@ -88,12 +93,14 @@ export const coreMigrations: Migration[] = [
         input_json TEXT NOT NULL,
         snapshot_json TEXT NOT NULL,
         last_seq INTEGER NOT NULL DEFAULT 0,
+        -- 检索是否完整（search.progress completed>=total，或深入分析继承自完整的父任务）。
+        evidence_complete INTEGER NOT NULL DEFAULT 0,
         first_seq INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL,
         finished_at INTEGER
       );
-      CREATE INDEX tasks_owner ON tasks(owner_device);
+      CREATE INDEX tasks_owner ON tasks(owner_key);
       CREATE INDEX tasks_finished ON tasks(finished_at);
 
       CREATE TABLE task_events (
@@ -107,19 +114,19 @@ export const coreMigrations: Migration[] = [
 
       CREATE TABLE conversations (
         conversation_id TEXT PRIMARY KEY,
-        owner_device TEXT NOT NULL,
+        owner_key TEXT NOT NULL,
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
 
       CREATE TABLE idempotency_keys (
-        device_id TEXT NOT NULL,
+        owner_key TEXT NOT NULL,
         scope TEXT NOT NULL,
         idem_key TEXT NOT NULL,
         status_code INTEGER NOT NULL,
         body_json TEXT NOT NULL,
         created_at INTEGER NOT NULL,
-        PRIMARY KEY (device_id, scope, idem_key)
+        PRIMARY KEY (owner_key, scope, idem_key)
       );
 
       CREATE TABLE snapshots (

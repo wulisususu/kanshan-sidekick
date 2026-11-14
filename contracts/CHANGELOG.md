@@ -1,5 +1,11 @@
 # API Contract Changelog
 
+## 2026-11-14 — V1.0.1（队长批准，PR #2 评审）
+- `SessionRequest.platform` 增加 `linux`，仅用于开发与测试环境；桌面端在 Linux 开发机上发送 `linux`。
+- `POST /sessions` 的 `security` 改为可选 bearer：携带上一个会话 token 可续期并继承任务归属，旧 token 吊销。
+- 明确 `deviceId` 不是身份凭证：任务、追问会话和幂等记录按服务端签发的归属判断，不按 `deviceId`。
+- 字段与响应结构不变；不携带旧 token 的客户端行为与 V1.0 相同（只是不能跨会话恢复任务）。
+
 ## 2026-11-14 — KANS-API-001 V1.0 machine-readable baseline
 - Added OpenAPI 3.1.0 for all V1.0 REST endpoints and task SSE payloads.
 - Added shared Mock scenario registry, DTO fixtures and representative SSE scripts.

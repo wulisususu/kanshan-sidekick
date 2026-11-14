@@ -54,6 +54,8 @@ export interface AppConfig {
   databasePath: string;
   contractsDir: string;
   sessionTtlMinutes: number;
+  /** 会话过期后仍可凭旧 token 续期（继承任务归属）的时长。 */
+  sessionRenewGraceHours: number;
   rateLimitPerMinute: number;
   sseKeepAliveMs: number;
   /** 任务结束后事件日志保留时长；超过后 Last-Event-ID 续传返回 409 EVENT_CURSOR_EXPIRED。 */
@@ -153,6 +155,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
     databasePath: path(env, 'DATABASE_PATH', 'data/kanshan.db'),
     contractsDir: path(env, 'KANSHAN_CONTRACTS_DIR', '../contracts'),
     sessionTtlMinutes: int(env, 'SESSION_TTL_MINUTES', 120, 5, 24 * 60),
+    sessionRenewGraceHours: int(env, 'SESSION_RENEW_GRACE_HOURS', 24, 1, 24 * 30),
     rateLimitPerMinute: int(env, 'RATE_LIMIT_PER_MINUTE', 120, 1),
     sseKeepAliveMs: int(env, 'SSE_KEEPALIVE_MS', 15_000, 10),
     taskEventRetentionMinutes: int(env, 'TASK_EVENT_RETENTION_MINUTES', 30, 1),

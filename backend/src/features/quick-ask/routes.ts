@@ -38,16 +38,18 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
     }
 
     return withIdempotency(req, reply, 'ask', () => {
-      const conversationId = conversations.resolve(req.body.conversationId, session.deviceId);
+      const conversationId = conversations.resolve(req.body.conversationId, session.ownerKey);
       const input: AskTaskInput = { question, conversationId, sourceContext: req.body.sourceContext ?? 'panel' };
-      const snap = app.tasks.create({
+      const snap = app.tasks.create<AskTaskInput>({
         kind: 'ask',
-        ownerDeviceId: session.deviceId,
+        ownerKey: session.ownerKey,
+        deviceId: session.deviceId,
         dataMode: mode,
         input,
         conversationId,
         engine: (ctx) => engine.run(ctx, quickAskHooks),
       });
+      if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: AskTaskCreated = { taskId: snap.taskId, conversationId, kind: 'ask', status: 'submitting', createdAt: snap.createdAt };
       return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
     });

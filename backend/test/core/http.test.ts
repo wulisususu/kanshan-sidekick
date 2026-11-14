@@ -117,9 +117,11 @@ describe('匿名会话（API-01）', () => {
     expect(a.json().meta.dataMode).toBe('mock');
   });
 
-  it('platform 只接受契约中的 windows|macos', async () => {
+  it('platform 只接受契约中的 windows|macos|linux（linux 用于开发测试）', async () => {
     app = await makeApp();
-    const res = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'linux' } });
+    const linux = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'linux' } });
+    expect(linux.statusCode).toBe(200);
+    const res = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'freebsd' } });
     expect(res.statusCode).toBe(400);
     expect(res.json().error.details).toContainEqual({ field: 'platform', reason: 'invalid_value' });
   });

@@ -14,7 +14,7 @@ const files = execFileSync('git', ['ls-files', '--cached', '--others', '--exclud
 
 const patterns = [
   { name: 'OpenAI/DeepSeek 风格密钥', re: /\bsk-[A-Za-z0-9]{24,}\b/ },
-  { name: '环境变量中的明文密钥', re: /^(?:ZHIHU_ACCESS_SECRET|DEEPSEEK_API_KEY)\s*=\s*(?!$|<|your|changeme|\s*#)\S{12,}/m },
+  { name: '环境变量中的明文密钥', re: /^(?:ZHIHU_ACCESS_SECRET|DEEPSEEK_API_KEY)[ \t]*=[ \t]*(?!<|your|changeme|#)[^\s#]{12,}/m },
   { name: 'Bearer 明文 token', re: /Bearer\s+[A-Za-z0-9._-]{32,}/ },
 ];
 

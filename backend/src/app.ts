@@ -11,7 +11,9 @@ import { AppError, toAppError } from './core/errors.js';
 import { errorPayload, requestIdFrom, systemClock, type Clock } from './core/http.js';
 import { IdempotencyStore } from './core/idempotency.js';
 import { newRequestId } from './core/ids.js';
+import { safeError } from './core/log.js';
 import { loadMockData } from './core/mock.js';
+import { MockTransport } from './core/mock-transport.js';
 import { UnconfiguredModel, type ModelPort } from './core/model/port.js';
 import { QuotaManager } from './core/quota.js';
 import { SessionStore, bearerToken, dataModeOf } from './core/session.js';
@@ -78,7 +80,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
             const r = contract.validate('TaskEventEnvelope', env);
             return r.ok ? null : JSON.stringify(r.errors);
           },
-    onEngineError: (taskId, err) => app.log.error({ taskId, err }, 'task engine failed'),
+    // 只记录脱敏字段：异常消息可能包含上游请求内容、用户问题或密钥。
+    onEngineError: (taskId, err) => app.log.error({ taskId, err: safeError(err) }, 'task engine failed'),
   });
 
   const services: AppServices = {
@@ -86,12 +89,13 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     clock,
     db,
     contract,
-    sessions: new SessionStore(db, clock, config.sessionTtlMinutes * 60_000),
+    sessions: new SessionStore(db, clock, config.sessionTtlMinutes * 60_000, config.sessionRenewGraceHours * 3600_000),
     quota: new QuotaManager(db, clock, config.quota),
     idempotency: new IdempotencyStore(db, clock),
     tasks,
     snapshots: new SnapshotStore(db),
     mock,
+    mockTransport: new MockTransport(mock.transport.disconnectAfterEvents),
     zhihu: opts.zhihu ?? new UnconfiguredZhihuAdapter(),
     model: opts.model ?? new UnconfiguredModel(),
     liveEngines,
@@ -114,7 +118,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       e = new AppError('VALIDATION_ERROR', { message: err.statusCode === 413 ? '请求体过大' : '请求格式不正确' });
     } else e = toAppError(err);
     // 预期内的降级（503 等 AppError）只记 warn，不打堆栈；未知异常记 error（仅服务端日志，响应已脱敏）。
-    if (!(err instanceof AppError) && e.status >= 500) req.log.error({ err }, 'request failed');
+    if (!(err instanceof AppError) && e.status >= 500) req.log.error({ err: safeError(err) }, 'request failed');
     else if (e.status >= 500) req.log.warn({ code: e.code }, 'request degraded');
     if (e.retryAfterSec !== undefined) reply.header('Retry-After', String(e.retryAfterSec));
     return reply.code(e.status).send(errorPayload(req, e, clock));

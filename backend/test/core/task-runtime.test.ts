@@ -34,7 +34,7 @@ async function until(fn: () => boolean, ms = 2000) {
 }
 
 const ask = (rt: TaskRuntime, engine: TaskEngine, device = 'dev') =>
-  rt.create({ kind: 'ask', ownerDeviceId: device, dataMode: 'mock', input: { question: 'q' }, engine });
+  rt.create({ kind: 'ask', ownerKey: device, deviceId: device, dataMode: 'mock', input: { question: 'q' }, engine });
 
 describe('TaskRuntime', () => {
   it('事件按序编号、持久化，快照由事件归并；正常返回补发 task.done(succeeded)', async () => {
@@ -89,7 +89,8 @@ describe('TaskRuntime', () => {
     const rt = runtime();
     const snap = rt.create({
       kind: 'decision',
-      ownerDeviceId: 'dev',
+      ownerKey: 'dev',
+      deviceId: 'dev',
       dataMode: 'mock',
       input: {},
       engine: async (ctx) => {
@@ -118,7 +119,7 @@ describe('TaskRuntime', () => {
     expect(rt.eventsAfter(snap.taskId, 0).map((e) => e.type)).toEqual(['task.error']);
   });
 
-  it('其他设备读取、取消任务 → 404 TASK_NOT_FOUND', async () => {
+  it('其他归属读取、取消任务 → 404 TASK_NOT_FOUND', async () => {
     const rt = runtime();
     const snap = ask(rt, async () => {});
     expect(() => rt.snapshot(snap.taskId, 'other')).toThrow(/查询不到/);
@@ -139,6 +140,57 @@ describe('TaskRuntime', () => {
     const { snapshot } = rt2.snapshot(snap.taskId, 'dev');
     expect(snapshot.status).toBe('failed');
     expect(snapshot.error?.retryable).toBe(true);
+  });
+
+  it('创建后立即取消：引擎根本不启动（不会消耗上游额度）', async () => {
+    const rt = runtime();
+    let started = false;
+    const snap = ask(rt, async () => {
+      started = true;
+    });
+    expect(rt.cancel(snap.taskId, 'dev').status).toBe('cancelled');
+    await sleep(30);
+    expect(started).toBe(false);
+    expect(rt.eventsAfter(snap.taskId, 0).map((e) => e.type)).toEqual(['task.done']);
+  });
+
+  it('引擎同步抛错也会以 task.error 结束', async () => {
+    const rt = runtime();
+    const snap = ask(rt, (() => {
+      throw new Error('sync boom');
+    }) as unknown as TaskEngine);
+    await until(() => !rt.isRunning(snap.taskId));
+    expect(rt.snapshot(snap.taskId, 'dev').snapshot.status).toBe('failed');
+  });
+
+  it('search.progress 达到 total 才记为检索完整；中途取消保持不完整', async () => {
+    const rt = runtime();
+    const full = ask(rt, async (ctx) => {
+      ctx.emit('search.progress', { completed: 1, total: 2 });
+      ctx.emit('search.progress', { completed: 2, total: 2 });
+    });
+    await until(() => !rt.isRunning(full.taskId));
+    expect(rt.meta(full.taskId, 'dev').evidenceComplete).toBe(true);
+    const partial = ask(rt, async (ctx) => {
+      ctx.emit('search.progress', { completed: 1, total: 3 });
+      await ctx.sleep(10_000);
+    });
+    await until(() => rt.eventsAfter(partial.taskId, 0).length === 1);
+    rt.cancel(partial.taskId, 'dev');
+    expect(rt.meta(partial.taskId, 'dev').evidenceComplete).toBe(false);
+  });
+
+  it('清理不会删除仍在运行（长时间没有事件）的任务', async () => {
+    const clock = new FakeClock();
+    const rt = runtime({ clock });
+    const snap = ask(rt, async (ctx) => {
+      await ctx.sleep(60_000);
+    });
+    await sleep(10);
+    clock.advance(48 * 3600_000);
+    expect(rt.prune()).toEqual({ events: 0, tasks: 0 });
+    expect(rt.snapshot(snap.taskId, 'dev').snapshot.status).toBe('submitting');
+    rt.shutdown();
   });
 
   it('清理：事件日志过期后游标返回 409；任务过期后 404', async () => {

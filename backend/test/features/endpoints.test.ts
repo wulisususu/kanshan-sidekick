@@ -5,7 +5,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { PackStore } from '../../src/features/high-vote-game/store.js';
-import { expectContract, makeApp, newSession, waitForTask, type TestSession } from '../helpers.js';
+import { FakeClock, expectContract, makeApp, newSession, waitForTask, type TestSession } from '../helpers.js';
 
 let app: FastifyInstance;
 afterEach(async () => {
@@ -263,6 +263,19 @@ describe('帮我拿主意（API-07/08/09）', () => {
     expect((await post(s, '/decision', { ...base, depth: 'deep', angles: [{ angleId: 'a1', query: 'x' }, { angleId: 'a2', query: 'y' }] })).statusCode).toBe(400);
   });
 
+  it('深入分析：检索中途取消的任务即使已有部分证据也不能复用（409）', async () => {
+    app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '1' });
+    const s = await newSession(app);
+    const parent = await decide(s);
+    await waitForTask(app, s, parent, (t) => t.evidence.length > 0);
+    expect((await post(s, `/tasks/${parent}/cancel`, {})).json().data.status).toBe('cancelled');
+    const snap = (await get(s, `/tasks/${parent}`)).json().data;
+    expect(snap.evidence.length).toBeGreaterThan(0);
+    const deep = await post(s, `/decision/${parent}/deepen`, { depth: 'full' });
+    expect(deep.statusCode).toBe(409);
+    expect(deep.json().error.code).toBe('EVIDENCE_UNAVAILABLE');
+  });
+
   it('深入分析：原任务完成后复用证据（新 taskId + parentTaskId）；进行中 / 无证据 / 随手问 → 409；不存在 → 404', async () => {
     app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '0.05' });
     const s = await newSession(app);
@@ -296,13 +309,41 @@ describe('通用任务（API-10/12）', () => {
     expect((await post(s, '/tasks/tsk_ask_nope/cancel', {})).statusCode).toBe(404);
   });
 
-  it('会话重领后（同一 deviceId）仍能按 taskId 恢复任务', async () => {
-    app = await makeApp();
+  it('只凭 deviceId 不能访问任务：冒用他人 deviceId 领新会话后查询 / 取消 / 追问都失败', async () => {
+    app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '1' });
+    const victim = await newSession(app);
+    const created = (await post(victim, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data;
+    const attacker = await newSession(app, { deviceId: victim.deviceId });
+    expect((await get(attacker, `/tasks/${created.taskId}`)).statusCode).toBe(404);
+    expect((await post(attacker, `/tasks/${created.taskId}/cancel`, {})).statusCode).toBe(404);
+    expect((await post(attacker, `/decision/${created.taskId}/deepen`, { depth: 'full' })).statusCode).toBe(404);
+    const follow = await post(attacker, '/ask', { question: '偷偷追问一下', conversationId: created.conversationId });
+    expect(follow.statusCode).toBe(400);
+    expect((await get(victim, `/tasks/${created.taskId}`)).json().data.status).not.toBe('cancelled');
+  });
+
+  it('携带上一个会话 token 续期：继承任务归属，旧 token 吊销；他人 token / 其他设备 / 超出宽限期都不能继承', async () => {
+    const clock = new FakeClock();
+    app = await makeApp({ SESSION_TTL_MINUTES: '5', SESSION_RENEW_GRACE_HOURS: '1' }, { clock });
     const s1 = await newSession(app);
     const taskId = (await post(s1, '/ask', { question: 'RAG 和微调有什么区别？', conversationId: null })).json().data.taskId;
-    const s2 = await newSession(app, { deviceId: s1.deviceId });
-    const snap = await waitForTask(app, s2, taskId, (t) => t.status === 'succeeded');
-    expect(snap.taskId).toBe(taskId);
+    clock.advance(10 * 60_000); // s1 已过期，但仍在 1 小时宽限期内
+    expect((await get(s1, `/tasks/${taskId}`)).statusCode).toBe(401);
+
+    // 其他设备拿着这个 token 也不能继承
+    const wrongDevice = await newSession(app, { headers: s1.auth });
+    expect((await get(wrongDevice, `/tasks/${taskId}`)).statusCode).toBe(404);
+
+    const s2 = await newSession(app, { deviceId: s1.deviceId, headers: s1.auth });
+    expect((await get(s2, `/tasks/${taskId}`)).statusCode).toBe(200);
+    // 旧 token 已被轮换，不能再用来续期第二次
+    const replay = await newSession(app, { deviceId: s1.deviceId, headers: s1.auth });
+    expect((await get(replay, `/tasks/${taskId}`)).statusCode).toBe(404);
+
+    // 超出宽限期后不能继承
+    clock.advance(2 * 3600_000);
+    const late = await newSession(app, { deviceId: s1.deviceId, headers: s2.auth });
+    expect((await get(late, `/tasks/${taskId}`)).statusCode).toBe(404);
   });
 
   it('取消返回 CancelResult；重复取消幂等', async () => {

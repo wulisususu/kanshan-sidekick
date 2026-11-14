@@ -1,8 +1,10 @@
 /**
  * TaskRuntime（队长维护）：任务状态在服务端，SSE 连接状态在客户端，二者严格分离。
  * - 关闭面板、SSE 断线、客户端离线都不会取消任务；只有 cancel() 会；
+ * - 任务归属服务端签发的 ownerKey（见 session.ts），不是客户端自报的 deviceId；
  * - 事件按 seq 持久化到 SQLite，支持 Last-Event-ID 重放；保留期过后游标过期（409）；
- * - 进程重启时仍在运行的任务会被标记为 failed（如实说明“服务重启”），不会假装成功。
+ * - 进程重启时仍在运行的任务会被标记为 failed（如实说明“服务重启”），不会假装成功；
+ * - 清理只删除已结束的任务，运行中的任务不会因为长时间没有事件而消失。
  */
 import { EventEmitter } from 'node:events';
 import type { Db } from '../db.js';
@@ -28,13 +30,15 @@ export interface TaskRuntimeOptions {
   taskRetentionMs: number;
   /** 非生产环境下用契约校验每个事件，尽早发现字段不一致。 */
   validateEvent?: (envelope: TaskEventEnvelope) => string | null;
+  /** 引擎异常回调。注意：err 可能含上游请求内容，调用方只能记录脱敏字段（见 core/log.ts）。 */
   onEngineError?: (taskId: string, err: unknown) => void;
 }
 
 interface TaskRow {
   task_id: string;
   kind: TaskKind;
-  owner_device: string;
+  owner_key: string;
+  device_id: string;
   status: string;
   data_mode: 'live' | 'mock';
   parent_task_id: string | null;
@@ -43,6 +47,7 @@ interface TaskRow {
   snapshot_json: string;
   last_seq: number;
   first_seq: number;
+  evidence_complete: number;
   created_at: number;
   updated_at: number;
   finished_at: number | null;
@@ -62,7 +67,7 @@ export class TaskRuntime {
 
   /** 启动时调用：把上次进程遗留的未结束任务标记为失败。 */
   recoverInterrupted(): number {
-    const rows = this.db.prepare("SELECT task_id FROM tasks WHERE finished_at IS NULL").all() as { task_id: string }[];
+    const rows = this.db.prepare('SELECT task_id FROM tasks WHERE finished_at IS NULL').all() as { task_id: string }[];
     for (const r of rows) {
       this.append(r.task_id, 'task.error', { code: 'INTERNAL_ERROR', message: '服务重启，任务已中断，可以重新发起', retryable: true });
     }
@@ -75,10 +80,23 @@ export class TaskRuntime {
     const snapshot = initialSnapshot(taskId, o.kind, iso(now));
     this.db
       .prepare(
-        `INSERT INTO tasks (task_id, kind, owner_device, status, data_mode, parent_task_id, conversation_id, input_json, snapshot_json, created_at, updated_at)
-         VALUES (?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?)`,
+        `INSERT INTO tasks (task_id, kind, owner_key, device_id, status, data_mode, parent_task_id, conversation_id, input_json, snapshot_json, evidence_complete, created_at, updated_at)
+         VALUES (?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
-      .run(taskId, o.kind, o.ownerDeviceId, o.dataMode, o.parentTaskId ?? null, o.conversationId ?? null, JSON.stringify(o.input ?? null), JSON.stringify(snapshot), now, now);
+      .run(
+        taskId,
+        o.kind,
+        o.ownerKey,
+        o.deviceId,
+        o.dataMode,
+        o.parentTaskId ?? null,
+        o.conversationId ?? null,
+        JSON.stringify(o.input ?? null),
+        JSON.stringify(snapshot),
+        o.evidenceComplete ? 1 : 0,
+        now,
+        now,
+      );
 
     const controller = new AbortController();
     this.running.set(taskId, controller);
@@ -86,7 +104,7 @@ export class TaskRuntime {
       taskId,
       kind: o.kind,
       input: o.input,
-      deviceId: o.ownerDeviceId,
+      deviceId: o.deviceId,
       dataMode: o.dataMode,
       parentTaskId: o.parentTaskId ?? null,
       signal: controller.signal,
@@ -110,9 +128,16 @@ export class TaskRuntime {
         }),
     };
 
-    // 先返回 202，再在下一轮事件循环启动引擎。
+    // 先返回 202，再在下一轮事件循环启动引擎；期间被取消（或服务关闭）则根本不启动，不消耗任何上游额度。
     setImmediate(() => {
-      o.engine(ctx).then(
+      if (controller.signal.aborted) return;
+      let run: Promise<void>;
+      try {
+        run = o.engine(ctx);
+      } catch (err) {
+        run = Promise.reject(err);
+      }
+      run.then(
         () => {
           if (!controller.signal.aborted) this.append(taskId, 'task.done', { status: 'succeeded', finishedAt: iso(this.clock.now()) });
         },
@@ -142,10 +167,16 @@ export class TaskRuntime {
       const snapshot = applyEvent(JSON.parse(row.snapshot_json) as TaskSnapshot, event);
       const now = this.clock.now();
       const terminal = TERMINAL_EVENTS.has(type);
+      // 检索完成：所有检索角度都已返回（completed ≥ total）。之后才允许深入分析复用证据。
+      let evidenceComplete = row.evidence_complete;
+      if (type === 'search.progress') {
+        const p = data as TaskEventPayloads['search.progress'];
+        if (p.total > 0 && p.completed >= p.total) evidenceComplete = 1;
+      }
       this.db.prepare('INSERT INTO task_events (task_id, seq, type, occurred_at, data_json) VALUES (?, ?, ?, ?, ?)').run(taskId, seq, type, occurredAt, JSON.stringify(data));
       this.db
-        .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
-        .run(seq, snapshot.status, JSON.stringify(snapshot), now, terminal ? now : null, taskId);
+        .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, evidence_complete = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
+        .run(seq, snapshot.status, JSON.stringify(snapshot), evidenceComplete, now, terminal ? now : null, taskId);
       return event;
     });
     if (!stored) return null;
@@ -161,36 +192,42 @@ export class TaskRuntime {
     return this.db.prepare('SELECT * FROM tasks WHERE task_id = ?').get(taskId) as TaskRow | undefined;
   }
 
-  /** 按归属读取任务元信息；不属于该设备的任务与不存在一样返回 404，不泄露存在性。 */
-  meta(taskId: string, deviceId: string): TaskRecordMeta {
+  /** 按归属读取任务；不属于该 ownerKey 的任务与不存在一样返回 404，不泄露存在性。 */
+  private owned(taskId: string, ownerKey: string): TaskRow {
     const row = this.row(taskId);
-    if (!row || row.owner_device !== deviceId) throw taskNotFound();
+    if (!row || row.owner_key !== ownerKey) throw taskNotFound();
+    return row;
+  }
+
+  meta(taskId: string, ownerKey: string): TaskRecordMeta {
+    const row = this.owned(taskId, ownerKey);
     return {
       taskId: row.task_id,
       kind: row.kind,
-      ownerDeviceId: row.owner_device,
+      ownerKey: row.owner_key,
+      deviceId: row.device_id,
       dataMode: row.data_mode,
       parentTaskId: row.parent_task_id,
       conversationId: row.conversation_id,
       input: JSON.parse(row.input_json) as unknown,
       lastSeq: row.last_seq,
       firstSeq: row.first_seq,
+      evidenceComplete: row.evidence_complete === 1,
       createdAt: row.created_at,
       finishedAt: row.finished_at,
     };
   }
 
-  snapshot(taskId: string, deviceId: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
-    const row = this.row(taskId);
-    if (!row || row.owner_device !== deviceId) throw taskNotFound();
+  snapshot(taskId: string, ownerKey: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
+    const row = this.owned(taskId, ownerKey);
     return { snapshot: JSON.parse(row.snapshot_json) as TaskSnapshot, dataMode: row.data_mode };
   }
 
   /** 用户主动取消（API-12）：幂等；已结束的任务保持原状态。 */
-  cancel(taskId: string, deviceId: string): CancelResult {
-    this.meta(taskId, deviceId);
+  cancel(taskId: string, ownerKey: string): CancelResult {
+    this.owned(taskId, ownerKey);
     this.append(taskId, 'task.done', { status: 'cancelled', finishedAt: iso(this.clock.now()) });
-    const { snapshot } = this.snapshot(taskId, deviceId);
+    const { snapshot } = this.snapshot(taskId, ownerKey);
     return { taskId, status: snapshot.status, updatedAt: snapshot.updatedAt };
   }
 
@@ -216,8 +253,8 @@ export class TaskRuntime {
   }
 
   /**
-   * 清理：结束超过 eventRetention 的任务删除事件日志（之后的续传返回 409），
-   * 超过 taskRetention 的任务整体删除（之后 GET 返回 404，客户端视为结果未知）。
+   * 清理（只针对已结束的任务）：结束超过 eventRetention 的删除事件日志（之后续传返回 409），
+   * 结束超过 taskRetention 的整体删除（之后 GET 返回 404，客户端视为结果未知）。
    */
   prune(): { events: number; tasks: number } {
     const now = this.clock.now();
@@ -230,9 +267,7 @@ export class TaskRuntime {
         events += Number(this.db.prepare('DELETE FROM task_events WHERE task_id = ?').run(t.task_id).changes);
         this.db.prepare('UPDATE tasks SET first_seq = ? WHERE task_id = ?').run(t.last_seq + 1, t.task_id);
       }
-      const tasks = Number(
-        this.db.prepare('DELETE FROM tasks WHERE COALESCE(finished_at, updated_at) <= ?').run(now - this.opts.taskRetentionMs).changes,
-      );
+      const tasks = Number(this.db.prepare('DELETE FROM tasks WHERE finished_at IS NOT NULL AND finished_at <= ?').run(now - this.opts.taskRetentionMs).changes);
       return { events, tasks };
     });
   }
@@ -243,4 +278,3 @@ export class TaskRuntime {
     this.running.clear();
   }
 }
-

@@ -15,7 +15,9 @@ export interface paths {
         put?: never;
         /**
          * 创建短期匿名应用会话
-         * @description 首次连接使用；deviceId 仅用于体验和软额度辅助，不是防刷身份凭证。知乎 OAuth 默认关闭。
+         * @description 首次连接使用；deviceId 仅用于体验和软额度辅助，不是身份凭证，也不能据此访问任务。知乎 OAuth 默认关闭。
+         *     续期（可选）：在 Authorization 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在服务端宽限期内），
+         *     新会话继承其任务与追问会话的归属，旧 token 随即吊销；不携带或不满足条件时签发全新归属，不能恢复旧任务。
          */
         post: operations["createSession"];
         delete?: never;
@@ -278,8 +280,11 @@ export interface components {
             /** Format: uuid */
             deviceId: string;
             appVersion: string;
-            /** @enum {string} */
-            platform: "windows" | "macos";
+            /**
+             * @description linux 仅用于开发与测试环境；比赛安装包为 Windows / macOS。
+             * @enum {string}
+             */
+            platform: "windows" | "macos" | "linux";
             /** @default false */
             demoMode: boolean;
         };

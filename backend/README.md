@@ -27,7 +27,7 @@ cd apps/desktop
 KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 ```
 
-> 契约规定 `SessionRequest.platform` 只能是 `windows|macos`。桌面端在 Linux 开发机上会发送 `linux`，后端按契约返回 400。这个问题还在等队长决定，详见「待确认」。
+契约 V1.0.1 起 `platform` 接受 `linux`，Linux 开发机上的桌面端可以直接连接。
 
 ## 常用命令
 
@@ -51,10 +51,11 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `KANSHAN_MOCK_TIME_SCALE` | `1` | Mock 事件时间轴倍率，例如 `0.1` 为 10 倍速 |
 | `ALLOW_DEMO_SESSIONS` | `false` | live 模式下是否允许 `demoMode=true` 的会话（这类会话拿到演示数据） |
 | `DATABASE_PATH` | `data/kanshan.db` | SQLite 文件路径；测试使用 `:memory:` |
+| `SESSION_TTL_MINUTES` / `SESSION_RENEW_GRACE_HOURS` | `120` / `24` | 会话有效期；过期后仍可凭旧 token 续期（继承任务归属）的宽限期 |
 | `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
 | `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
 
-密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头，并且有测试保证密钥和会话 token 不出现在任何响应或日志中。
+密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头；异常只记录类型、错误码、上游分类和调用栈帧（`core/log.ts` 的 `safeError`），**不记录异常消息**，因为消息里可能有上游请求内容、用户问题或密钥。有测试保证密钥、会话 token 和用户问题不出现在任何响应或日志中。
 
 ## 目录与负责人
 
@@ -104,7 +105,10 @@ backend/src/
 - 任务状态由服务端持有。关闭面板、SSE 断线、客户端离线都**不会**取消任务，只有 `POST /tasks/{id}/cancel` 会取消。取消是幂等的，已结束的任务保持原状态不变。
 - 事件按 `seq` 写入 SQLite，事件 ID 格式为 `{taskId}:{seq}`。重连时带上 `Last-Event-ID` 可以续传。任务结束超过 `TASK_EVENT_RETENTION_MINUTES` 后事件日志会被清理，此时续传返回 `409 EVENT_CURSOR_EXPIRED`，客户端应改为查询快照。
 - 任务结束超过 `TASK_RETENTION_HOURS` 后会被删除，查询返回 `404 TASK_NOT_FOUND`（客户端应视为「结果未知」，不是失败）。
-- 任务按 deviceId 归属：会话过期重新领取后，同一设备仍能按 taskId 恢复任务；其他设备访问时返回 404。
+- **归属**：`deviceId` 是客户端自报的，不是身份凭证。每个会话有一个服务端随机生成、不下发的 `ownerKey`，任务、追问会话、幂等记录都属于它；不属于本归属的任务一律返回 404。
+- **跨会话恢复**：`POST /sessions` 时在 `Authorization` 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在 `SESSION_RENEW_GRACE_HOURS` 内），新会话继承 `ownerKey`，旧 token 立即吊销。拿不出旧 token 时只会得到新归属，知道别人的 deviceId 和 taskId 也无法访问其任务。
+- **深入分析**只复用检索完整的证据集：收到所有角度的 `search.progress`（completed ≥ total）才算完整，检索中途取消或失败的任务返回 409。
+- 创建后在引擎启动前就被取消的任务，引擎不会启动；清理只删除已结束的任务。
 - 进程重启时，仍在运行的任务会被标记为 `failed`，`retryable=true`，原因如实写明「服务重启，任务已中断」。
 - 心跳是注释帧 `: keep-alive`，默认每 15 秒一次。发出终态事件后服务器会主动结束响应。
 
@@ -117,10 +121,10 @@ backend/src/
 - 统一错误处理：规范 2.2 的全部错误码。请求校验失败时返回 `details[{field, reason}]`；未知异常脱敏后返回。
 - 请求 ID 和日志：支持 `X-Request-Id`，日志脱敏 Authorization。
 - 健康检查：返回 ok 或 degraded；数据库不可用时返回非 2xx。
-- 匿名会话：token 只保存哈希；live 模式默认拒绝演示会话；功能开关如实反映当前可用能力。
+- 匿名会话：token 只保存哈希；服务端签发归属凭据，支持携带旧 token 续期（轮换吊销）；live 模式默认拒绝演示会话；功能开关如实反映当前可用能力。
 - 额度管理：自建每日计数、20% 预留、设备软上限、按配置时区切分计数日、quota 只能调高的校准。`/usage` 返回这些计数。
 - 公共基础：TTL 缓存与请求去重、Idempotency-Key、全局频率限制（429 + Retry-After）。
-- 通用任务系统：TaskRuntime（创建、取消、快照、事件持久化、清理、重启恢复）和 SSE（重放、心跳、游标过期、断线演示）。
+- 通用任务系统：TaskRuntime（创建、取消、快照、事件持久化、检索完整性、清理、重启恢复）和 SSE（重放、心跳、游标过期，以及 `task-reconnecting` / `task-result-unknown` 两种断线演示）。
 - Mock 模式：全部 12 个接口都符合契约，覆盖规范 §10 的所有共享 Mock 场景。用桌面端真实的 `HttpApiClient` 跑过一遍端到端联调，结果正常。
 - 预留接口：`ZhihuPort`、`ModelPort`、`QuickAskEnginePort`、`DecisionEnginePort`，以及 A/B/C 各自的服务入口和待办；live 验收清单写成了 `it.todo`。
 
@@ -132,3 +136,4 @@ backend/src/
 4. **DeepSeek `ModelPort` 实现与决策引擎**（队长）：并发检索、先推证据、结构化分析、证据 ID 校验（最多修复一次），以及深入分析。
 5. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
 6. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
+7. 桌面端目前只在内存中保留上一个会话 token：同一次运行内会话过期可以续期恢复，**应用重启后还不能恢复旧任务**。需要把 token 存进系统安全存储（Linux 没有安全存储时不保存）。

@@ -11,7 +11,7 @@ import { iso, sendOk, successMeta } from '../../core/http.js';
 import { newId } from '../../core/ids.js';
 import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
-import type { DecisionPlan, DecisionRequest, DecisionTaskCreated, DeepenRequest, PlanRequest, SearchAngle, SourceRef, TaskSnapshot } from '../../core/types.js';
+import type { DecisionPlan, DecisionRequest, DecisionTaskCreated, DeepenRequest, PlanRequest, SearchAngle, SourceRef } from '../../core/types.js';
 import { sanitizeZhihuUrl } from '../../core/zhihu/url.js';
 
 const PLAN_TTL_MS = 15 * 60_000;
@@ -73,7 +73,8 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
     };
     const mode = dataModeOf(req);
     return withIdempotency(req, reply, 'decision', () => {
-      const snap = app.tasks.create({ kind: 'decision', ownerDeviceId: session.deviceId, dataMode: mode, input, engine: (ctx) => engine.run(ctx) });
+      const snap = app.tasks.create<DecisionTaskInput>({ kind: 'decision', ownerKey: session.ownerKey, deviceId: session.deviceId, dataMode: mode, input, engine: (ctx) => engine.run(ctx) });
+      if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: DecisionTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'decision', parentTaskId: null, createdAt: snap.createdAt };
       return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
     });
@@ -90,24 +91,28 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
     async (req, reply) => {
       requireFeature(req, 'decision');
       const session = sessionOf(req);
-      const parentMeta = app.tasks.meta(req.params.taskId, session.deviceId);
-      const { snapshot: parent } = app.tasks.snapshot(req.params.taskId, session.deviceId);
+      const parentMeta = app.tasks.meta(req.params.taskId, session.ownerKey);
+      const { snapshot: parent } = app.tasks.snapshot(req.params.taskId, session.ownerKey);
       if (parentMeta.kind !== 'decision') throw new AppError('EVIDENCE_UNAVAILABLE', { message: '只有决策任务可以深入分析' });
       if (app.tasks.isRunning(parentMeta.taskId)) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务还在检索，证据尚不完整' });
-      if (!hasReusableEvidence(parent)) throw new AppError('EVIDENCE_UNAVAILABLE');
+      // 只复用检索已完成的完整证据集：检索中途取消 / 失败的任务即使有部分证据也不能复用。
+      if (!parentMeta.evidenceComplete || parent.evidence.length === 0) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务的检索没有完成，需要重新搜索' });
       const engine = engineFor(req);
       const base = parentMeta.input as DecisionTaskInput;
       const input: DecisionTaskInput = { ...base, depth: req.body.depth };
       const mode = dataModeOf(req);
       return withIdempotency(req, reply, `decision.deepen:${parentMeta.taskId}`, () => {
-        const snap = app.tasks.create({
+        const snap = app.tasks.create<DecisionTaskInput>({
           kind: 'decision',
-          ownerDeviceId: session.deviceId,
+          ownerKey: session.ownerKey,
+          deviceId: session.deviceId,
           dataMode: mode,
           input,
           parentTaskId: parentMeta.taskId,
+          evidenceComplete: true,
           engine: (ctx) => engine.deepen(ctx, { evidence: parent.evidence }),
         });
+        if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
         const data: DecisionTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'decision', parentTaskId: parentMeta.taskId, createdAt: snap.createdAt };
         return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
       });
@@ -115,7 +120,3 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
   );
 };
 
-/** 深入分析只复用已完成检索的完整证据集；不偷偷重新消耗搜索额度（API-09）。 */
-function hasReusableEvidence(parent: TaskSnapshot): boolean {
-  return parent.evidence.length > 0;
-}

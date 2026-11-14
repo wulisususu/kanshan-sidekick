@@ -144,6 +144,19 @@ describe('SSE（API-11）', () => {
     expect(second.frames.at(-1)!.event).toBe('task.done');
   });
 
+  it('Mock task-result-unknown：首个连接中断后，重连与快照都只能得到网络错误；任务本身照常完成', async () => {
+    await start();
+    const s = await newSession(app);
+    const taskId = await createAsk(s, 'task-result-unknown');
+    const first = await readStream(`/tasks/${taskId}/events`, s);
+    expect(first.frames).toHaveLength(4);
+    await expect(fetch(`${base}/tasks/${taskId}/events`, { headers: { ...s.auth, 'last-event-id': first.frames.at(-1)!.id! } })).rejects.toThrow();
+    await expect(fetch(`${base}/tasks/${taskId}`, { headers: s.auth })).rejects.toThrow();
+    const owner = app.sessions.verify(s.token)!.ownerKey;
+    for (let i = 0; i < 200 && app.tasks.isRunning(taskId); i++) await sleep(10);
+    expect(app.tasks.snapshot(taskId, owner).snapshot.status).toBe('succeeded');
+  });
+
   it('取消后流以 task.done(cancelled) 结束', async () => {
     await start({ KANSHAN_MOCK_TIME_SCALE: '0.2' });
     const s = await newSession(app);

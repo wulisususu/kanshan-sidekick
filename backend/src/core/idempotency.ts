@@ -1,5 +1,5 @@
 /**
- * Idempotency-Key（规范 2.1）：创建任务的 POST 在同一设备 + 同一路由 + 同一 key 下只执行一次，
+ * Idempotency-Key（规范 2.1）：创建任务的 POST 在同一归属（ownerKey）+ 同一路由 + 同一 key 下只执行一次，
  * 重复请求直接返回第一次的响应，避免重复扣额度。只缓存成功响应；记录保留 24 小时。
  */
 import type { FastifyReply, FastifyRequest } from 'fastify';
@@ -15,21 +15,21 @@ export class IdempotencyStore {
     private readonly clock: Clock,
   ) {}
 
-  get(deviceId: string, scope: string, key: string): { status: number; body: unknown } | null {
+  get(ownerKey: string, scope: string, key: string): { status: number; body: unknown } | null {
     const row = this.db
-      .prepare('SELECT status_code, body_json, created_at FROM idempotency_keys WHERE device_id = ? AND scope = ? AND idem_key = ?')
-      .get(deviceId, scope, key) as { status_code: number; body_json: string; created_at: number } | undefined;
+      .prepare('SELECT status_code, body_json, created_at FROM idempotency_keys WHERE owner_key = ? AND scope = ? AND idem_key = ?')
+      .get(ownerKey, scope, key) as { status_code: number; body_json: string; created_at: number } | undefined;
     if (!row || this.clock.now() - row.created_at > TTL_MS) return null;
     return { status: row.status_code, body: JSON.parse(row.body_json) as unknown };
   }
 
-  put(deviceId: string, scope: string, key: string, status: number, body: unknown): void {
+  put(ownerKey: string, scope: string, key: string, status: number, body: unknown): void {
     this.db
       .prepare(
-        `INSERT INTO idempotency_keys (device_id, scope, idem_key, status_code, body_json, created_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (device_id, scope, idem_key) DO NOTHING`,
+        `INSERT INTO idempotency_keys (owner_key, scope, idem_key, status_code, body_json, created_at) VALUES (?, ?, ?, ?, ?, ?)
+         ON CONFLICT (owner_key, scope, idem_key) DO NOTHING`,
       )
-      .run(deviceId, scope, key, status, JSON.stringify(body), this.clock.now());
+      .run(ownerKey, scope, key, status, JSON.stringify(body), this.clock.now());
   }
 
   purge(): number {
@@ -54,13 +54,13 @@ export async function withIdempotency(
   handler: () => Promise<{ status: number; body: unknown }> | { status: number; body: unknown },
 ) {
   const key = keyOf(req);
-  const deviceId = sessionOf(req).deviceId;
+  const ownerKey = sessionOf(req).ownerKey;
   const store = req.server.idempotency;
   if (key) {
-    const hit = store.get(deviceId, scope, key);
+    const hit = store.get(ownerKey, scope, key);
     if (hit) return reply.code(hit.status).header('Idempotent-Replayed', 'true').send(hit.body);
   }
   const { status, body } = await handler();
-  if (key && status < 300) store.put(deviceId, scope, key, status, body);
+  if (key && status < 300) store.put(ownerKey, scope, key, status, body);
   return reply.code(status).send(body);
 }

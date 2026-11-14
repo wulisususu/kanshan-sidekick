@@ -9,6 +9,7 @@ import type { DecisionEnginePort, QuickAskEnginePort } from './engines.js';
 import type { Clock } from './http.js';
 import type { IdempotencyStore } from './idempotency.js';
 import type { MockData, MockProfile } from './mock.js';
+import type { MockTransport } from './mock-transport.js';
 import type { ModelPort } from './model/port.js';
 import type { QuotaManager } from './quota.js';
 import type { AppSession, SessionStore } from './session.js';
@@ -35,6 +36,7 @@ export interface AppServices {
   tasks: TaskRuntime;
   snapshots: SnapshotStore;
   mock: MockData;
+  mockTransport: MockTransport;
   zhihu: ZhihuPort;
   model: ModelPort;
   liveEngines: LiveEngines;

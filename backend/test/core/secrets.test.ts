@@ -32,3 +32,44 @@ it('响应与日志都不包含知乎 / DeepSeek 密钥和会话 token', async (
   expect(all).not.toContain(deepseek);
   expect(logs).not.toContain(s.token);
 });
+
+it('引擎或路由抛出含敏感信息的异常时，日志只记录脱敏字段', async () => {
+  const secret = 'sk-upstream-IIIIJJJJKKKKLLLL';
+  const question = '用户的私人问题内容-独特标记';
+  let logs = '';
+  const logStream = new Writable({
+    write(chunk, _enc, cb) {
+      logs += chunk.toString();
+      cb();
+    },
+  });
+  const { buildApp } = await import('../../src/app.js');
+  const { testConfig } = await import('../helpers.js');
+  const { UpstreamError } = await import('../../src/core/errors.js');
+  app = await buildApp({ config: testConfig({ LOG_LEVEL: 'info' }), logStream });
+  app.get('/api/v1/__boom', { config: { public: true } }, async () => {
+    throw new Error(`request failed Authorization: Bearer ${secret} body=${question}`);
+  });
+  await app.ready();
+  await app.inject({ method: 'GET', url: '/api/v1/__boom' });
+
+  const snap = app.tasks.create({
+    kind: 'ask',
+    ownerKey: 'own_test',
+    deviceId: 'dev',
+    dataMode: 'mock',
+    input: { question },
+    engine: async () => {
+      const err = new UpstreamError('deepseek', 'unavailable', 500, `upstream said: key=${secret} prompt=${question}`);
+      (err as unknown as { cause: unknown }).cause = { headers: { authorization: `Bearer ${secret}` } };
+      throw err;
+    },
+  });
+  for (let i = 0; i < 100 && app.tasks.isRunning(snap.taskId); i++) await new Promise((r) => setTimeout(r, 5));
+
+  expect(logs).toContain('task engine failed');
+  expect(logs).toContain('request failed');
+  expect(logs).toContain('"upstreamKind":"unavailable"');
+  expect(logs).not.toContain(secret);
+  expect(logs).not.toContain(question);
+});

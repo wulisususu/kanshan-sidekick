@@ -31,9 +31,10 @@ export interface TestSession {
   auth: { authorization: string };
 }
 
-export async function newSession(app: FastifyInstance, body: Record<string, unknown> = {}): Promise<TestSession> {
+export async function newSession(app: FastifyInstance, opts: Record<string, unknown> & { headers?: Record<string, string> } = {}): Promise<TestSession> {
+  const { headers, ...body } = opts;
   const deviceId = (body.deviceId as string | undefined) ?? randomUUID();
-  const res = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId, appVersion: '0.1.0', platform: 'windows', ...body } });
+  const res = await app.inject({ method: 'POST', url: '/api/v1/sessions', headers: headers ?? {}, payload: { deviceId, appVersion: '0.1.0', platform: 'windows', ...body } });
   expect(res.statusCode, res.body).toBe(200);
   const token = res.json().data.sessionToken as string;
   return { token, deviceId, auth: { authorization: `Bearer ${token}` } };
