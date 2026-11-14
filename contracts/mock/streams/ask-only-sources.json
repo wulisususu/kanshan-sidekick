@@ -8,10 +8,43 @@
     }
   },
   {
+    "at": 500,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "running"
+    }
+  },
+  {
     "at": 1200,
     "type": "ask.sources",
     "data": {
-      "sources": [],
+      "sources": [
+        {
+          "title": "［示意］RAG 评测方法综述",
+          "url": "https://www.zhihu.com/question/500100/answer/900100",
+          "authorName": "示例答主丙",
+          "voteUpCount": 128,
+          "excerpt": "［示意］从召回率和答案忠实度两个维度评估……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］微调和 RAG 怎么选？",
+          "url": "https://www.zhihu.com/question/500101/answer/900101",
+          "authorName": null,
+          "voteUpCount": 56,
+          "excerpt": null,
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］企业知识库落地踩坑记录",
+          "url": "https://www.zhihu.com/question/500102/answer/900102",
+          "authorName": "示例答主丁",
+          "voteUpCount": null,
+          "excerpt": "［示意］文档切分粒度比模型选择更影响效果……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        }
+      ],
       "sourceStatus": "available"
     }
   },
@@ -28,7 +61,7 @@
     "type": "task.done",
     "data": {
       "status": "succeeded",
-      "finishedAt": null
+      "finishedAt": "2026-11-14T06:00:20Z"
     }
   }
 ]

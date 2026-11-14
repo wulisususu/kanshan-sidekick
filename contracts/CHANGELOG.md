@@ -11,3 +11,5 @@
 - Electron Mock adds kind: ask to ask task-created payload; OpenAPI documents it as optional.
 - Deepen task creation includes parentTaskId; backend should return it.
 - V1.0 does not set a length limit for decision-plan questions; OpenAPI does not invent one.
+- 共享事件脚本由 Electron 实际回放；补齐响应示例和断线配置，按 OpenAPI 校验样例，并将事件类型绑定到对应 payload。
+- DecisionReport、SourceCard 仍是依据现有前端暂定的字段，须由团队确认；生成的 TypeScript 文件尚未替换全部手写类型。

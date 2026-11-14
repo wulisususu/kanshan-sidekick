@@ -383,6 +383,8 @@ paths:
         使用 fetch 读取 text/event-stream，不依赖无法附加任意 Authorization header 的原生 EventSource。
         重连发送 Last-Event-ID。每帧由 id、event、data 组成；data 是 TaskEventEnvelope 的 JSON 字符串。
         心跳使用注释帧 : keep-alive，不是业务事件。游标过期返回 409 EVENT_CURSOR_EXPIRED，前端改为查询任务快照。
+      x-event-schema:
+        $ref: '#/components/schemas/TaskEventEnvelope'
       parameters:
         - $ref: '#/components/parameters/TaskId'
         - name: Last-Event-ID
@@ -828,6 +830,9 @@ components:
           type: string
         conversationId:
           type: string
+        kind:
+          type: string
+          const: ask
         status:
           type: string
           const: submitting
@@ -1260,6 +1265,7 @@ components:
           type: boolean
     TaskEventEnvelope:
       type: object
+      description: SSE 的 data 字段是此对象的 JSON 编码；type 决定 data 的结构。
       required: [eventId, taskId, type, occurredAt, data]
       properties:
         eventId:
@@ -1272,15 +1278,71 @@ components:
           type: string
           format: date-time
         data:
-          oneOf:
-            - $ref: '#/components/schemas/TaskStatusEvent'
-            - $ref: '#/components/schemas/DecisionPlanEvent'
-            - $ref: '#/components/schemas/SearchProgressEvent'
-            - $ref: '#/components/schemas/DecisionEvidenceEvent'
-            - $ref: '#/components/schemas/AnalysisStageEvent'
-            - $ref: '#/components/schemas/DecisionReportEvent'
-            - $ref: '#/components/schemas/AskAnswerDeltaEvent'
-            - $ref: '#/components/schemas/AskSourcesEvent'
-            - $ref: '#/components/schemas/AskMetaEvent'
-            - $ref: '#/components/schemas/TaskDoneEvent'
-            - $ref: '#/components/schemas/TaskErrorEvent'
+          type: object
+      oneOf:
+        - required: [type, data]
+          properties:
+            type:
+              const: task.status
+            data:
+              $ref: '#/components/schemas/TaskStatusEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.plan
+            data:
+              $ref: '#/components/schemas/DecisionPlanEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: search.progress
+            data:
+              $ref: '#/components/schemas/SearchProgressEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.evidence
+            data:
+              $ref: '#/components/schemas/DecisionEvidenceEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: analysis.stage
+            data:
+              $ref: '#/components/schemas/AnalysisStageEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: decision.report
+            data:
+              $ref: '#/components/schemas/DecisionReportEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.answer.delta
+            data:
+              $ref: '#/components/schemas/AskAnswerDeltaEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.sources
+            data:
+              $ref: '#/components/schemas/AskSourcesEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: ask.meta
+            data:
+              $ref: '#/components/schemas/AskMetaEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: task.done
+            data:
+              $ref: '#/components/schemas/TaskDoneEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: task.error
+            data:
+              $ref: '#/components/schemas/TaskErrorEvent'

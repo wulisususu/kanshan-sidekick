@@ -11,7 +11,185 @@
     "at": 500,
     "type": "decision.evidence",
     "data": {
-      "items": []
+      "items": [
+        {
+          "evidenceId": "E1",
+          "sourceType": "answer",
+          "questionId": "600100",
+          "answerId": "990100",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600100/answer/990100",
+          "excerpt": "［示意］大厂前两年学到的流程和协作方式，换到哪里都用得上；但要警惕只做边缘模块。",
+          "authorName": "示例答主甲",
+          "authorHeadline": "互联网从业者",
+          "authorBadgeText": null,
+          "voteUpCount": 1800,
+          "commentCount": 126,
+          "featuredComments": [
+            {
+              "authorName": "示例评论者",
+              "content": "［示意］同意，关键是别一直待在边缘组。",
+              "likeCount": 32
+            }
+          ],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E2",
+          "sourceType": "answer",
+          "questionId": "600101",
+          "answerId": "990101",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600101/answer/990101",
+          "excerpt": "［示意］创业公司一个人顶几个岗位，成长快，但要先看清公司还能活多久。",
+          "authorName": "示例答主乙",
+          "authorHeadline": null,
+          "authorBadgeText": null,
+          "voteUpCount": 293,
+          "commentCount": 41,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E3",
+          "sourceType": "answer",
+          "questionId": "600102",
+          "answerId": "990102",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600102/answer/990102",
+          "excerpt": "［示意］家里没有托底的话，第一份工作先选稳定收入，别把试错成本压在自己身上。",
+          "authorName": null,
+          "authorHeadline": null,
+          "authorBadgeText": null,
+          "voteUpCount": 46,
+          "commentCount": 9,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E4",
+          "sourceType": "answer",
+          "questionId": "600100",
+          "answerId": "990103",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600100/answer/990103",
+          "excerpt": "［示意］我们团队的应届生里，成长最快的是被扔进核心项目的那几个，跟公司大小关系不大。",
+          "authorName": "示例答主丙",
+          "authorHeadline": "前创业公司技术负责人",
+          "authorBadgeText": null,
+          "voteUpCount": 812,
+          "commentCount": 77,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E5",
+          "sourceType": "answer",
+          "questionId": "600101",
+          "answerId": "990104",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600101/answer/990104",
+          "excerpt": "［示意］大厂的螺丝钉也分位置，核心业务的螺丝钉和边缘业务的螺丝钉是两回事。",
+          "authorName": "示例答主丁",
+          "authorHeadline": null,
+          "authorBadgeText": null,
+          "voteUpCount": 1204,
+          "commentCount": 98,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E6",
+          "sourceType": "answer",
+          "questionId": "600102",
+          "answerId": "990105",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600102/answer/990105",
+          "excerpt": "［示意］简历上第一段经历的公司名，在之后几年的筛选里确实有分量，这是现实。",
+          "authorName": "示例答主戊",
+          "authorHeadline": "人力资源",
+          "authorBadgeText": null,
+          "voteUpCount": 655,
+          "commentCount": 132,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E7",
+          "sourceType": "answer",
+          "questionId": "600100",
+          "answerId": "990106",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600100/answer/990106",
+          "excerpt": "［示意］创业公司倒闭后我花了半年才找到下一份工作，期间心态很差。",
+          "authorName": "示例答主己",
+          "authorHeadline": null,
+          "authorBadgeText": null,
+          "voteUpCount": 389,
+          "commentCount": 64,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E8",
+          "sourceType": "answer",
+          "questionId": "600101",
+          "answerId": "990107",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600101/answer/990107",
+          "excerpt": "［示意］与其问大厂还是创业公司，不如先问自己三年后想具备什么能力。",
+          "authorName": "示例答主庚",
+          "authorHeadline": "职业规划咨询",
+          "authorBadgeText": null,
+          "voteUpCount": 921,
+          "commentCount": 55,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        },
+        {
+          "evidenceId": "E9",
+          "sourceType": "answer",
+          "questionId": "600102",
+          "answerId": "990108",
+          "questionTitle": "［示意］毕业后第一份工作，去大厂还是创业公司？",
+          "url": "https://www.zhihu.com/question/600102/answer/990108",
+          "excerpt": "［示意］我去了大厂，第一年几乎在写文档和对齐，第二年才真正碰到代码核心。",
+          "authorName": "示例答主辛",
+          "authorHeadline": null,
+          "authorBadgeText": null,
+          "voteUpCount": 274,
+          "commentCount": 38,
+          "featuredComments": [],
+          "authorityLevel": null,
+          "createTime": "2026-10-02T08:00:00Z",
+          "editTime": null,
+          "capturedAt": "2026-11-14T05:59:00Z"
+        }
+      ]
     }
   },
   {
@@ -22,37 +200,129 @@
     }
   },
   {
-    "at": 7200,
+    "at": 13200,
     "type": "analysis.stage",
     "data": {
       "stage": "正在整理风险与适用条件"
     }
   },
   {
-    "at": 12000,
+    "at": 22000,
     "type": "decision.report",
     "data": {
       "report": {
-        "query": "{{question}}",
-        "summary": "［示意］深入分析报告",
-        "consensus": [],
-        "disagreements": [],
-        "minorityViews": [],
-        "risks": [],
-        "applicability": [],
-        "limitations": [],
+        "summary": "［示意］多数回答认为第一份工作的关键不是公司大小，而是能否接触核心业务、有人带；经济压力大时稳定收入的权重更高。",
+        "consensus": [
+          {
+            "text": "［示意］能否进入核心项目、有没有人带，比公司规模更影响成长速度。",
+            "evidenceIds": [
+              "E1",
+              "E4",
+              "E5"
+            ],
+            "confidence": "high"
+          },
+          {
+            "text": "［示意］第一段经历的公司名在之后几年的求职筛选中有实际分量。",
+            "evidenceIds": [
+              "E6",
+              "E1"
+            ],
+            "confidence": "medium"
+          }
+        ],
+        "disagreements": [
+          {
+            "topic": "［示意］试错成本由谁承担",
+            "sides": [
+              {
+                "label": "A",
+                "claim": {
+                  "text": "［示意］年轻时试错成本低，创业公司成长更快。",
+                  "evidenceIds": [
+                    "E2",
+                    "E4"
+                  ],
+                  "confidence": "medium"
+                }
+              },
+              {
+                "label": "B",
+                "claim": {
+                  "text": "［示意］没有家庭托底时，失败的代价会持续很久。",
+                  "evidenceIds": [
+                    "E3",
+                    "E7"
+                  ],
+                  "confidence": "medium"
+                }
+              }
+            ]
+          }
+        ],
+        "minorityViews": [
+          {
+            "text": "［示意］与其在两者间选，不如先明确三年后想具备的能力，再倒推选择。",
+            "evidenceIds": [
+              "E8"
+            ],
+            "confidence": "low"
+          }
+        ],
+        "risks": [
+          {
+            "text": "［示意］大厂边缘岗位前一两年可能主要在写文档和对齐，接触不到核心。",
+            "evidenceIds": [
+              "E9",
+              "E5"
+            ],
+            "confidence": "medium"
+          },
+          {
+            "text": "［示意］创业公司倒闭后的空窗期对心态和简历都有影响。",
+            "evidenceIds": [
+              "E7"
+            ],
+            "confidence": "medium"
+          }
+        ],
+        "applicability": [
+          {
+            "text": "［示意］以上经验主要来自互联网行业，其他行业的参考价值有限。",
+            "evidenceIds": [
+              "E1",
+              "E2"
+            ],
+            "confidence": "low"
+          }
+        ],
+        "limitations": [
+          "［示意］样本主要来自互联网从业者，其他行业回答较少。",
+          "［示意］摘录不是全文，个别观点可能被截断。"
+        ],
+        "evidenceRefs": [
+          "E1",
+          "E2",
+          "E3",
+          "E4",
+          "E5",
+          "E6",
+          "E7",
+          "E8",
+          "E9"
+        ],
+        "query": "示意问题",
         "depth": "full",
-        "evidenceRefs": [],
-        "createdAt": "{{occurredAt}}"
+        "createdAt": "2026-11-14T06:00:20Z"
       }
     }
   },
   {
-    "at": 12050,
+    "at": 22050,
     "type": "task.done",
     "data": {
       "status": "succeeded",
-      "finishedAt": null
+      "finishedAt": "2026-11-14T06:00:20Z"
     }
   }
 ]

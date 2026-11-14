@@ -30,12 +30,15 @@ for (const ref of fixtures.reportTemplate.evidenceRefs) assert.ok(evidenceIds.ha
 for (const path of [
   'fixtures/brief-live.json', 'fixtures/brief-stale.json', 'fixtures/brief-empty.json',
   'fixtures/game-valid.json', 'fixtures/game-empty.json', 'fixtures/decision-report.json',
-  'fixtures/ask-sources.json', 'fixtures/brief-unavailable.json',
+  'fixtures/ask-sources.json',
   'fixtures/usage-normal.json', 'fixtures/usage-quota-exhausted.json',
 ]) {
   const response = await readJson(path);
   assert.equal(response.meta?.dataMode, 'mock', `${path} must be visibly marked mock`);
 }
+const unavailable = await readJson('fixtures/brief-unavailable.json');
+assert.equal(unavailable.error.code, 'BRIEF_UNAVAILABLE');
+assert.ok(unavailable.meta.requestId && unavailable.meta.servedAt);
 
 const knownEvents = new Set([
   'task.status', 'decision.plan', 'search.progress', 'decision.evidence', 'analysis.stage',
@@ -44,7 +47,7 @@ const knownEvents = new Set([
 for (const path of [
   'streams/ask-success.json', 'streams/ask-only-answer.json', 'streams/ask-only-sources.json',
   'streams/ask-quota-fallback.json', 'streams/decision-evidence-first.json',
-  'streams/decision-analysis-fail.json', 'streams/decision-deepen.json',
+  'streams/decision-analysis-fail.json', 'streams/decision-deepen.json', 'streams/decision-deepen-fail.json',
 ]) {
   const events = await readJson(path);
   assert.ok(Array.isArray(events), `${path} must be an event array`);
@@ -55,9 +58,8 @@ for (const path of [
     assert.ok(event.data && typeof event.data === 'object', `${path}: event data must be an object`);
   }
 }
-const reconnect = await readJson('streams/task-reconnecting.json');
+const reconnect = await readJson('streams/transport.json');
 assert.ok(Number.isInteger(reconnect.disconnectAfterEvents) && reconnect.disconnectAfterEvents > 0);
-assert.ok(Array.isArray(reconnect.events) && reconnect.events.length > reconnect.disconnectAfterEvents);
 
 const openapi = await readText('../openapi.yaml');
 for (const route of [

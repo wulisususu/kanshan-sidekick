@@ -1,0 +1,21 @@
+{
+  "data": {
+    "day": "2026-11-14",
+    "timeZone": "Asia/Shanghai",
+    "resources": [
+      {
+        "key": "zhihuDirect",
+        "limit": 100,
+        "used": 100,
+        "remaining": 0,
+        "scope": "global"
+      }
+    ],
+    "degraded": true
+  },
+  "meta": {
+    "requestId": "mock-example",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}
