@@ -1,0 +1,207 @@
+/**
+ * 配置管理：只从环境变量读取（可选加载 backend/.env）。
+ * 密钥用 Secret 包装，toString / JSON 序列化都不会泄露原值；日志、响应、错误信息中只能出现 "[configured]"。
+ */
+import { existsSync } from 'node:fs';
+import { dirname, isAbsolute, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+export type DataMode = 'live' | 'cache' | 'mock';
+export type ServerMode = 'mock' | 'live';
+
+export class Secret {
+  readonly #value: string;
+  constructor(value: string) {
+    this.#value = value;
+  }
+  /** 只在调用上游时取值，取出的值不得写入日志或响应。 */
+  reveal(): string {
+    return this.#value;
+  }
+  toString(): string {
+    return '[secret]';
+  }
+  toJSON(): string {
+    return '[secret]';
+  }
+  [Symbol.for('nodejs.util.inspect.custom')](): string {
+    return '[secret]';
+  }
+}
+
+export interface QuotaLimits {
+  zhihuSearch: number;
+  hotList: number;
+  questionDiscovery: number;
+  zhihuDirect: number;
+  zhihuDirectDevice: number;
+  generalModel: number;
+}
+
+export interface AppConfig {
+  env: 'development' | 'test' | 'production';
+  version: string;
+  host: string;
+  port: number;
+  logLevel: string;
+  /** mock：所有业务数据来自 contracts/mock（dataMode=mock）；live：走真实适配器（尚未接入的能力返回明确错误）。 */
+  mode: ServerMode;
+  /** live 模式下是否允许会话以 demoMode=true 申请演示数据（规范 2.3：默认关闭）。 */
+  allowDemoSessions: boolean;
+  mockScenario: string;
+  /** Mock 事件脚本时间轴倍率；1 为原速，测试可设 0.01。 */
+  mockTimeScale: number;
+  databasePath: string;
+  contractsDir: string;
+  sessionTtlMinutes: number;
+  rateLimitPerMinute: number;
+  sseKeepAliveMs: number;
+  /** 任务结束后事件日志保留时长；超过后 Last-Event-ID 续传返回 409 EVENT_CURSOR_EXPIRED。 */
+  taskEventRetentionMinutes: number;
+  /** 任务快照保留时长；超过后 GET 返回 404 TASK_NOT_FOUND。 */
+  taskRetentionHours: number;
+  quota: {
+    timeZone: string;
+    reserveRatio: number;
+    reserveMin: number;
+    limits: QuotaLimits;
+  };
+  zhihu: {
+    baseUrl: string;
+    accessSecret: Secret | null;
+  };
+  deepseek: {
+    baseUrl: string;
+    model: string;
+    apiKey: Secret | null;
+  };
+}
+
+const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
+
+type Env = Record<string, string | undefined>;
+
+export class ConfigError extends Error {}
+
+function str(env: Env, key: string, fallback: string): string {
+  const v = env[key]?.trim();
+  return v ? v : fallback;
+}
+
+function int(env: Env, key: string, fallback: number, min = 0, max = Number.MAX_SAFE_INTEGER): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isInteger(n) || n < min || n > max) throw new ConfigError(`${key} 必须是 ${min}–${max} 的整数`);
+  return n;
+}
+
+function num(env: Env, key: string, fallback: number, min: number, max: number): number {
+  const raw = env[key]?.trim();
+  if (!raw) return fallback;
+  const n = Number(raw);
+  if (!Number.isFinite(n) || n < min || n > max) throw new ConfigError(`${key} 必须是 ${min}–${max} 的数字`);
+  return n;
+}
+
+function bool(env: Env, key: string, fallback: boolean): boolean {
+  const raw = env[key]?.trim().toLowerCase();
+  if (!raw) return fallback;
+  if (['1', 'true', 'yes', 'on'].includes(raw)) return true;
+  if (['0', 'false', 'no', 'off'].includes(raw)) return false;
+  throw new ConfigError(`${key} 必须是 true 或 false`);
+}
+
+function secret(env: Env, key: string): Secret | null {
+  const v = env[key]?.trim();
+  return v ? new Secret(v) : null;
+}
+
+function path(env: Env, key: string, fallback: string): string {
+  const v = str(env, key, fallback);
+  if (v === ':memory:') return v;
+  return isAbsolute(v) ? v : resolve(packageRoot, v);
+}
+
+function validTimeZone(tz: string): boolean {
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: tz });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function loadConfig(env: Env = process.env): AppConfig {
+  const nodeEnv = str(env, 'NODE_ENV', 'development');
+  if (!['development', 'test', 'production'].includes(nodeEnv)) throw new ConfigError('NODE_ENV 必须是 development、test 或 production');
+  const mode = str(env, 'KANSHAN_MODE', 'mock');
+  if (mode !== 'mock' && mode !== 'live') throw new ConfigError('KANSHAN_MODE 必须是 mock 或 live');
+  const timeZone = str(env, 'QUOTA_TIME_ZONE', 'Asia/Shanghai');
+  if (!validTimeZone(timeZone)) throw new ConfigError('QUOTA_TIME_ZONE 不是有效的 IANA 时区');
+
+  const config: AppConfig = {
+    env: nodeEnv as AppConfig['env'],
+    version: str(env, 'KANSHAN_VERSION', '0.1.0'),
+    host: str(env, 'HOST', '127.0.0.1'),
+    port: int(env, 'PORT', 8787, 0, 65535),
+    logLevel: str(env, 'LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
+    mode,
+    allowDemoSessions: bool(env, 'ALLOW_DEMO_SESSIONS', false),
+    mockScenario: str(env, 'KANSHAN_MOCK_SCENARIO', 'default'),
+    mockTimeScale: num(env, 'KANSHAN_MOCK_TIME_SCALE', 1, 0, 10),
+    databasePath: path(env, 'DATABASE_PATH', 'data/kanshan.db'),
+    contractsDir: path(env, 'KANSHAN_CONTRACTS_DIR', '../contracts'),
+    sessionTtlMinutes: int(env, 'SESSION_TTL_MINUTES', 120, 5, 24 * 60),
+    rateLimitPerMinute: int(env, 'RATE_LIMIT_PER_MINUTE', 120, 1),
+    sseKeepAliveMs: int(env, 'SSE_KEEPALIVE_MS', 15_000, 10),
+    taskEventRetentionMinutes: int(env, 'TASK_EVENT_RETENTION_MINUTES', 30, 1),
+    taskRetentionHours: int(env, 'TASK_RETENTION_HOURS', 24, 1),
+    quota: {
+      timeZone,
+      reserveRatio: num(env, 'QUOTA_RESERVE_RATIO', 0.2, 0, 1),
+      reserveMin: int(env, 'QUOTA_RESERVE_MIN', 5, 0),
+      limits: {
+        zhihuSearch: int(env, 'QUOTA_ZHIHU_SEARCH', 5000),
+        hotList: int(env, 'QUOTA_HOT_LIST', 100),
+        questionDiscovery: int(env, 'QUOTA_QUESTION_DISCOVERY', 100),
+        zhihuDirect: int(env, 'QUOTA_ZHIHU_DIRECT', 100),
+        zhihuDirectDevice: int(env, 'QUOTA_ZHIHU_DIRECT_PER_DEVICE', 5),
+        generalModel: int(env, 'QUOTA_GENERAL_MODEL', 500),
+      },
+    },
+    zhihu: {
+      baseUrl: str(env, 'ZHIHU_API_BASE', 'https://developer.zhihu.com'),
+      accessSecret: secret(env, 'ZHIHU_ACCESS_SECRET'),
+    },
+    deepseek: {
+      baseUrl: str(env, 'DEEPSEEK_API_BASE', 'https://api.deepseek.com'),
+      model: str(env, 'DEEPSEEK_MODEL', 'deepseek-flash'),
+      apiKey: secret(env, 'DEEPSEEK_API_KEY'),
+    },
+  };
+
+  if (config.env === 'production' && config.mode === 'mock') {
+    throw new ConfigError('生产环境不能以 KANSHAN_MODE=mock 启动：演示数据不能伪装成真实服务');
+  }
+  return config;
+}
+
+/** 启动时加载 backend/.env（存在才加载，已有环境变量优先）。 */
+export function loadDotEnv(file = resolve(packageRoot, '.env')): void {
+  if (existsSync(file)) process.loadEnvFile(file);
+}
+
+/** 可安全打印的配置摘要：不含密钥值与本机路径。 */
+export function describeConfig(c: AppConfig): Record<string, unknown> {
+  return {
+    env: c.env,
+    version: c.version,
+    mode: c.mode,
+    mockScenario: c.mode === 'mock' ? c.mockScenario : undefined,
+    allowDemoSessions: c.allowDemoSessions,
+    zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
+    deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
+    quotaTimeZone: c.quota.timeZone,
+  };
+}

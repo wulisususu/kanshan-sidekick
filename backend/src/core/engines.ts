@@ -1,0 +1,61 @@
+/**
+ * 引擎接口（队长实现，业务模块调用）。
+ *
+ * 随手问（规范 API-06）：队友 C 负责请求校验、会话归属、来源卡业务映射；
+ * 队长负责模型流、SSE、配额降级、任务状态。两者在这里交汇：
+ *   quick-ask 路由 → runtime.create({ engine: ctx => askEngine.run(ctx, hooks) })
+ * 其中 hooks.mapSources 由 C 实现（ZhihuSearchItem → SourceCard），引擎只负责调用并推送 ask.sources。
+ *
+ * 决策台（API-07/08/09）由队长实现。
+ */
+import type { MockData, MockProfile } from './mock.js';
+import { scriptEngine } from './tasks/script-engine.js';
+import type { TaskContext } from './tasks/types.js';
+import type { DecisionDepth, SearchAngle, SourceCard, SourceRef, DecisionSourceContext } from './types.js';
+import type { ZhihuSearchItem } from './zhihu/port.js';
+
+export interface AskTaskInput {
+  question: string;
+  conversationId: string;
+  sourceContext: 'pet' | 'panel' | 'handoff';
+}
+
+export interface QuickAskHooks {
+  /** 队友 C 实现：把 zhihu_search 结果整理成来源卡（去重、可信 URL、匿名、截断）。不得补造字段。 */
+  mapSources(items: ZhihuSearchItem[], question: string): SourceCard[];
+}
+
+export interface QuickAskEnginePort {
+  run(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks): Promise<void>;
+}
+
+export interface DecisionTaskInput {
+  question: string;
+  planId: string | null;
+  angles: SearchAngle[];
+  depth: DecisionDepth;
+  sourceContext: DecisionSourceContext;
+  sourceRef: SourceRef | null;
+}
+
+export interface DecisionEnginePort {
+  /** API-07：生成 2–3 个可编辑检索角度（不发起深度分析）。 */
+  plan(input: { question: string; sourceContext: DecisionSourceContext; sourceRef: SourceRef | null }, signal?: AbortSignal): Promise<SearchAngle[]>;
+  /** API-08：检索 → 先推证据 → 分析 → 校验 → 报告。 */
+  run(ctx: TaskContext<DecisionTaskInput>): Promise<void>;
+  /** API-09：复用父任务证据做深入分析，不新增知乎调用。 */
+  deepen(ctx: TaskContext<DecisionTaskInput>, parent: { evidence: unknown[] }): Promise<void>;
+}
+
+/** Mock 引擎：回放共享事件脚本。场景在创建任务时确定，之后不受全局切换影响。 */
+export function mockAskEngine(mock: MockData, profile: MockProfile, timeScale: number): QuickAskEnginePort {
+  return { run: (ctx) => scriptEngine<AskTaskInput>(mock.askScript(profile), timeScale)(ctx) };
+}
+
+export function mockDecisionEngine(mock: MockData, profile: MockProfile, timeScale: number): DecisionEnginePort {
+  return {
+    plan: async ({ question }) => mock.angles(question),
+    run: (ctx) => scriptEngine<DecisionTaskInput>(mock.decisionScript(ctx.input.question, ctx.input.depth, profile, false), timeScale)(ctx),
+    deepen: (ctx) => scriptEngine<DecisionTaskInput>(mock.decisionScript(ctx.input.question, ctx.input.depth, profile, true), timeScale)(ctx),
+  };
+}

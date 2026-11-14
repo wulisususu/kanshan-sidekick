@@ -1,0 +1,246 @@
+/**
+ * TaskRuntime（队长维护）：任务状态在服务端，SSE 连接状态在客户端，二者严格分离。
+ * - 关闭面板、SSE 断线、客户端离线都不会取消任务；只有 cancel() 会；
+ * - 事件按 seq 持久化到 SQLite，支持 Last-Event-ID 重放；保留期过后游标过期（409）；
+ * - 进程重启时仍在运行的任务会被标记为 failed（如实说明“服务重启”），不会假装成功。
+ */
+import { EventEmitter } from 'node:events';
+import type { Db } from '../db.js';
+import { transaction } from '../db.js';
+import { taskNotFound, toAppError } from '../errors.js';
+import { iso, type Clock } from '../http.js';
+import { newId } from '../ids.js';
+import type { CancelResult, TaskEventEnvelope, TaskEventPayloads, TaskEventType, TaskKind, TaskSnapshot } from '../types.js';
+import { applyEvent, initialSnapshot } from './snapshot.js';
+import {
+  TERMINAL_EVENTS,
+  eventId,
+  type CreateTaskOptions,
+  type StoredEvent,
+  type TaskContext,
+  type TaskRecordMeta,
+} from './types.js';
+
+export interface TaskRuntimeOptions {
+  db: Db;
+  clock: Clock;
+  eventRetentionMs: number;
+  taskRetentionMs: number;
+  /** 非生产环境下用契约校验每个事件，尽早发现字段不一致。 */
+  validateEvent?: (envelope: TaskEventEnvelope) => string | null;
+  onEngineError?: (taskId: string, err: unknown) => void;
+}
+
+interface TaskRow {
+  task_id: string;
+  kind: TaskKind;
+  owner_device: string;
+  status: string;
+  data_mode: 'live' | 'mock';
+  parent_task_id: string | null;
+  conversation_id: string | null;
+  input_json: string;
+  snapshot_json: string;
+  last_seq: number;
+  first_seq: number;
+  created_at: number;
+  updated_at: number;
+  finished_at: number | null;
+}
+
+export class TaskRuntime {
+  private readonly bus = new EventEmitter();
+  private readonly running = new Map<string, AbortController>();
+  private readonly db: Db;
+  private readonly clock: Clock;
+
+  constructor(private readonly opts: TaskRuntimeOptions) {
+    this.db = opts.db;
+    this.clock = opts.clock;
+    this.bus.setMaxListeners(0);
+  }
+
+  /** 启动时调用：把上次进程遗留的未结束任务标记为失败。 */
+  recoverInterrupted(): number {
+    const rows = this.db.prepare("SELECT task_id FROM tasks WHERE finished_at IS NULL").all() as { task_id: string }[];
+    for (const r of rows) {
+      this.append(r.task_id, 'task.error', { code: 'INTERNAL_ERROR', message: '服务重启，任务已中断，可以重新发起', retryable: true });
+    }
+    return rows.length;
+  }
+
+  create<I>(o: CreateTaskOptions<I>): TaskSnapshot {
+    const now = this.clock.now();
+    const taskId = newId(o.kind === 'ask' ? 'tsk_ask' : 'tsk_dec');
+    const snapshot = initialSnapshot(taskId, o.kind, iso(now));
+    this.db
+      .prepare(
+        `INSERT INTO tasks (task_id, kind, owner_device, status, data_mode, parent_task_id, conversation_id, input_json, snapshot_json, created_at, updated_at)
+         VALUES (?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(taskId, o.kind, o.ownerDeviceId, o.dataMode, o.parentTaskId ?? null, o.conversationId ?? null, JSON.stringify(o.input ?? null), JSON.stringify(snapshot), now, now);
+
+    const controller = new AbortController();
+    this.running.set(taskId, controller);
+    const ctx: TaskContext<I> = {
+      taskId,
+      kind: o.kind,
+      input: o.input,
+      deviceId: o.ownerDeviceId,
+      dataMode: o.dataMode,
+      parentTaskId: o.parentTaskId ?? null,
+      signal: controller.signal,
+      emit: (type, data) => {
+        if (controller.signal.aborted) return;
+        this.append(taskId, type, data);
+      },
+      now: () => this.clock.now(),
+      sleep: (ms) =>
+        new Promise<boolean>((resolve) => {
+          if (controller.signal.aborted) return resolve(false);
+          const t = setTimeout(() => {
+            controller.signal.removeEventListener('abort', onAbort);
+            resolve(true);
+          }, Math.max(0, ms));
+          const onAbort = () => {
+            clearTimeout(t);
+            resolve(false);
+          };
+          controller.signal.addEventListener('abort', onAbort, { once: true });
+        }),
+    };
+
+    // 先返回 202，再在下一轮事件循环启动引擎。
+    setImmediate(() => {
+      o.engine(ctx).then(
+        () => {
+          if (!controller.signal.aborted) this.append(taskId, 'task.done', { status: 'succeeded', finishedAt: iso(this.clock.now()) });
+        },
+        (err: unknown) => {
+          if (controller.signal.aborted) return;
+          this.opts.onEngineError?.(taskId, err);
+          const e = toAppError(err);
+          this.append(taskId, 'task.error', { code: e.code, message: e.message, retryable: e.retryable });
+        },
+      );
+    });
+    return snapshot;
+  }
+
+  /** 写入一个事件：持久化、归并快照、广播给在线订阅者。终态之后的事件被丢弃。 */
+  private append<T extends TaskEventType>(taskId: string, type: T, data: TaskEventPayloads[T]): StoredEvent | null {
+    const occurredAt = iso(this.clock.now());
+    const stored = transaction(this.db, () => {
+      const row = this.row(taskId);
+      if (!row || row.finished_at !== null) return null;
+      const seq = row.last_seq + 1;
+      const event: StoredEvent = { seq, type, occurredAt, data };
+      if (this.opts.validateEvent) {
+        const problem = this.opts.validateEvent(this.envelope(taskId, event));
+        if (problem) throw new Error(`事件 ${type} 不符合契约：${problem}`);
+      }
+      const snapshot = applyEvent(JSON.parse(row.snapshot_json) as TaskSnapshot, event);
+      const now = this.clock.now();
+      const terminal = TERMINAL_EVENTS.has(type);
+      this.db.prepare('INSERT INTO task_events (task_id, seq, type, occurred_at, data_json) VALUES (?, ?, ?, ?, ?)').run(taskId, seq, type, occurredAt, JSON.stringify(data));
+      this.db
+        .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
+        .run(seq, snapshot.status, JSON.stringify(snapshot), now, terminal ? now : null, taskId);
+      return event;
+    });
+    if (!stored) return null;
+    if (TERMINAL_EVENTS.has(type)) {
+      this.running.get(taskId)?.abort();
+      this.running.delete(taskId);
+    }
+    this.bus.emit(taskId, stored);
+    return stored;
+  }
+
+  private row(taskId: string): TaskRow | undefined {
+    return this.db.prepare('SELECT * FROM tasks WHERE task_id = ?').get(taskId) as TaskRow | undefined;
+  }
+
+  /** 按归属读取任务元信息；不属于该设备的任务与不存在一样返回 404，不泄露存在性。 */
+  meta(taskId: string, deviceId: string): TaskRecordMeta {
+    const row = this.row(taskId);
+    if (!row || row.owner_device !== deviceId) throw taskNotFound();
+    return {
+      taskId: row.task_id,
+      kind: row.kind,
+      ownerDeviceId: row.owner_device,
+      dataMode: row.data_mode,
+      parentTaskId: row.parent_task_id,
+      conversationId: row.conversation_id,
+      input: JSON.parse(row.input_json) as unknown,
+      lastSeq: row.last_seq,
+      firstSeq: row.first_seq,
+      createdAt: row.created_at,
+      finishedAt: row.finished_at,
+    };
+  }
+
+  snapshot(taskId: string, deviceId: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
+    const row = this.row(taskId);
+    if (!row || row.owner_device !== deviceId) throw taskNotFound();
+    return { snapshot: JSON.parse(row.snapshot_json) as TaskSnapshot, dataMode: row.data_mode };
+  }
+
+  /** 用户主动取消（API-12）：幂等；已结束的任务保持原状态。 */
+  cancel(taskId: string, deviceId: string): CancelResult {
+    this.meta(taskId, deviceId);
+    this.append(taskId, 'task.done', { status: 'cancelled', finishedAt: iso(this.clock.now()) });
+    const { snapshot } = this.snapshot(taskId, deviceId);
+    return { taskId, status: snapshot.status, updatedAt: snapshot.updatedAt };
+  }
+
+  /** 读取 seq > afterSeq 的已保留事件。 */
+  eventsAfter(taskId: string, afterSeq: number): StoredEvent[] {
+    const rows = this.db
+      .prepare('SELECT seq, type, occurred_at, data_json FROM task_events WHERE task_id = ? AND seq > ? ORDER BY seq')
+      .all(taskId, afterSeq) as { seq: number; type: TaskEventType; occurred_at: string; data_json: string }[];
+    return rows.map((r) => ({ seq: r.seq, type: r.type, occurredAt: r.occurred_at, data: JSON.parse(r.data_json) as unknown }));
+  }
+
+  subscribe(taskId: string, listener: (e: StoredEvent) => void): () => void {
+    this.bus.on(taskId, listener);
+    return () => this.bus.off(taskId, listener);
+  }
+
+  envelope(taskId: string, e: StoredEvent): TaskEventEnvelope {
+    return { eventId: eventId(taskId, e.seq), taskId, type: e.type, occurredAt: e.occurredAt, data: e.data } as TaskEventEnvelope;
+  }
+
+  isRunning(taskId: string): boolean {
+    return this.running.has(taskId);
+  }
+
+  /**
+   * 清理：结束超过 eventRetention 的任务删除事件日志（之后的续传返回 409），
+   * 超过 taskRetention 的任务整体删除（之后 GET 返回 404，客户端视为结果未知）。
+   */
+  prune(): { events: number; tasks: number } {
+    const now = this.clock.now();
+    return transaction(this.db, () => {
+      const expired = this.db
+        .prepare('SELECT task_id, last_seq FROM tasks WHERE finished_at IS NOT NULL AND finished_at <= ? AND first_seq <= last_seq')
+        .all(now - this.opts.eventRetentionMs) as { task_id: string; last_seq: number }[];
+      let events = 0;
+      for (const t of expired) {
+        events += Number(this.db.prepare('DELETE FROM task_events WHERE task_id = ?').run(t.task_id).changes);
+        this.db.prepare('UPDATE tasks SET first_seq = ? WHERE task_id = ?').run(t.last_seq + 1, t.task_id);
+      }
+      const tasks = Number(
+        this.db.prepare('DELETE FROM tasks WHERE COALESCE(finished_at, updated_at) <= ?').run(now - this.opts.taskRetentionMs).changes,
+      );
+      return { events, tasks };
+    });
+  }
+
+  /** 关闭服务时中止仍在运行的引擎（不写取消事件：重启后由 recoverInterrupted 如实标记）。 */
+  shutdown(): void {
+    for (const c of this.running.values()) c.abort();
+    this.running.clear();
+  }
+}
+

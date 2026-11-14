@@ -1,0 +1,134 @@
+# 刘看山后端（backend/）
+
+Fastify + TypeScript + SQLite（Node 内置 `node:sqlite`）。实现[接口规范 V1.0](../docs/api/刘看山_统一接口规范_V1.0.md)，请求校验直接使用 [`contracts/openapi.yaml`](../contracts/openapi.yaml)，Mock 数据直接读取 [`contracts/mock/`](../contracts/mock/)，不在后端复制字段。
+
+> 当前状态：**骨架和公共接口已经可以运行和测试**。Mock 模式下全部 12 个接口可用，可以直接和桌面端联调。live 模式下真实知乎接入、随手问引擎和决策引擎尚未实现，相关接口会如实返回错误，不会伪造数据（见下方「完成情况」）。
+
+## 快速开始
+
+需要 Node.js **22.13+**（推荐 24 LTS）和 npm 10+。
+
+```bash
+cd backend
+npm ci
+npm run dev          # tsx watch，默认 mock 模式，监听 http://127.0.0.1:8787
+```
+
+验证服务是否启动：
+
+```bash
+curl http://127.0.0.1:8787/api/v1/health
+```
+
+桌面端连接本地后端：
+
+```bash
+cd apps/desktop
+KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
+```
+
+> 契约规定 `SessionRequest.platform` 只能是 `windows|macos`。桌面端在 Linux 开发机上会发送 `linux`，后端按契约返回 400。这个问题还在等队长决定，详见「待确认」。
+
+## 常用命令
+
+| 命令 | 作用 |
+|---|---|
+| `npm run dev` | 开发模式（修改后自动重启） |
+| `npm run build` / `npm start` | 编译到 `dist/` 并运行 |
+| `npm test` | Vitest：单元测试、契约测试、SSE 集成测试 |
+| `npm run typecheck` | TypeScript 严格模式类型检查 |
+| `npm run api:types` | 从 `contracts/openapi.yaml` 重新生成 `src/contracts/openapi.generated.ts` |
+| `npm run check:secrets` | 扫描仓库中的疑似密钥（提交前执行） |
+
+## 配置
+
+配置只从环境变量读取。也可以在 `backend/.env` 中设置（参考 [`.env.example`](.env.example)，`.env` 不提交）。下表是常用项：
+
+| 变量 | 默认值 | 说明 |
+|---|---|---|
+| `KANSHAN_MODE` | `mock` | `mock`：所有业务数据来自共享 Mock，`meta.dataMode=mock`；`live`：使用真实适配器。生产环境禁止使用 `mock` |
+| `KANSHAN_MOCK_SCENARIO` | `default` | 共享 Mock 场景名。mock 模式下可以用请求头 `X-Kanshan-Mock-Scenario` 对单次请求覆盖（仅供开发） |
+| `KANSHAN_MOCK_TIME_SCALE` | `1` | Mock 事件时间轴倍率，例如 `0.1` 为 10 倍速 |
+| `ALLOW_DEMO_SESSIONS` | `false` | live 模式下是否允许 `demoMode=true` 的会话（这类会话拿到演示数据） |
+| `DATABASE_PATH` | `data/kanshan.db` | SQLite 文件路径；测试使用 `:memory:` |
+| `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
+| `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
+
+密钥在代码中用 `Secret` 类型包装。序列化、`inspect` 和配置摘要里都只显示 `[secret]`。日志会脱敏 Authorization 头，并且有测试保证密钥和会话 token 不出现在任何响应或日志中。
+
+## 目录与负责人
+
+```text
+backend/src/
+  index.ts / app.ts        入口与组装（队长）
+  contracts/               openapi-typescript 生成的类型（不要手改）
+  core/                    队长维护：A/B/C 只调用，不修改
+    config.ts              配置与 Secret
+    errors.ts              统一错误码 AppError、上游错误 UpstreamError
+    http.ts                { data, meta } / { error, meta } 包装
+    contract.ts            加载 openapi.yaml，Ajv 2020 请求校验
+    session.ts             匿名会话、数据模式、功能开关
+    quota.ts               自建每日计数、全局预留、设备软上限、quota 校准
+    cache.ts               TTL 缓存 + 并发去重 + 过期兜底 + SQLite 持久化
+    idempotency.ts         Idempotency-Key
+    engines.ts             QuickAskEnginePort / DecisionEnginePort 及 Mock 实现
+    mock.ts                共享 Mock 读取
+    zhihu/port.ts          知乎适配器接口（真实实现待接入）
+    zhihu/url.ts           可信链接清洗、问题/回答 ID 解析（A/B/C 共用）
+    model/port.ts          通用模型（DeepSeek）接口
+    tasks/                 TaskRuntime、事件快照、SSE、Mock 回放引擎
+  routes/                  sessions / health / usage / tasks（队长）
+  features/
+    daily-brief/           队友 A：GET /brief
+    high-vote-game/        队友 B：GET /game/high-vote/pack、题包存储与生成
+    quick-ask/             队友 C：POST /ask 校验、会话归属、来源卡映射
+    decision/              队长：/decision/plan、/decision、/decision/{id}/deepen
+```
+
+规范 §1 规定：**A 只改 `features/daily-brief/**`，B 只改 `features/high-vote-game/**`，C 只改 `features/quick-ask/**`**。修改 `core/**`、`contracts/**` 或接口字段时，先走契约变更流程：队长依次更新规范、`openapi.yaml`、Mock 和 CHANGELOG，然后各模块再改代码。
+
+每个模块的说明和待办见各自目录下的 README：[看山报](src/features/daily-brief/README.md)、[高赞题包](src/features/high-vote-game/README.md)、[随手问](src/features/quick-ask/README.md)、[决策台](src/features/decision/README.md)。
+
+## 公共约定（写业务代码前必读）
+
+- **响应**：成功时用 `sendOk(req, reply, data, dataMode)`；失败时抛 `AppError('CODE')`，由全局错误处理统一包装。不要自己拼 `{ error }`。
+- **dataMode 必须如实标注**：现取上游填 `live`；读缓存或存储的快照填 `cache`，如果是失败后兜底的旧值，还要带 `stale=true`；演示数据填 `mock`。
+- **缺失值**统一填 `null`，不要用 `""` 或 `0` 代替。作者缺失也保持 `null`，前端会显示为「匿名用户」。
+- **知乎链接**一律经过 `sanitizeZhihuUrl` 清洗；问题和回答的 ID 只用 `parseZhihuRef` 从 URL 中解析，禁止用 ContentID 冒充 answerId。
+- **调用上游前**先执行 `quota.consume()` 扣额度，并通过 `TtlCache.getOrLoad()` 去重和缓存。不要各自写无限重试；`429/503` 的重试统一由服务端控制。
+- **任务**：用 `app.tasks.create({ engine })` 创建，引擎内用 `ctx.emit(type, data)` 推送规范事件，所有上游调用都要传入 `ctx.signal`。非生产环境下每个事件都会按契约校验，字段写错会让任务以 `task.error` 结束。
+- **类型**一律从 `core/types.ts` 引入（来源是生成的 OpenAPI 类型），不要手写同名接口。
+
+## 任务系统（API-10/11/12）
+
+- 任务状态由服务端持有。关闭面板、SSE 断线、客户端离线都**不会**取消任务，只有 `POST /tasks/{id}/cancel` 会取消。取消是幂等的，已结束的任务保持原状态不变。
+- 事件按 `seq` 写入 SQLite，事件 ID 格式为 `{taskId}:{seq}`。重连时带上 `Last-Event-ID` 可以续传。任务结束超过 `TASK_EVENT_RETENTION_MINUTES` 后事件日志会被清理，此时续传返回 `409 EVENT_CURSOR_EXPIRED`，客户端应改为查询快照。
+- 任务结束超过 `TASK_RETENTION_HOURS` 后会被删除，查询返回 `404 TASK_NOT_FOUND`（客户端应视为「结果未知」，不是失败）。
+- 任务按 deviceId 归属：会话过期重新领取后，同一设备仍能按 taskId 恢复任务；其他设备访问时返回 404。
+- 进程重启时，仍在运行的任务会被标记为 `failed`，`retryable=true`，原因如实写明「服务重启，任务已中断」。
+- 心跳是注释帧 `: keep-alive`，默认每 15 秒一次。发出终态事件后服务器会主动结束响应。
+
+## 完成情况
+
+已完成：
+
+- 工程搭建：TypeScript strict、Vitest，以及启动、构建和测试脚本。
+- 配置管理：环境变量和 `.env` 读取、取值校验、Secret 包装；生产环境禁止 mock 模式。
+- 统一错误处理：规范 2.2 的全部错误码。请求校验失败时返回 `details[{field, reason}]`；未知异常脱敏后返回。
+- 请求 ID 和日志：支持 `X-Request-Id`，日志脱敏 Authorization。
+- 健康检查：返回 ok 或 degraded；数据库不可用时返回非 2xx。
+- 匿名会话：token 只保存哈希；live 模式默认拒绝演示会话；功能开关如实反映当前可用能力。
+- 额度管理：自建每日计数、20% 预留、设备软上限、按配置时区切分计数日、quota 只能调高的校准。`/usage` 返回这些计数。
+- 公共基础：TTL 缓存与请求去重、Idempotency-Key、全局频率限制（429 + Retry-After）。
+- 通用任务系统：TaskRuntime（创建、取消、快照、事件持久化、清理、重启恢复）和 SSE（重放、心跳、游标过期、断线演示）。
+- Mock 模式：全部 12 个接口都符合契约，覆盖规范 §10 的所有共享 Mock 场景。用桌面端真实的 `HttpApiClient` 跑过一遍端到端联调，结果正常。
+- 预留接口：`ZhihuPort`、`ModelPort`、`QuickAskEnginePort`、`DecisionEnginePort`，以及 A/B/C 各自的服务入口和待办；live 验收清单写成了 `it.todo`。
+
+未完成（按依赖顺序）：
+
+1. **知乎适配器 `HttpZhihuAdapter`**（队长）：鉴权头、超时、错误码映射、字段解析，以及定时 quota 校准。
+2. **看山报 live**（A）、**题包生成与每日调度**（B 写 `buildQuestionPack`，队长写调度）、**来源卡映射**（C）：依赖第 1 项。
+3. **随手问引擎**（队长）：直答流式输出、设备软上限，以及额度不足时降级到 DeepSeek。依赖第 1 项和 `ModelPort`。
+4. **DeepSeek `ModelPort` 实现与决策引擎**（队长）：并发检索、先推证据、结构化分析、证据 ID 校验（最多修复一次），以及深入分析。
+5. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
+6. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
