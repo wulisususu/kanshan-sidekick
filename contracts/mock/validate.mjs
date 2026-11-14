@@ -1,0 +1,70 @@
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+const here = new URL('./', import.meta.url);
+const readJson = async (path) => JSON.parse(await readFile(new URL(path, here), 'utf8'));
+const readText = async (path) => readFile(new URL(path, here), 'utf8');
+
+const scenarios = await readJson('scenarios.json');
+const fixtures = await readJson('fixtures/fixtures.json');
+const requiredScenarios = [
+  'brief-live', 'brief-stale', 'brief-empty', 'game-valid', 'game-empty',
+  'ask-stream-success', 'ask-only-answer', 'ask-only-sources', 'ask-quota-fallback',
+  'decision-evidence-first', 'decision-analysis-fail', 'task-reconnecting',
+  'task-result-unknown',
+];
+for (const name of requiredScenarios) assert.ok(name in scenarios.scenarios, `missing scenario: ${name}`);
+
+assert.equal(fixtures.topics.length, 12);
+assert.ok(fixtures.topics.every((item) => item.title.startsWith('［示意］')));
+assert.equal(fixtures.gamePack.questions.length, 12);
+for (const question of fixtures.gamePack.questions) {
+  assert.equal(question.options.length, 2);
+  assert.ok(['A', 'B'].includes(question.correctOptionId));
+  assert.equal(question.options[0].sourceUrl.includes(question.questionId), true);
+  assert.equal(question.options[1].sourceUrl.includes(question.questionId), true);
+}
+const evidenceIds = new Set(fixtures.evidence.map((item) => item.evidenceId));
+for (const ref of fixtures.reportTemplate.evidenceRefs) assert.ok(evidenceIds.has(ref), `unknown evidence ref: ${ref}`);
+
+for (const path of [
+  'fixtures/brief-live.json', 'fixtures/brief-stale.json', 'fixtures/brief-empty.json',
+  'fixtures/game-valid.json', 'fixtures/game-empty.json', 'fixtures/decision-report.json',
+  'fixtures/ask-sources.json', 'fixtures/brief-unavailable.json',
+  'fixtures/usage-normal.json', 'fixtures/usage-quota-exhausted.json',
+]) {
+  const response = await readJson(path);
+  assert.equal(response.meta?.dataMode, 'mock', `${path} must be visibly marked mock`);
+}
+
+const knownEvents = new Set([
+  'task.status', 'decision.plan', 'search.progress', 'decision.evidence', 'analysis.stage',
+  'decision.report', 'ask.answer.delta', 'ask.sources', 'ask.meta', 'task.done', 'task.error',
+]);
+for (const path of [
+  'streams/ask-success.json', 'streams/ask-only-answer.json', 'streams/ask-only-sources.json',
+  'streams/ask-quota-fallback.json', 'streams/decision-evidence-first.json',
+  'streams/decision-analysis-fail.json', 'streams/decision-deepen.json',
+]) {
+  const events = await readJson(path);
+  assert.ok(Array.isArray(events), `${path} must be an event array`);
+  assert.ok(events.length > 0, `${path} must not be empty`);
+  for (const event of events) {
+    assert.ok(Number.isInteger(event.at) && event.at >= 0, `${path}: invalid event time`);
+    assert.ok(knownEvents.has(event.type), `${path}: unknown event ${event.type}`);
+    assert.ok(event.data && typeof event.data === 'object', `${path}: event data must be an object`);
+  }
+}
+const reconnect = await readJson('streams/task-reconnecting.json');
+assert.ok(Number.isInteger(reconnect.disconnectAfterEvents) && reconnect.disconnectAfterEvents > 0);
+assert.ok(Array.isArray(reconnect.events) && reconnect.events.length > reconnect.disconnectAfterEvents);
+
+const openapi = await readText('../openapi.yaml');
+for (const route of [
+  '/api/v1/sessions', '/api/v1/health', '/api/v1/usage', '/api/v1/brief',
+  '/api/v1/game/high-vote/pack', '/api/v1/ask', '/api/v1/decision/plan',
+  '/api/v1/decision:', '/api/v1/decision/{taskId}/deepen',
+  '/api/v1/tasks/{taskId}', '/api/v1/tasks/{taskId}/events', '/api/v1/tasks/{taskId}/cancel',
+]) assert.ok(openapi.includes(route), `OpenAPI route missing: ${route}`);
+
+console.log('Shared Mock contract checks passed.');

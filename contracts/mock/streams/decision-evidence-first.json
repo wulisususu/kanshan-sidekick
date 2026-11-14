@@ -1,0 +1,82 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "planning"
+    }
+  },
+  {
+    "at": 400,
+    "type": "decision.plan",
+    "data": {
+      "angles": [
+        {
+          "angleId": "a1",
+          "query": "正向经验"
+        },
+        {
+          "angleId": "a2",
+          "query": "风险与反例"
+        }
+      ]
+    }
+  },
+  {
+    "at": 800,
+    "type": "search.progress",
+    "data": {
+      "completed": 1,
+      "total": 2
+    }
+  },
+  {
+    "at": 1000,
+    "type": "decision.evidence",
+    "data": {
+      "items": []
+    }
+  },
+  {
+    "at": 2500,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在比较观点"
+    }
+  },
+  {
+    "at": 7200,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在整理风险与适用条件"
+    }
+  },
+  {
+    "at": 12000,
+    "type": "decision.report",
+    "data": {
+      "report": {
+        "query": "{{question}}",
+        "summary": "［示意］报告摘要",
+        "consensus": [],
+        "disagreements": [],
+        "minorityViews": [],
+        "risks": [],
+        "applicability": [],
+        "limitations": [],
+        "depth": "compact",
+        "evidenceRefs": [],
+        "createdAt": "{{occurredAt}}"
+      }
+    }
+  },
+  {
+    "at": 12050,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

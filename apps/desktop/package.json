@@ -13,7 +13,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "test:e2e": "electron-vite build && playwright test",
-    "check:bundle": "node scripts/check-bundle.mjs"
+    "check:bundle": "node scripts/check-bundle.mjs",
+    "api:lint": "npx --yes @redocly/cli lint ../../contracts/openapi.yaml",
+    "api:types": "npx --yes openapi-typescript ../../contracts/openapi.yaml -o src/shared/api/openapi.generated.ts",
+    "mock:check": "node ../../contracts/mock/validate.mjs"
   },
   "engines": {
     "node": ">=20"

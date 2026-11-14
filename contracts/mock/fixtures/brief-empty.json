@@ -1,0 +1,13 @@
+{
+  "data": {
+    "items": [],
+    "total": 0,
+    "stale": false,
+    "fetchedAt": null
+  },
+  "meta": {
+    "requestId": "mock-brief",
+    "dataMode": "mock",
+    "servedAt": "2026-11-14T06:00:00Z"
+  }
+}

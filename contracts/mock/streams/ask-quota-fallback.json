@@ -1,0 +1,33 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 500,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "general-model",
+      "answerStatus": "running"
+    }
+  },
+  {
+    "at": 2600,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "［示意］直答额度不足，切换通用模型降级回答。"
+    }
+  },
+  {
+    "at": 3350,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

@@ -1,0 +1,33 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 1400,
+    "type": "ask.sources",
+    "data": {
+      "sources": [],
+      "sourceStatus": "failed"
+    }
+  },
+  {
+    "at": 2600,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "［示意］来源检索失败，但回答独立成功。"
+    }
+  },
+  {
+    "at": 3350,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

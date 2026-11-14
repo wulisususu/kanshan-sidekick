@@ -1,0 +1,45 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "planning"
+    }
+  },
+  {
+    "at": 400,
+    "type": "decision.plan",
+    "data": {
+      "angles": [
+        {
+          "angleId": "a1",
+          "query": "正向经验"
+        }
+      ]
+    }
+  },
+  {
+    "at": 1000,
+    "type": "decision.evidence",
+    "data": {
+      "items": []
+    }
+  },
+  {
+    "at": 2500,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在比较观点"
+    }
+  },
+  {
+    "at": 9000,
+    "type": "task.error",
+    "data": {
+      "code": "UPSTREAM_UNAVAILABLE",
+      "message": "分析服务暂时不可用，已找到的回答保留着",
+      "retryable": true
+    }
+  }
+]

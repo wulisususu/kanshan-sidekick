@@ -1,0 +1,34 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 1200,
+    "type": "ask.sources",
+    "data": {
+      "sources": [],
+      "sourceStatus": "available"
+    }
+  },
+  {
+    "at": 3000,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": null,
+      "answerStatus": "failed"
+    }
+  },
+  {
+    "at": 3100,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

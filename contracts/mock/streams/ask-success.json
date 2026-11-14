@@ -1,0 +1,49 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 500,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "running"
+    }
+  },
+  {
+    "at": 1200,
+    "type": "ask.sources",
+    "data": {
+      "sources": [],
+      "sourceStatus": "available"
+    }
+  },
+  {
+    "at": 2600,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "［示意］先检索资料，再根据证据组织答案。"
+    }
+  },
+  {
+    "at": 3300,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "completed"
+    }
+  },
+  {
+    "at": 3350,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

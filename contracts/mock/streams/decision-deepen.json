@@ -1,0 +1,58 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "analyzing"
+    }
+  },
+  {
+    "at": 500,
+    "type": "decision.evidence",
+    "data": {
+      "items": []
+    }
+  },
+  {
+    "at": 2500,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在比较观点"
+    }
+  },
+  {
+    "at": 7200,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在整理风险与适用条件"
+    }
+  },
+  {
+    "at": 12000,
+    "type": "decision.report",
+    "data": {
+      "report": {
+        "query": "{{question}}",
+        "summary": "［示意］深入分析报告",
+        "consensus": [],
+        "disagreements": [],
+        "minorityViews": [],
+        "risks": [],
+        "applicability": [],
+        "limitations": [],
+        "depth": "full",
+        "evidenceRefs": [],
+        "createdAt": "{{occurredAt}}"
+      }
+    }
+  },
+  {
+    "at": 12050,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": null
+    }
+  }
+]

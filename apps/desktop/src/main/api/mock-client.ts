@@ -152,7 +152,7 @@ export class MockApiClient implements ApiClient {
     const parent = this.tasks.get(taskId);
     if (!parent) return this.fail(409, { code: 'EVIDENCE_UNAVAILABLE', message: '原来的证据已过期，需要重新搜索', retryable: false });
     const t = this.createTask('decision', parent.question, this.decisionScript(parent.question, depth, true));
-    return this.ok({ taskId: t.taskId, status: 'submitting', kind: 'decision', createdAt: iso(t.createdAt) });
+    return this.ok({ taskId: t.taskId, status: 'submitting', kind: 'decision', parentTaskId: taskId, createdAt: iso(t.createdAt) });
   }
 
   async getTask(taskId: string): Promise<ApiResult<TaskSnapshot>> {
