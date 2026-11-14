@@ -102,7 +102,7 @@ describe('safeError 调用栈核验', () => {
     expect(frames.every((f) => f.startsWith('at '))).toBe(true);
   });
 
-  // 以下栈帧取自 Windows 上 Node 24 的真实输出（ESM 为 file:///C:/…，CJS 为 C:\…），另加 UNC 与含空格 / 中文的用户目录。
+  // 以下栈帧取自 Windows 上 Node 24 / Vitest 的真实输出（ESM 为 file:///C:/…，CJS 为 C:\…，Vitest 为 D:/…），另加 UNC 与含空格 / 中文的用户目录。
   const withStack = (header: string, frames: string[]) => {
     const err = new Error(header.replace(/^Error: /, ''));
     err.stack = [header, ...frames.map((f) => `    ${f}`)].join('\n');
@@ -123,6 +123,9 @@ describe('safeError 调用栈核验', () => {
     ];
     expect(safeError(withStack('Error: boom', frames)).frames).toEqual(frames);
     const moreFrames = [
+      // Vitest（Vite 源码映射）在 Windows 上输出盘符 + 正斜杠
+      'at D:/kanshan-sidekick/backend/test/core/secrets.test.ts:3:31',
+      'at runWithCancel (file:///D:/kanshan-sidekick/backend/node_modules/vitest/dist/chunks/run.CjdgFZiW.js:3333:10)',
       'at run (\\\\fileserver\\share\\kanshan\\x.js:2:9)',
       'at C:\\Users\\张 三\\My Projects\\kanshan-sidekick\\backend\\x.js:4:1',
       'at load (file:///C:/Users/%E5%BC%A0%20%E4%B8%89/kanshan/x.mjs:5:6)',
