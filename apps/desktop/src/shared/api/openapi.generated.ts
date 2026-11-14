@@ -15,7 +15,12 @@ export interface paths {
         put?: never;
         /**
          * 创建短期匿名应用会话
-         * @description 首次连接使用；deviceId 仅用于体验和软额度辅助，不是防刷身份凭证。知乎 OAuth 默认关闭。
+         * @description 首次连接使用；deviceId 仅用于体验和软额度辅助，不是身份凭证，也不能据此访问任务。知乎 OAuth 默认关闭。
+         *     续期（可选）：在 Authorization 中携带上一个会话 token（同一 deviceId、未吊销、过期后仍在服务端宽限期内），
+         *     新会话继承其任务与追问会话的归属。旧 token 在新会话首次被使用时才吊销，因此续期响应丢失时可用旧 token 安全重试
+         *     （之前未使用的继任会话随之作废）。携带的 token 无法续期时返回 401 AUTH_REQUIRED，
+         *     details 为 [{field: authorization, reason: renewal_rejected}]：客户端应丢弃旧 token、不带 Authorization 重新领取，
+         *     并把旧任务视为结果未知。不携带 Authorization 时签发全新归属。
          */
         post: operations["createSession"];
         delete?: never;
@@ -54,6 +59,8 @@ export interface paths {
         /**
          * 获取当前额度与降级能力
          * @description 用于 UI 提示，不是每次业务调用的必需先决条件；额度由服务端配置。
+         *     `remaining` 是普通用户当前可用额度，已扣除已用量和服务端预留量，因此不一定等于 `limit - used`。
+         *     例：总额度 100、已用 32、预留 20 → `remaining = 48`。
          */
         get: operations["getUsage"];
         put?: never;
@@ -93,7 +100,9 @@ export interface paths {
         };
         /**
          * 下载已生成的高赞猜猜猜题包
-         * @description 只读已缓存题包；GET 绝不能触发在线知乎搜索。无题包返回 200 和空 questions。
+         * @description 只读已缓存题包；GET 绝不能触发在线知乎搜索。
+         *     真实服务返回 `meta.dataMode=cache`：题包是提前生成并保存的快照，`generatedAt` 为生成时间、`capturedAt` 为抓取时间。
+         *     无题包返回 200、`packId/generatedAt/capturedAt` 为 null、`questions` 为空列表（`dataMode` 仍为 cache）。
          */
         get: operations["getHighVotePack"];
         put?: never;
@@ -278,8 +287,11 @@ export interface components {
             /** Format: uuid */
             deviceId: string;
             appVersion: string;
-            /** @enum {string} */
-            platform: "windows" | "macos";
+            /**
+             * @description linux 仅用于开发与测试环境；比赛安装包为 Windows / macOS。
+             * @enum {string}
+             */
+            platform: "windows" | "macos" | "linux";
             /** @default false */
             demoMode: boolean;
         };
@@ -308,6 +320,7 @@ export interface components {
             key: string;
             limit: number | null;
             used: number | null;
+            /** @description 普通用户当前可用额度（已扣除已用量和预留量），不一定等于 limit - used。 */
             remaining: number | null;
             /** @enum {string} */
             scope: "global" | "device";
@@ -371,9 +384,15 @@ export interface components {
         };
         GamePack: {
             packId: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description 题包生成时间；无题包时为 null。
+             */
             generatedAt: string | null;
-            /** Format: date-time */
+            /**
+             * Format: date-time
+             * @description 题包内容从知乎抓取的时间；无题包时为 null。
+             */
             capturedAt: string | null;
             questions: components["schemas"]["GameQuestion"][];
         };
@@ -757,6 +776,7 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };

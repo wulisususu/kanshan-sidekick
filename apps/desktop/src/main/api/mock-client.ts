@@ -112,7 +112,7 @@ export class MockApiClient implements ApiClient {
       day: iso(this.now()).slice(0, 10),
       timeZone: 'Asia/Shanghai',
       resources: [
-        { key: 'zhihuDirect', limit: 100, used: exhausted ? 100 : 32, remaining: exhausted ? 0 : 68, scope: 'global' },
+        { key: 'zhihuDirect', limit: 100, used: exhausted ? 100 : 32, remaining: exhausted ? 0 : 48, scope: 'global' },
         { key: 'zhihuDirectDevice', limit: 5, used: exhausted ? 5 : 1, remaining: exhausted ? 0 : 4, scope: 'device' },
       ],
       degraded: this.profile.ask === 'quota-fallback',

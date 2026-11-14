@@ -1,5 +1,16 @@
 # API Contract Changelog
 
+## 2026-11-14 — V1.0.1（队长批准，PR #2 评审）
+- `SessionRequest.platform` 增加 `linux`，仅用于开发与测试环境；桌面端在 Linux 开发机上发送 `linux`。
+- `POST /sessions` 的 `security` 改为可选 bearer：携带上一个会话 token 可续期并继承任务归属。旧 token 在新会话首次使用时才吊销，续期响应丢失可用旧 token 安全重试；无法续期返回 401（`details.reason=renewal_rejected`），不悄悄签发新归属。
+- 明确 `deviceId` 不是身份凭证：任务、追问会话和幂等记录按服务端签发的归属判断，不按 `deviceId`。
+- 深入分析只复用证据完整（引擎显式标记）且数据模式一致的父任务；演示追问会话不能在真实模式下继续。
+- 未知路由：404 + `VALIDATION_ERROR`，message「接口不存在」，`details` 为 `path/not_found`；暂不单独设错误码。`/api/v1/` 下未携带有效会话先返回 401。
+- 高赞题包：真实服务返回 `dataMode=cache`（提前生成并保存的快照），同时提供 `generatedAt` 与 `capturedAt`；无题包返回空列表。
+- 额度 `remaining`：普通用户当前可用额度，已扣除已用量和预留量，不一定等于 `limit - used`（例：100 / 已用 32 / 预留 20 → 48）。共享 Mock `usage-normal` 示例相应改为 48。
+- `X-Kanshan-Mock-Scenario`：仅在非生产环境、且请求数据模式为 mock 时生效；生产环境忽略，不能由请求头切换演示场景。
+- 字段与响应结构不变；不携带旧 token 的客户端行为与 V1.0 相同（只是不能跨会话恢复任务）。
+
 ## 2026-11-14 — KANS-API-001 V1.0 machine-readable baseline
 - Added OpenAPI 3.1.0 for all V1.0 REST endpoints and task SSE payloads.
 - Added shared Mock scenario registry, DTO fixtures and representative SSE scripts.
