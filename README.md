@@ -8,7 +8,7 @@
 
 - **产品需求与技术基线（给团队阅读）**：[V1.2 Markdown](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.md) · [V1.2 Word 归档版](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.docx)
 - **AI 前端执行任务单（给 Claude / Coding Agent 执行）**：[FRONTEND_EXECUTION_PLAN.md](docs/ai/FRONTEND_EXECUTION_PLAN.md)
-- **F0 设计稿（待队长评审）**：[设计稿 PDF（4 页 15 张画板）](docs/design/export/刘看山F0设计稿_全部15张画板.pdf) · [设计规范](docs/design/DESIGN_SPEC.md) · [交互说明](docs/design/INTERACTION_MAP.md) · [状态覆盖矩阵](docs/design/STATE_COVERAGE.md) · [待决问题](docs/design/F0_DECISIONS.md)。画板中的问题、答主、赞同数和摘录均为示意数据
+- **F0 设计稿（设计方向已批准）**：[设计稿 PDF（4 页 15 张画板）](docs/design/export/刘看山F0设计稿_全部15张画板.pdf) · [设计规范](docs/design/DESIGN_SPEC.md) · [交互说明](docs/design/INTERACTION_MAP.md) · [状态覆盖矩阵](docs/design/STATE_COVERAGE.md) · [决策记录](docs/design/F0_DECISIONS.md)。画板中的问题、答主、赞同数和摘录均为示意数据
 - 历史版本：[V1.1 Word](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.1.docx) · [V1.0 Word](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.0.docx)
 - API 验证：[M0 验证报告](spike/M0_验证报告.md) · [Spike F 测试代码](spike/spike_f.py)
 
@@ -19,10 +19,11 @@
 ## 当前进度
 
 - [x] M0 API 与风险验证
+- [x] F0 设计与交互蓝图（设计方向已批准；进入 F1 待队长最终确认）
 - [ ] M1 桌宠壳与后端骨架
 
 ## 说明
 
-- 刘看山形象版权归知乎所有，本项目仅在比赛授权范围内使用；官方原始素材不随仓库分发；设计稿 PDF 中出现的刘看山形象仅用于比赛评审展示。
+- 刘看山形象版权归知乎所有，本项目仅在比赛授权范围内使用；官方原始素材不随仓库分发，也不单独公开分发；赛事专用安装包只集成运行所需素材；设计稿 PDF 中出现的刘看山形象仅用于比赛评审展示。
 - 接口原始响应包含知乎用户的回答内容，只保存在本地，不提交到仓库。
 - 任何密钥都不会提交到仓库。
