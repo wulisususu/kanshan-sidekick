@@ -85,6 +85,26 @@ type Env = Record<string, string | undefined>;
 
 export class ConfigError extends Error {}
 
+/**
+ * 后端要求的最低 Node.js 版本（node:sqlite 无需实验参数即可使用）。
+ * 必须与 package.json 的 engines.node（>=22.13.0）和 README 保持一致，config.test.ts 会校验三处。
+ */
+export const MIN_NODE_VERSION = '22.13.0';
+
+/** 启动时的环境检查：Node.js 版本低于 MIN_NODE_VERSION 时抛 ConfigError。 */
+export function assertNodeVersion(version: string = process.versions.node): void {
+  const parse = (v: string) => v.replace(/^v/, '').split('.').map((n) => Number.parseInt(n, 10) || 0);
+  const [have, need] = [parse(version), parse(MIN_NODE_VERSION)];
+  for (let i = 0; i < 3; i++) {
+    const a = have[i] ?? 0;
+    const b = need[i] ?? 0;
+    if (a !== b) {
+      if (a > b) return;
+      throw new ConfigError(`需要 Node.js ${MIN_NODE_VERSION} 或更高版本，当前是 ${version}`);
+    }
+  }
+}
+
 function str(env: Env, key: string, fallback: string): string {
   const v = env[key]?.trim();
   return v ? v : fallback;

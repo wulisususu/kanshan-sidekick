@@ -6,6 +6,12 @@ info:
     KANS-API-001 的机器可读接口契约。它是本团队设计的应用 API，不是知乎官方 API。
     当前接口规范状态为“契约定稿（尚未实现）”；OpenAPI 描述接口约定，不代表服务端已经上线。
     人工规范：docs/api/刘看山_统一接口规范_V1.0.md。两份契约必须同步变更。
+
+    通用约定（V1.0.1）：
+    - 未知路由返回 404 + VALIDATION_ERROR（message「接口不存在」，details 为 path/not_found），不另设错误码；
+      `/api/v1/` 下未携带有效会话时先返回 401 AUTH_REQUIRED。
+    - 请求头 `X-Kanshan-Mock-Scenario` 只供开发和测试：仅在非生产环境、且本次请求的数据模式为 mock 时生效；
+      生产环境一律忽略，演示会话只能使用服务端配置的默认场景。它不是业务参数，因此不在各接口参数中列出。
 servers:
   - url: https://api.example.com
     description: 占位地址，部署时替换；不是实际服务地址
@@ -98,7 +104,10 @@ paths:
       tags: [System]
       operationId: getUsage
       summary: 获取当前额度与降级能力
-      description: 用于 UI 提示，不是每次业务调用的必需先决条件；额度由服务端配置。
+      description: |
+        用于 UI 提示，不是每次业务调用的必需先决条件；额度由服务端配置。
+        `remaining` 是普通用户当前可用额度，已扣除已用量和服务端预留量，因此不一定等于 `limit - used`。
+        例：总额度 100、已用 32、预留 20 → `remaining = 48`。
       responses:
         '200':
           description: 额度读取成功
@@ -159,7 +168,10 @@ paths:
       tags: [High Vote Game]
       operationId: getHighVotePack
       summary: 下载已生成的高赞猜猜猜题包
-      description: 只读已缓存题包；GET 绝不能触发在线知乎搜索。无题包返回 200 和空 questions。
+      description: |
+        只读已缓存题包；GET 绝不能触发在线知乎搜索。
+        真实服务返回 `meta.dataMode=cache`：题包是提前生成并保存的快照，`generatedAt` 为生成时间、`capturedAt` 为抓取时间。
+        无题包返回 200、`packId/generatedAt/capturedAt` 为 null、`questions` 为空列表（`dataMode` 仍为 cache）。
       parameters:
         - name: limit
           in: query
@@ -681,6 +693,7 @@ components:
           type: [integer, 'null']
         remaining:
           type: [integer, 'null']
+          description: 普通用户当前可用额度（已扣除已用量和预留量），不一定等于 limit - used。
         scope:
           type: string
           enum: [global, device]
@@ -805,9 +818,11 @@ components:
         generatedAt:
           type: [string, 'null']
           format: date-time
+          description: 题包生成时间；无题包时为 null。
         capturedAt:
           type: [string, 'null']
           format: date-time
+          description: 题包内容从知乎抓取的时间；无题包时为 null。
         questions:
           type: array
           items:

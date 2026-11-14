@@ -6,7 +6,7 @@ Fastify + TypeScript + SQLite（Node 内置 `node:sqlite`）。实现[接口规�
 
 ## 快速开始
 
-需要 Node.js **22.13+**（推荐 24 LTS）和 npm 10+。
+需要 Node.js **22.13+**（推荐 24 LTS）和 npm 10+。三处保持一致：`package.json` 的 `engines.node` 为 `>=22.13.0`，`.npmrc` 开启 `engine-strict`（版本不够时 `npm ci` 直接失败），服务启动时也会先检查版本，不满足就退出并说明原因。
 
 ```bash
 cd backend
@@ -47,7 +47,7 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | 变量 | 默认值 | 说明 |
 |---|---|---|
 | `KANSHAN_MODE` | `mock` | `mock`：所有业务数据来自共享 Mock，`meta.dataMode=mock`；`live`：使用真实适配器。生产环境禁止使用 `mock` |
-| `KANSHAN_MOCK_SCENARIO` | `default` | 共享 Mock 场景名。mock 模式下可以用请求头 `X-Kanshan-Mock-Scenario` 对单次请求覆盖（仅供开发） |
+| `KANSHAN_MOCK_SCENARIO` | `default` | 共享 Mock 场景名。非生产环境下，数据模式为 mock 的请求可以用请求头 `X-Kanshan-Mock-Scenario` 对单次请求覆盖（仅供开发和测试）；生产环境忽略该请求头，演示会话只能用这里配置的场景 |
 | `KANSHAN_MOCK_TIME_SCALE` | `1` | Mock 事件时间轴倍率，例如 `0.1` 为 10 倍速 |
 | `ALLOW_DEMO_SESSIONS` | `false` | live 模式下是否允许 `demoMode=true` 的会话（这类会话拿到演示数据） |
 | `DATABASE_PATH` | `data/kanshan.db` | SQLite 文件路径；测试使用 `:memory:` |
@@ -98,6 +98,9 @@ backend/src/
 - **知乎链接**一律经过 `sanitizeZhihuUrl` 清洗；问题和回答的 ID 只用 `parseZhihuRef` 从 URL 中解析，禁止用 ContentID 冒充 answerId。
 - **调用上游前**先执行 `quota.consume()` 扣额度，并通过 `TtlCache.getOrLoad()` 去重和缓存。不要各自写无限重试；`429/503` 的重试统一由服务端控制。
 - **任务**：用 `app.tasks.create({ engine })` 创建，引擎内用 `ctx.emit(type, data)` 推送规范事件，所有上游调用都要传入 `ctx.signal`。非生产环境下每个事件都会按契约校验，字段写错会让任务以 `task.error` 结束。
+- **题包等提前生成的快照**填 `cache`，同时给出生成时间和抓取时间；没有数据时返回空列表，不是错误。
+- **额度 `remaining`** 是普通用户当前可用额度（`QuotaManager.available()`，已扣除已用量和预留量），不一定等于 `limit - used`。
+- **未知路由**返回 404 + `VALIDATION_ERROR`（「接口不存在」），暂不单独设错误码；`/api/v1/` 下先鉴权，未登录返回 401。
 - **类型**一律从 `core/types.ts` 引入（来源是生成的 OpenAPI 类型），不要手写同名接口。
 
 ## 任务系统（API-10/11/12）

@@ -1,11 +1,12 @@
-/** 生产 / 开发入口：读取配置 → 组装应用 → 监听端口；收到 SIGINT/SIGTERM 时优雅关闭。 */
-import { buildApp } from './app.js';
-import { ConfigError, describeConfig, loadConfig, loadDotEnv } from './core/config.js';
+/** 生产 / 开发入口：检查 Node 版本 → 读取配置 → 组装应用 → 监听端口；收到 SIGINT/SIGTERM 时优雅关闭。 */
+import { assertNodeVersion, ConfigError, describeConfig, loadConfig, loadDotEnv } from './core/config.js';
 
 async function main(): Promise<void> {
-  loadDotEnv();
   let config;
   try {
+    // 先于加载应用检查版本：app.js 会静态导入 node:sqlite，旧版本 Node 在导入阶段就会报出难懂的错误。
+    assertNodeVersion();
+    loadDotEnv();
     config = loadConfig();
   } catch (err) {
     if (err instanceof ConfigError) {
@@ -14,6 +15,7 @@ async function main(): Promise<void> {
     }
     throw err;
   }
+  const { buildApp } = await import('./app.js');
   const app = await buildApp({ config });
   app.log.info(describeConfig(config), 'config loaded');
   if (config.mode === 'mock') app.log.warn('KANSHAN_MODE=mock：所有业务数据均为演示数据（dataMode=mock）');

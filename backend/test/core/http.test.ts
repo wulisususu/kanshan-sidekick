@@ -143,3 +143,50 @@ describe('匿名会话（API-01）', () => {
     expect(brief.json().meta.dataMode).toBe('mock');
   });
 });
+
+describe('Mock 场景请求头 X-Kanshan-Mock-Scenario', () => {
+  const usage = (s: { auth: Record<string, string> }, scenario: string) =>
+    app.inject({ method: 'GET', url: '/api/v1/usage', headers: { ...s.auth, 'x-kanshan-mock-scenario': scenario } });
+
+  it('非生产环境的 Mock 数据请求可切换场景，未知场景名 400', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' });
+    const demo = await newSession(app, { demoMode: true });
+    expect((await usage(demo, 'service-quota-exhausted')).json().data.resources[0].remaining).toBe(0);
+    const bad = await usage(demo, 'no-such-scenario');
+    expect(bad.statusCode).toBe(400);
+    expect(bad.json().error.details).toContainEqual({ field: 'x-kanshan-mock-scenario', reason: 'invalid_value' });
+  });
+
+  it('生产环境忽略请求头：演示会话只能用配置的默认场景', async () => {
+    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' });
+    const demo = await newSession(app, { demoMode: true });
+    const switched = await usage(demo, 'service-quota-exhausted');
+    expect(switched.statusCode).toBe(200);
+    expect(switched.json().meta.dataMode).toBe('mock');
+    expect(switched.json().data.resources[0].remaining).toBeGreaterThan(0);
+    expect((await usage(demo, 'no-such-scenario')).statusCode).toBe(200);
+  });
+
+  it('真实数据请求不受请求头影响', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live' });
+    const live = await newSession(app);
+    const res = await usage(live, 'service-quota-exhausted');
+    expect(res.json().meta.dataMode).toBe('live');
+    expect(res.json().data.resources.find((r: { key: string }) => r.key === 'zhihuDirect').remaining).toBeGreaterThan(0);
+  });
+});
+
+describe('未知路由', () => {
+  it('404 VALIDATION_ERROR，消息为“接口不存在”；/api/v1/ 下先鉴权再匹配路由', async () => {
+    app = await makeApp();
+    // 未登录时 /api/v1/ 下的任何路径都先返回 401，不暴露哪些路径存在。
+    expect((await app.inject({ method: 'GET', url: '/api/v1/nope' })).statusCode).toBe(401);
+    const s = await newSession(app);
+    for (const url of ['/api/v1/nope', '/api/v2/health', '/']) {
+      const res = await app.inject({ method: 'GET', url, headers: s.auth });
+      expect(res.statusCode).toBe(404);
+      expectContract(app, res);
+      expect(res.json().error).toMatchObject({ code: 'VALIDATION_ERROR', message: '接口不存在', details: [{ field: 'path', reason: 'not_found' }] });
+    }
+  });
+});

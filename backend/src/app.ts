@@ -145,7 +145,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       req.appSession = session;
     }
     if (dataModeOf(req) === 'mock') {
-      const raw = req.headers[MOCK_SCENARIO_HEADER];
+      // 场景请求头只供开发和测试：生产环境（例如 live 服务器上开放的演示会话）一律忽略，只用配置的默认场景。
+      const raw = config.env === 'production' ? undefined : req.headers[MOCK_SCENARIO_HEADER];
       const name = (Array.isArray(raw) ? raw[0] : raw) ?? config.mockScenario;
       try {
         req.mockProfile = mock.profile(name);

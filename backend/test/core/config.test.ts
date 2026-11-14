@@ -1,6 +1,8 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { ConfigError, describeConfig, loadConfig } from '../../src/core/config.js';
+import { assertNodeVersion, ConfigError, describeConfig, loadConfig, MIN_NODE_VERSION } from '../../src/core/config.js';
 
 describe('配置管理', () => {
   it('默认值：mock 模式、本机监听、上海时区、规范建议的额度', () => {
@@ -24,6 +26,19 @@ describe('配置管理', () => {
   it('生产环境禁止以 mock 模式启动', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/mock/);
     expect(loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live' }).mode).toBe('live');
+  });
+
+  it('Node 版本检查：低于 22.13.0 拒绝启动；与 package.json、README 保持一致', () => {
+    expect(MIN_NODE_VERSION).toBe('22.13.0');
+    for (const ok of ['22.13.0', 'v22.13.1', '22.14.0', '23.0.0', '24.11.1']) expect(() => assertNodeVersion(ok)).not.toThrow();
+    for (const bad of ['22.12.9', '22.5.0', '20.19.0', 'v18.20.4']) expect(() => assertNodeVersion(bad)).toThrow(/22\.13\.0/);
+    expect(() => assertNodeVersion()).not.toThrow(); // 当前测试进程本身满足要求
+
+    const root = resolve(import.meta.dirname, '../..');
+    const pkg = JSON.parse(readFileSync(resolve(root, 'package.json'), 'utf8')) as { engines: { node: string } };
+    expect(pkg.engines.node).toBe(`>=${MIN_NODE_VERSION}`);
+    expect(readFileSync(resolve(root, '.npmrc'), 'utf8')).toMatch(/^engine-strict=true$/m);
+    expect(readFileSync(resolve(root, 'README.md'), 'utf8')).toContain('Node.js **22.13+**');
   });
 
   it('密钥不会被序列化、打印或出现在配置摘要里', () => {

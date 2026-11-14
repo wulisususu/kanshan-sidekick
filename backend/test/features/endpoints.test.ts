@@ -84,7 +84,9 @@ describe('高赞猜猜猜 GET /game/high-vote/pack（API-05）', () => {
     const s = await newSession(app);
     const none = await get(s, '/game/high-vote/pack');
     expect(none.statusCode).toBe(200);
-    expect(none.json().data.packId).toBeNull();
+    expectContract(app, none, 'GamePack');
+    expect(none.json().meta.dataMode).toBe('cache');
+    expect(none.json().data).toEqual({ packId: null, generatedAt: null, capturedAt: null, questions: [] });
     const sample = app.mock.pack('valid');
     const questions = sample.questions.slice(0, 3);
     questions[1] = { ...questions[1]!, qualityStatus: 'rejected' };
@@ -92,7 +94,7 @@ describe('高赞猜猜猜 GET /game/high-vote/pack（API-05）', () => {
     const stored = await get(s, '/game/high-vote/pack');
     expectContract(app, stored, 'GamePack');
     expect(stored.json().meta.dataMode).toBe('cache');
-    expect(stored.json().data.packId).toBe('pack_test');
+    expect(stored.json().data).toMatchObject({ packId: 'pack_test', generatedAt: sample.generatedAt, capturedAt: sample.capturedAt });
     expect(stored.json().data.questions.map((q: { id: string }) => q.id)).toEqual([questions[0]!.id, questions[2]!.id]);
   });
 });
@@ -111,6 +113,18 @@ describe('额度 GET /usage（API-03）', () => {
     expectContract(app, usage, 'UsageData');
     expect(usage.json().meta.dataMode).toBe('live');
     expect(usage.json().data.resources).toContainEqual({ key: 'zhihuDirectDevice', limit: 3, used: 0, remaining: 3, scope: 'device' });
+  });
+
+  it('remaining 是普通用户当前可用额度：已扣除已用量和预留量，不一定等于 limit - used', async () => {
+    // 总额度 100、已用 32、预留 max(5, ceil(100 × 0.2)) = 20 → 普通用户可用 48。
+    app = await makeApp({ KANSHAN_MODE: 'live', QUOTA_ZHIHU_DIRECT: '100', QUOTA_RESERVE_RATIO: '0.2', QUOTA_RESERVE_MIN: '5' });
+    const s = await newSession(app);
+    app.quota.calibrate('zhihuDirect', 32);
+    const direct = (await get(s, '/usage')).json().data.resources.find((r: { key: string }) => r.key === 'zhihuDirect');
+    expect(direct).toEqual({ key: 'zhihuDirect', limit: 100, used: 32, remaining: 48, scope: 'global' });
+    // 用到只剩预留量时，普通用户已无可用额度。
+    app.quota.calibrate('zhihuDirect', 80);
+    expect((await get(s, '/usage')).json().data.resources.find((r: { key: string }) => r.key === 'zhihuDirect').remaining).toBe(0);
   });
 });
 
