@@ -213,7 +213,7 @@
 | `submitting` | 用户已发送，等待服务端接受并返回 `task_id` |
 | `running` | 服务端执行中。决策台的页面阶段 `planning → searching → evidence-ready → analyzing` 是 `running` 的子阶段（`phase`） |
 | `succeeded` | 终态。服务端给出完整结果；搜索无结果也属于此状态（`outcome: empty` → D9） |
-| `failed` | 终态。服务端返回错误，或服务端判定超时（`reason: timeout`，C10），或服务端明确答复该 `task_id` 不存在 / 已过期（`reason: not_found`） |
+| `failed` | 终态。服务端返回错误，或服务端判定超时（`reason: timeout`，C10） |
 | `cancelled` | 终态。**只能由用户点击“取消分析”或“停止生成”产生** |
 
 ### 9.2 Stream State 与 Result State
@@ -230,21 +230,24 @@
 | `unavailable` | 任务 `failed` 或 `cancelled`，确定没有最终结果（已取得的证据和已显示的回答仍保留） |
 | `unknown` | 任务未结束，或连接断开后**无法确认**任务现状。这表示“前端暂时拿不到结果”，不表示后端任务丢失、失败或被取消 |
 
-**关于“丢失”**：上一轮的 `lost` 状态取消。前端拿不到结果时只能表示为 `Stream = disconnected` + `Result = unknown`，界面写“连接断了，暂时拿不到这次结果，任务没有被取消”。只有服务端明确答复任务不存在或已过期，才记为 `failed`（`reason: not_found`）。
+**关于“丢失”**：上一轮的 `lost` 状态取消。前端拿不到结果时只能表示为 `Stream = disconnected` + `Result = unknown`，界面写“连接断了，暂时拿不到这次结果，任务没有被取消”。按接口规范，查询返回 `404 TASK_NOT_FOUND` 也只记为 `Result = unknown`，不判定任务失败。
 
 ### 9.3 事件
 
-服务端事件（SSE，名称前端暂定，需后端确认，见 F0_DECISIONS C1）：
+服务端事件（SSE）。**事件名以 《统一接口规范 V1.0》（`docs/api/刘看山_统一接口规范_V1.0.md`）第 8 节 API-11 为准**，下表为界面映射：
 
 | 事件 | 界面 | 进度文案 | 状态变化 |
 |---|---|---|---|
-| `plan` | 显示检索角度 | 拆成 3 个角度 | Task `running`，phase = planning |
+| `task.status` | 更新阶段 | 按 `stage` | 按服务端 `status` 更新 Task |
+| `decision.plan` | 显示检索角度 | 拆成 3 个角度 | Task `running`，phase = planning |
 | `search.progress` | 角度逐个打勾 | 正在知乎搜索（2/3） | Task `running`，phase = searching |
-| `evidence` | 立即渲染证据卡 | 已找到 27 条回答 | Task `running`，phase = evidence-ready |
+| `decision.evidence` | 立即渲染证据卡 | 已找到 27 条回答 | Task `running`，phase = evidence-ready |
 | `analysis.stage` | 时间轴推进 + 已用秒数 | 正在比较观点 / 正在整理风险与适用条件 | Task `running`，phase = analyzing |
-| `report` | 分区展开报告 | 整理好了 | Task → `succeeded`；Result → `available` |
-| `error` | D10 / S7 / S8 | 按错误类型 | Task → `failed`；Result → `unavailable` |
-| `heartbeat` | 无 | 无 | 只刷新“最近收到事件”时间（C9，待确认） |
+| `decision.report` | 分区展开报告 | 整理好了 | 写入报告 |
+| `ask.answer.delta` / `ask.sources` / `ask.meta` | 追加回答 / 来源卡 / 提供者 | 正在回答 | 写入回答 |
+| `task.done` | 停止加载 | 整理好了 / 回答好了 | Task → 终态；有结果则 Result → `available` |
+| `task.error` | D10 / S7 / S8 | 按错误类型 | Task → `failed`；Result → `unavailable`；已得到的证据 / 回答保留 |
+| `: keep-alive`（SSE 注释，约 15 秒） | 无 | 无 | 只刷新“最近收到数据”时间；不是业务事件，不触发动画 |
 
 前端事件（客户端内部，统一以 `task.` / `stream.` 开头）：
 
@@ -252,11 +255,11 @@
 |---|---|---|
 | `task.submit` | 用户点发送 / 确认预览 | Task → `submitting`；Stream → `connected`；Result → `unknown` |
 | `task.accepted` | 服务端返回 `task_id` | Task → `running` |
-| `task.cancel` | **仅**用户点“取消分析”或“停止生成” | Task → `cancelled`；Result → `unavailable`；向服务端发取消请求（C3） |
+| `task.cancel` | **仅**用户点“取消分析”或“停止生成” | Task → `cancelled`；Result → `unavailable`；向服务端发取消请求（API-12） |
 | `stream.dropped` | 事件流断开、系统离线 | Stream → `reconnecting`；Task 不变 |
 | `stream.restored` | 重连成功 | Stream → `connected`；若支持状态查询则先按 `task_id` 同步一次（`task.synced`） |
 | `stream.gave_up` | 重连多次失败或系统离线 | Stream → `disconnected`；Task 保持最后已知值；Result 保持 `unknown` |
-| `task.synced` | 按 `task_id` 查询到服务端状态（C9，**待后端确认，未假设已实现**） | 按查询结果更新 Task 与 Result |
+| `task.synced` | 按 `task_id` 查询快照（API-10）；重连游标过期（`409 EVENT_CURSOR_EXPIRED`）时也走此路径 | 按快照更新 Task 与 Result；`404 TASK_NOT_FOUND` 只记 Result `unknown`，不判定失败 |
 
 ### 9.4 时间阈值（都不会取消任务）
 
@@ -273,7 +276,7 @@
 | 变化 | 处理 |
 |---|---|
 | 关闭面板 | 任务继续；任务层保留 `task_id` 和事件订阅；完成后气泡提示“分析好了，点我查看” / “回答好了，点我查看” |
-| 重新打开面板 | 按 `task_id` 从任务层恢复该任务的三组状态和页面阶段（同一时间只允许一个决策任务）。订阅一直连着时直接显示最新状态；若期间断线，按 `task_id` 向服务端查询现状（C9，**待后端确认**）。没有查询能力时显示最后已知状态，并标注“无法确认最新进度”，提供“重新分析” |
+| 重新打开面板 | 按 `task_id` 从任务层恢复该任务的三组状态和页面阶段（同一时间只允许一个决策任务）。订阅一直连着时直接显示最新状态；若期间断线，按 `task_id` 查询快照（API-10）。查询失败或后端未就绪时显示最后已知状态，并标注“无法确认最新进度”，提供“重新分析” |
 | 窗口隐藏、隐藏刘看山、被全屏应用覆盖 | 只暂停动画和渲染循环；任务与订阅照常 |
 | 组件卸载 / 页面切换 | 订阅由任务层持有，不随组件销毁 |
 | 事件流断开 | 只改 Stream State（9.3），**不等于取消，也不等于失败** |
