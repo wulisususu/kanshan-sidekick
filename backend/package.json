@@ -15,7 +15,9 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "api:types": "openapi-typescript ../contracts/openapi.yaml -o src/contracts/openapi.generated.ts",
-    "check:secrets": "node scripts/check-secrets.mjs"
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "pack:build": "tsx src/jobs/build-pack-cli.ts",
+    "pack:build:dist": "node dist/jobs/build-pack-cli.js"
   },
   "dependencies": {
     "@fastify/rate-limit": "^11.2.2",

@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+/**
+ * 本机上游测试替身（只用于端到端验证，绝不用于演示或生产）：
+ * 按知乎开放平台 / DeepSeek 的 HTTP 协议返回明确标注“［测试替身］”的数据，让 live 模式的后端
+ * 走真实的 HttpZhihuAdapter / DeepSeekModel 代码路径，而不访问外网、不消耗真实额度。
+ *
+ * 用法：node scripts/fake-upstream.mjs [port]（默认 18931），然后以
+ *   KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
+ *   ZHIHU_ACCESS_SECRET=<任意测试值> DEEPSEEK_API_KEY=<任意测试值> 启动后端。
+ * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty","hot":"ok|error|empty"}
+ *       GET /__stats 查看各接口被调用次数。
+ */
+import { createServer } from 'node:http';
+
+const port = Number(process.argv[2] ?? 18931);
+const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok' };
+const stats = {};
+const bump = (k) => (stats[k] = (stats[k] ?? 0) + 1);
+const now = () => Math.floor(Date.now() / 1000);
+
+const send = (res, status, body) => {
+  res.writeHead(status, { 'content-type': 'application/json; charset=utf-8' });
+  res.end(JSON.stringify(body));
+};
+const ok = (res, data) => send(res, 200, { Code: 0, Message: 'success', Data: data });
+
+function hotItems() {
+  return Array.from({ length: 30 }, (_, i) => ({
+    Title: `［测试替身］热榜问题 ${i + 1}：这是端到端验证用的标题？`,
+    Url: `https://www.zhihu.com/question/${700000 + i}?utm_medium=openapi_platform&utm_source=fake`,
+    ThumbnailUrl: i % 5 === 0 ? '' : `https://pic1.zhimg.com/v2-fake-${i}.jpg`,
+    Summary: i % 4 === 0 ? '' : `［测试替身］第 ${i + 1} 条热榜摘要。`,
+  }));
+}
+
+/** 标题搜索：按查询词稳定地生成 3 条同题回答 + 2 条其他内容，赞同数构造成有合格也有不合格的配对。 */
+function searchItems(query) {
+  let h = 0;
+  for (const ch of query) h = (h * 31 + ch.codePointAt(0)) >>> 0;
+  const qid = 800000 + (h % 100000);
+  const title = `${query.replace(/\s+/g, ' ').trim()} - 知乎`;
+  const votes = [[1848, 34, 0], [27, 17, 8], [65, 19, 2], [12, 9, 3]][h % 4];
+  const answers = votes.map((v, i) => ({
+    Title: title,
+    Headline: i === 0 ? '［测试替身］认证答主' : '',
+    ContentType: 'Answer',
+    ContentID: `-${h}${i}123456789`,
+    ContentText: `［测试替身］关于“${query.slice(0, 20)}”的第 ${i + 1} 条回答摘录，<em>高亮</em>部分只用于验证标签清洗，正文足够长以通过摘录长度校验。`,
+    Url: `https://www.zhihu.com/question/${qid}/answer/${qid * 10 + i}?utm_medium=openapi_platform&utm_source=fake`,
+    CommentCount: 3,
+    VoteUpCount: v,
+    AuthorName: i === 2 ? '' : `测试答主${i + 1}`,
+    AuthorBadgeText: '',
+    EditTime: now() - 86400,
+    CreateTime: now() - 86400 * (i + 1),
+    CommentInfoList: [{ Content: '［测试替身］评论' }],
+    AuthorityLevel: '2',
+    RankingScore: 1 - i / 10,
+  }));
+  const others = [
+    { Title: '［测试替身］另一篇相关文章 - 知乎', ContentType: 'Article', ContentID: '1', ContentText: '［测试替身］文章摘录', Url: 'https://zhuanlan.zhihu.com/p/123456?utm_source=fake', CommentCount: 0, VoteUpCount: 5, AuthorName: '作者', AuthorBadgeText: '', EditTime: now(), AuthorityLevel: '1' },
+    { Title: '［测试替身］其他问题 - 知乎', ContentType: 'Answer', ContentID: '2', ContentText: '［测试替身］其他问题的回答', Url: 'https://www.zhihu.com/question/1/answer/2', CommentCount: 0, VoteUpCount: 9999, AuthorName: '作者', AuthorBadgeText: '', EditTime: now(), AuthorityLevel: '1' },
+  ];
+  return [...answers, ...others];
+}
+
+function sseChunks(res, pieces, { reasoning = false, failAt = -1 } = {}) {
+  res.writeHead(200, { 'content-type': 'text/event-stream; charset=utf-8', 'cache-control': 'no-cache' });
+  res.write(': keep-alive\n\n');
+  let i = 0;
+  const frame = (delta, finish = null) => `data: ${JSON.stringify({ id: 'chatcmpl-fake', object: 'chat.completion.chunk', created: now(), choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`;
+  if (reasoning) res.write(frame({ role: 'assistant', reasoning_content: '［测试替身］思考内容，不应出现在客户端' }));
+  const timer = setInterval(() => {
+    if (i === failAt) {
+      res.write(`data: ${JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: 'error' }], error: { message: 'Internal server error', type: 'server_error' } })}\n\n`);
+      res.end('data: [DONE]\n\n');
+      clearInterval(timer);
+      return;
+    }
+    if (i < pieces.length) {
+      res.write(frame({ content: pieces[i++] }));
+      return;
+    }
+    res.write(frame({}, 'stop'));
+    res.end('data: [DONE]\n\n');
+    clearInterval(timer);
+  }, 150);
+  res.on('close', () => clearInterval(timer));
+}
+
+async function body(req) {
+  const chunks = [];
+  for await (const c of req) chunks.push(c);
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    return {};
+  }
+}
+
+createServer(async (req, res) => {
+  const url = new URL(req.url, `http://127.0.0.1:${port}`);
+  const auth = req.headers.authorization ?? '';
+  if (url.pathname === '/__control' && req.method === 'POST') {
+    Object.assign(mode, await body(req));
+    return send(res, 200, mode);
+  }
+  if (url.pathname === '/__stats') return send(res, 200, { stats, mode });
+  if (!auth.startsWith('Bearer ')) return send(res, 401, { Code: 20001, Message: 'auth failed' });
+
+  if (url.pathname === '/api/v1/content/hot_list') {
+    bump('hot_list');
+    if (!req.headers['x-request-timestamp']) return send(res, 200, { Code: 20001, Message: 'missing timestamp' });
+    if (mode.hot === 'error') return send(res, 200, { Code: 90001, Message: 'internal' });
+    return ok(res, { Total: 30, Items: mode.hot === 'empty' ? [] : hotItems() });
+  }
+  if (url.pathname === '/api/v1/content/zhihu_search') {
+    bump('zhihu_search');
+    if (mode.search === 'error') return send(res, 200, { Code: 90001, Message: 'internal' });
+    const q = url.searchParams.get('Query') ?? '';
+    return ok(res, { HasMore: false, SearchHashId: 'fake', Items: mode.search === 'empty' ? null : searchItems(q) });
+  }
+  if (url.pathname === '/api/v1/quota') {
+    bump('quota');
+    const ids = (url.searchParams.get('APIIDs') ?? '').split(',');
+    return ok(res, ids.map((id) => ({ APIID: id, APIName: id, TotalQuota: 100, TotalUsed: 1, RemainingQuota: 99 })));
+  }
+  if (url.pathname === '/v1/chat/completions' && req.method === 'POST') {
+    bump('zhida');
+    await body(req);
+    if (mode.zhihuDirect === 'rate_limit') return send(res, 429, { error: { message: 'rate limit', code: 'rate_limit' } });
+    return sseChunks(res, ['［测试替身］这是知乎直答测试替身的第一块回答。', '第二块：RAG 侧重检索外部资料，微调侧重改变模型本身。', '第三块：两者可以结合。'], {
+      reasoning: true,
+      failAt: mode.zhihuDirect === 'error' ? 1 : -1,
+    });
+  }
+  if (url.pathname === '/chat/completions' && req.method === 'POST') {
+    bump('deepseek');
+    const b = await body(req);
+    if (b.stream) return sseChunks(res, ['［测试替身］', '通用模型', '根据知乎来源', '给出的回答。']);
+    return send(res, 200, { choices: [{ message: { content: '{}' } }] });
+  }
+  return send(res, 404, { Code: 10001, Message: 'not found' });
+}).listen(port, '127.0.0.1', () => console.log(`fake upstream listening on http://127.0.0.1:${port}`));

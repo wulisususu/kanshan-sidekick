@@ -6,6 +6,7 @@ import { existsSync } from 'node:fs';
 import { isIP } from 'node:net';
 import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { assertUpstreamBase } from './upstream.js';
 
 export type DataMode = 'live' | 'cache' | 'mock';
 export type ServerMode = 'mock' | 'live';
@@ -80,6 +81,16 @@ export interface AppConfig {
     model: string;
     apiKey: Secret | null;
   };
+  /** 后台任务（只在 live 模式且已配置知乎时运行；测试环境默认关闭）。 */
+  jobs: {
+    enabled: boolean;
+    /** 高赞题包刷新间隔（小时），0 表示不自动刷新。 */
+    packRefreshHours: number;
+    /** 每次生成题包最多搜索多少个问题（V1.2：每日 30–50 个）。 */
+    packMaxQuestions: number;
+    /** 官方 quota 校准间隔（分钟），0 表示不校准。 */
+    quotaCalibrationMinutes: number;
+  };
 }
 
 const packageRoot = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
@@ -146,6 +157,15 @@ function path(env: Env, key: string, fallback: string): string {
   const v = str(env, key, fallback);
   if (v === ':memory:') return v;
   return isAbsolute(v) ? v : resolve(packageRoot, v);
+}
+
+function upstreamBase(env: Env, key: string, fallback: string): string {
+  const v = str(env, key, fallback);
+  try {
+    return assertUpstreamBase(v, key);
+  } catch (err) {
+    throw new ConfigError(err instanceof Error ? err.message : `${key} 不合法`);
+  }
 }
 
 function validTimeZone(tz: string): boolean {
@@ -218,13 +238,19 @@ export function loadConfig(env: Env = process.env): AppConfig {
       },
     },
     zhihu: {
-      baseUrl: str(env, 'ZHIHU_API_BASE', 'https://developer.zhihu.com'),
+      baseUrl: upstreamBase(env, 'ZHIHU_API_BASE', 'https://developer.zhihu.com'),
       accessSecret: secret(env, 'ZHIHU_ACCESS_SECRET'),
     },
     deepseek: {
-      baseUrl: str(env, 'DEEPSEEK_API_BASE', 'https://api.deepseek.com'),
+      baseUrl: upstreamBase(env, 'DEEPSEEK_API_BASE', 'https://api.deepseek.com'),
       model: str(env, 'DEEPSEEK_MODEL', 'deepseek-flash'),
       apiKey: secret(env, 'DEEPSEEK_API_KEY'),
+    },
+    jobs: {
+      enabled: bool(env, 'BACKGROUND_JOBS', nodeEnv !== 'test'),
+      packRefreshHours: int(env, 'HIGH_VOTE_REFRESH_HOURS', 24, 0, 24 * 7),
+      packMaxQuestions: int(env, 'HIGH_VOTE_MAX_QUESTIONS', 40, 1, 50),
+      quotaCalibrationMinutes: int(env, 'QUOTA_CALIBRATION_MINUTES', 30, 0, 24 * 60),
     },
   };
 
@@ -250,5 +276,6 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
     zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
     quotaTimeZone: c.quota.timeZone,
+    backgroundJobs: c.jobs.enabled,
   };
 }
