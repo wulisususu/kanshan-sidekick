@@ -2,7 +2,7 @@
 
 Fastify + TypeScript + SQLite（Node 内置 `node:sqlite`）。实现[接口规范 V1.0](../docs/api/刘看山_统一接口规范_V1.0.md)，请求校验直接使用 [`contracts/openapi.yaml`](../contracts/openapi.yaml)，Mock 数据直接读取 [`contracts/mock/`](../contracts/mock/)，不在后端复制字段。
 
-> 当前状态：**骨架和公共接口已经可以运行和测试**。Mock 模式下全部 12 个接口可用，可以直接和桌面端联调。live 模式下真实知乎接入、随手问引擎和决策引擎尚未实现，相关接口会如实返回错误，不会伪造数据（见下方「完成情况」）。
+> 当前状态（`sample/abc-reference` 参考分支）：Mock 模式下全部 12 个接口可用。live 模式下**今日看山报、高赞题包、随手问已接入真实适配器**（知乎 HTTP 适配器、DeepSeek 适配器、随手问引擎、题包每日调度、quota 校准）；决策引擎仍未实现，相关接口在 live 模式下如实返回 `403 FEATURE_DISABLED`（见下方「完成情况」）。
 
 ## 快速开始
 
@@ -39,6 +39,9 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `npm run typecheck` | TypeScript 严格模式类型检查 |
 | `npm run api:types` | 从 `contracts/openapi.yaml` 重新生成 `src/contracts/openapi.generated.ts` |
 | `npm run check:secrets` | 扫描仓库中的疑似密钥（提交前执行） |
+| `npm run pack:build` | 手动生成一次高赞题包（需 live 模式 + `ZHIHU_ACCESS_SECRET`；每题 1 次知乎搜索） |
+| `node scripts/fake-upstream.mjs 18931` | 本机上游测试替身（按知乎 / DeepSeek 协议返回标注“［测试替身］”的数据），用于端到端验证 |
+| `npx tsx scripts/e2e-desktop-client.ts` | 用桌面端真实 `HttpApiClient` 跑 A/B/C 端到端（`E2E_BASE`、可选 `E2E_UPSTREAM`） |
 
 ## 配置
 
@@ -55,6 +58,12 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `TRUSTED_PROXIES` | 空 | 可信反向代理的 IP 或 CIDR，逗号分隔；为空时忽略转发头并按直接连接的 IP 限流 |
 | `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
 | `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
+| `ZHIHU_API_BASE` / `DEEPSEEK_API_BASE` | 官方地址 | 必须 https；仅 127.0.0.1 / localhost 允许 http（本机测试替身） |
+| `BACKGROUND_JOBS` | `true`（test 环境 `false`） | live 模式且配置了知乎时运行题包刷新与 quota 校准 |
+| `HIGH_VOTE_REFRESH_HOURS` / `HIGH_VOTE_MAX_QUESTIONS` | `24` / `40` | 题包刷新间隔（0 关闭）、每次最多搜索的问题数 |
+| `QUOTA_CALIBRATION_MINUTES` | `30` | 官方 quota 校准间隔（0 关闭） |
+
+经 HTTP 代理出网的服务器，启动时额外设置 `NODE_USE_ENV_PROXY=1`，Node 才会使用 `HTTPS_PROXY`。
 
 生产部署在反向代理之后时，只把实际代理的地址或受控网段填入 `TRUSTED_PROXIES`，例如 `127.0.0.1,::1`。代理必须清理或正确追加客户端转发头，并限制后端只能从受信任的代理访问；不要信任可由普通客户端访问的共享网络。没有可信代理时留空即可。
 
@@ -77,11 +86,17 @@ backend/src/
     idempotency.ts         Idempotency-Key
     engines.ts             QuickAskEnginePort / DecisionEnginePort 及 Mock 实现
     mock.ts                共享 Mock 读取
-    zhihu/port.ts          知乎适配器接口（真实实现待接入）
+    zhihu/port.ts          知乎适配器接口
+    zhihu/http.ts          HttpZhihuAdapter：鉴权头、超时、错误码映射、字段解析、直答 SSE
+    zhihu/search.ts        带额度与缓存的知乎搜索（随手问来源）
+    upstream.ts / text.ts  上游 HTTP 与 SSE 工具；不可信文本清洗
+    ask/engine.ts          LiveQuickAskEngine：随手问真实引擎（直答流、来源、降级、熔断）
+    model/deepseek.ts      DeepSeekModel：通用模型（随手问降级；决策台待用）
     zhihu/url.ts           可信链接清洗、问题/回答 ID 解析（A/B/C 共用）
     model/port.ts          通用模型（DeepSeek）接口
     tasks/                 TaskRuntime、事件快照、SSE、Mock 回放引擎
   routes/                  sessions / health / usage / tasks（队长）
+  jobs/                    队长：题包每日刷新（pack-refresh）、quota 校准、手动生成 CLI
   features/
     daily-brief/           队友 A：GET /brief
     high-vote-game/        队友 B：GET /game/high-vote/pack、题包存储与生成
@@ -120,26 +135,18 @@ backend/src/
 
 ## 完成情况
 
-已完成：
+已完成（骨架阶段）：工程搭建、配置与 Secret、统一错误、请求 ID 与脱敏日志、健康检查、匿名会话与续期、额度管理、TTL 缓存与去重、Idempotency-Key、限流、通用任务系统与 SSE、Mock 模式全部接口。
 
-- 工程搭建：TypeScript strict、Vitest，以及启动、构建和测试脚本。
-- 配置管理：环境变量和 `.env` 读取、取值校验、Secret 包装；生产环境禁止 mock 模式。
-- 统一错误处理：规范 2.2 的全部错误码。请求校验失败时返回 `details[{field, reason}]`；未知异常脱敏后返回。
-- 请求 ID 和日志：支持 `X-Request-Id`，日志脱敏 Authorization。
-- 健康检查：返回 ok 或 degraded；数据库不可用时返回非 2xx。
-- 匿名会话：token 只保存哈希；服务端签发归属凭据，支持携带旧 token 续期（轮换吊销）；live 模式默认拒绝演示会话；功能开关如实反映当前可用能力。
-- 额度管理：自建每日计数、20% 预留、设备软上限、按配置时区切分计数日、quota 只能调高的校准。`/usage` 返回这些计数。
-- 公共基础：TTL 缓存与请求去重、Idempotency-Key、全局频率限制（429 + Retry-After）。
-- 通用任务系统：TaskRuntime（创建、取消、快照、事件持久化、检索完整性、清理、重启恢复）和 SSE（重放、心跳、游标过期，以及 `task-reconnecting` / `task-result-unknown` 两种断线演示）。
-- Mock 模式：全部 12 个接口都符合契约，覆盖规范 §10 的所有共享 Mock 场景。用桌面端真实的 `HttpApiClient` 跑过一遍端到端联调，结果正常。
-- 预留接口：`ZhihuPort`、`ModelPort`、`QuickAskEnginePort`、`DecisionEnginePort`，以及 A/B/C 各自的服务入口和待办；live 验收清单写成了 `it.todo`。
+已完成（`sample/abc-reference` 参考分支，对照说明见 [`docs/reference/ABC_参考实现对照说明.md`](../docs/reference/ABC_参考实现对照说明.md)）：
 
-未完成（按依赖顺序）：
+1. **知乎适配器 `HttpZhihuAdapter`**：鉴权头、超时、错误码映射、字段解析（空字符串 → null、秒级时间戳 → ISO、实测字段 Headline / CreateTime）、直答 SSE；定时 quota 校准（`jobs/quota-calibration.ts`）。
+2. **看山报 live**（A）、**题包生成**（B）与**每日调度**（`jobs/pack-refresh.ts`）、**来源卡映射与追问上下文**（C）。
+3. **随手问引擎**：直答流式、设备软上限、30001 熔断、只在有知乎来源时降级到 DeepSeek。
+4. **DeepSeek `ModelPort` 实现**（`streamText` / `chatJson`）。
 
-1. **知乎适配器 `HttpZhihuAdapter`**（队长）：鉴权头、超时、错误码映射、字段解析，以及定时 quota 校准。
-2. **看山报 live**（A）、**题包生成与每日调度**（B 写 `buildQuestionPack`，队长写调度）、**来源卡映射**（C）：依赖第 1 项。
-3. **随手问引擎**（队长）：直答流式输出、设备软上限，以及额度不足时降级到 DeepSeek。依赖第 1 项和 `ModelPort`。
-4. **DeepSeek `ModelPort` 实现与决策引擎**（队长）：并发检索、先推证据、结构化分析、证据 ID 校验（最多修复一次），以及深入分析。
-5. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
-6. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
-7. 桌面端目前只在内存中保留上一个会话 token：同一次运行内会话过期可以续期恢复，**应用重启后还不能恢复旧任务**。需要把 token 存进系统安全存储（Linux 没有安全存储时不保存）。
+未完成：
+
+1. **决策引擎**（队长）：并发检索、先推证据、结构化分析、证据 ID 校验、深入分析。live 模式下 `features.decision=false`。
+2. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
+3. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
+4. 桌面端目前只在内存中保留上一个会话 token，应用重启后还不能恢复旧任务。

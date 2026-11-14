@@ -1,0 +1,90 @@
+# A / B / C 参考实现对照说明
+
+> 分支 `sample/abc-reference`（基于 `main` 的 `5e84492`），**只作对照样品，不合并到 main**。
+> 用途：与队友 A / B / C 自己实现的版本逐项比较。契约（规范 V1.0.1、`openapi.yaml`、共享 Mock）**没有改动**。
+
+## 1. 分工对应与代码位置
+
+| 分工 | 规范 | 实现位置 | 测试 |
+|---|---|---|---|
+| **A 今日看山报** | API-04 | `backend/src/features/daily-brief/mapper.ts`、`service.ts`（`LiveBriefService`）、`routes.ts` | `test/features/daily-brief.test.ts`、`teammate-todo.test.ts`（A） |
+| **B 高赞猜猜猜** | API-05 | `backend/src/features/high-vote-game/builder.ts`、`classics.ts`、`store.ts`（`prune`） | `test/features/high-vote-game.test.ts`、`teammate-todo.test.ts`（B） |
+| **C 随手问业务** | API-06 | `backend/src/features/quick-ask/sources.ts`、`conversations.ts`（追问上下文）、`migrations.ts`、`routes.ts`（`createQuickAskHooks`） | `test/features/quick-ask.test.ts`、`teammate-todo.test.ts`（C） |
+| 公共：知乎适配器 | — | `src/core/zhihu/http.ts`、`src/core/upstream.ts`、`src/core/text.ts` | `test/core/upstream-adapters.test.ts` |
+| 公共：通用模型 | — | `src/core/model/deepseek.ts` | 同上 |
+| 公共：随手问引擎 | API-06/11 | `src/core/ask/engine.ts`、`src/core/zhihu/search.ts`、`src/core/engines.ts`（`QuickAskHooks` 扩展） | `test/core/ask-engine.test.ts` |
+| 公共：题包调度、quota 校准 | — | `src/jobs/pack-refresh.ts`、`quota-calibration.ts`、`build-pack-cli.ts`；装配在 `src/app.ts` | `high-vote-game.test.ts`（调度）、`test/core/jobs-and-raw.test.ts` |
+| 端到端 | — | `backend/scripts/fake-upstream.mjs`（测试替身）、`scripts/e2e-desktop-client.ts`（桌面端 `HttpApiClient`） | 手动运行，见第 4 节 |
+
+原 `teammate-todo.test.ts` 的 14 条 `it.todo` 已全部改成真实测试，条目名称不变。
+
+## 2. 关键选择（对照时重点看）
+
+### A 今日看山报
+- 缓存 **10 分钟**（规范 5–10 分钟取上限：热榜每天 100 次、预留 20%）；缓存存完整 30 条，`limit` 只在返回时裁剪，所以不同 `limit` 共用一次上游调用。
+- 缓存持久化到 SQLite，重启后仍能做旧缓存兜底；旧缓存最长可用 **24 小时**。
+- `rank` 是**过滤不可信链接之后**的连续序号；同一链接去重；缩略图只接受 https。
+- 额度耗尽 / 30001 / 鉴权失败也走“旧缓存 → stale”，没有缓存时一律 `503 BRIEF_UNAVAILABLE`（额度、鉴权、未配置时 `retryable=false`）。未配置知乎时**不扣额度**。
+- 空列表也会被缓存（它是真实结果）。
+
+### B 高赞猜猜猜
+- 同题判定：热榜问题按 URL 问题 ID；经典问题按**标题精确匹配**（只忽略“ - 知乎”、空白和句末标点），同名多题时取回答最多的那组。
+- 规则 `hi ≥ 20 && hi ≥ 3 × lo`（含等号，0 赞可做低赞方）。用 M0 实测数据验证：5 题 15 组 → **10 组合格**，与报告一致（本地 `spike/raw` 测试）。
+- 每个问题默认最多出 **2** 道（规范允许 3 组），题目在问题之间交错排列，避免连续同题。
+- 摘录不足 **30** 字淘汰，展示截断到 **280** 字；摘录前 60 字相同视为重复回答。
+- 题包 `capturedAt` 取**最早**一次搜索时间（题包里没有更旧的数据）。
+- 选题：热榜最多一半（只取有问题 ID 的），其余经典问题；经典问题清单只是候选搜索词，匹配不上自动淘汰，**需要运营核对**。
+- 调度：新题包为空时**保留旧题包**；同时只跑一个生成任务；保留最近 7 个题包；30001 / 20001 / 本地额度耗尽时整轮立即停止。
+
+### C 随手问
+- 来源卡最多 **3** 条、摘录 **120** 字、保持搜索相关性顺序；`voteUpCount=0` 保留为 0，缺失才是 `null`。
+- `mapSources` 的 `capturedAt` 由引擎传入搜索结果的真实抓取时间（**命中缓存时是缓存时间**），为此把钩子签名扩展为 `mapSources(items, question, capturedAt)`。
+- 追问上下文：同一会话最近 **4** 轮**已完成**问答，回答截断 1200 字；失败或只有来源的轮次不进入上下文；保存 24 小时。为此新增可选钩子 `history` / `recordTurn`（兼容原有只实现 `mapSources` 的引擎）。
+
+### 公共能力（队长侧，A/B/C 的直接依赖）
+- 随手问降级**只在拿到至少一条知乎来源时**才用 DeepSeek（`answerProvider=general-model`）；没有来源时不做“通用聊天”，直接 `answerStatus=failed`。这是对 V1.2 §4.3 的保守解读。
+- 直答在输出正文**之前**失败 → 降级；已输出正文后失败 → 保留已有部分、标 `failed`，不换模型重答。
+- 直答 30001 → 全局暂停直答 15 分钟（30001 也可能只是频率限制，不按“当日耗尽”处理）；鉴权失败暂停 1 小时。熔断在进程内、所有设备共享。
+- 直答大块推送**不合并**（首块立即发出）；DeepSeek 逐 token 推送按 24 字 / 300 ms 合并，减少事件写入。
+- 来源搜索按规范化查询缓存 1 小时；并发请求共享一次上游调用，一个任务取消不会连带别的任务失败。
+- 搜索词截断到 100 字（拖入的长文不能原样当搜索词）。
+- 上游地址必须 https，只有回环地址允许 http（供测试替身使用）；mock 模式绝不构造真实适配器。
+
+## 3. 数据标识
+- 看山报：现取 `live`、命中缓存 `cache`、失败兜底 `cache + stale=true`；`fetchedAt` 一律是缓存条目的真实写入时间。
+- 题包：真实服务固定 `cache`，带 `generatedAt` / `capturedAt`。
+- 随手问：任务 `dataMode=live`；来源卡 `capturedAt` 为真实抓取时间；降级回答标 `general-model`。
+- 演示会话、mock 模式仍走共享 Mock（`mock`），测试里断言了不会触发真实上游。
+- 测试替身数据全部带“［测试替身］”字样，只在测试和本机端到端脚本中使用。
+
+## 4. 验证情况
+
+| 项目 | 结果 |
+|---|---|
+| 后端 `npm run typecheck` / `npm run build` | 通过 |
+| 后端 `npm test` | 14 个文件、178 个测试全部通过（原 88 个 + 14 todo）；含本地 `spike/raw` 真实响应解析测试（仓库外数据，没有时自动跳过） |
+| 桌面端 `npx vitest run`、共享 Mock 校验 | 59 个测试通过；`contracts/mock/validate.mjs` 通过 |
+| `npm run check:secrets` | 通过 |
+| 端到端（Linux）：测试替身上游 → live 后端（`dist/`）→ 桌面端 `HttpApiClient` | 20/20 项通过：A 实时 / 缓存、B 只读快照且 GET 不触发搜索、C 流式 + 来源 + 追问 + 取消 + 直答 429 降级 + 搜索失败；每个响应和 SSE 事件按 OpenAPI 校验；日志中没有密钥和用户问题 |
+| 真实 DeepSeek（`DeepSeekModel`） | `streamText` 与 `chatJson` 各 1 次最小调用成功 |
+| **真实知乎上游** | **未验证**：后端没有可用的 `ZHIHU_ACCESS_SECRET` 配置（项目 Access Secret 只保存在 zhihu-cli 的系统凭证库里，没有导出给后端）。适配器的解析已用 M0 的真实响应文件验证 |
+
+复现端到端：
+
+```bash
+cd backend && npm ci && npm run build
+node scripts/fake-upstream.mjs 18931 &
+export KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931 \
+       ZHIHU_ACCESS_SECRET=fake-upstream-placeholder DEEPSEEK_API_KEY=fake-upstream-placeholder \
+       DATABASE_PATH=/tmp/kanshan-e2e.db PORT=8788
+npm run pack:build:dist          # 先生成题包
+npm start &                      # live 后端
+E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scripts/e2e-desktop-client.ts
+```
+
+接真实知乎时：在 `backend/.env` 或进程环境里配置 `ZHIHU_ACCESS_SECRET`（以及可选的 `DEEPSEEK_API_KEY`），`KANSHAN_MODE=live npm start`，再运行 `npm run pack:build` 与不带 `E2E_UPSTREAM` 的 E2E 脚本（只跑正常路径，不为构造故障浪费真实额度）。
+
+## 5. 不在本分支范围
+- 决策引擎（`DecisionEnginePort` 真实实现）：live 模式下仍 `403 FEATURE_DISABLED`。
+- OAuth / 个人数据、部署、桌面端会话 token 持久化。
+- 契约变更：无。
