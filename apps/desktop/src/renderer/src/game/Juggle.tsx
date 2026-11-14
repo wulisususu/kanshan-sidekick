@@ -1,0 +1,249 @@
+/**
+ * 看山颠球覆盖窗口（画板 11）。窗口 = 当前显示器工作区；只有球体、HUD 和卡片接收鼠标（几何命中），
+ * 其余区域穿透到下层应用。断网可玩，不发任何网络请求；掉落卡只取已缓存的热榜条目。
+ */
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isNearBall, kick, serve, step, type Arena, type JuggleState } from '../../../shared/game/juggle';
+import type { LaterCard } from '../../../shared/ipc';
+import { bridge } from '../lib/bridge';
+
+type Phase = 'playing' | 'paused' | 'over';
+
+export function Juggle() {
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const hudRef = useRef<HTMLDivElement>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const qRef = useRef<HTMLDivElement>(null);
+  const arena = useRef<Arena>({ width: window.innerWidth, height: window.innerHeight });
+  const game = useRef<JuggleState | null>(null);
+  const [phase, setPhase] = useState<Phase>('playing');
+  const phaseRef = useRef<Phase>('playing');
+  const [hud, setHud] = useState({ combo: 0, best: 0, roundBest: 0 });
+  const [drops, setDrops] = useState(0);
+  const [card, setCard] = useState<(LaterCard & { cached: boolean }) | null>(null);
+  const [pluses, setPluses] = useState<{ id: number; x: number; y: number }[]>([]);
+  const cards = useRef<LaterCard[]>([]);
+  const ignoring = useRef(true);
+  const blurTimer = useRef<number | null>(null);
+  const roundBest = useRef(0);
+
+  const setIgnore = useCallback((v: boolean) => {
+    if (ignoring.current === v) return;
+    ignoring.current = v;
+    bridge.game.setIgnoreMouse(v);
+  }, []);
+
+  const setPhaseBoth = (p: Phase) => {
+    phaseRef.current = p;
+    setPhase(p);
+  };
+
+  const origin = () => ({ x: arena.current.width - 140, y: arena.current.height - 120 });
+
+  const restart = useCallback(async () => {
+    const prefs = await bridge.prefs.get();
+    game.current = serve(arena.current, origin(), prefs.juggleBest);
+    roundBest.current = 0;
+    setHud({ combo: 0, best: prefs.juggleBest, roundBest: 0 });
+    setDrops(0);
+    setCard(null);
+    setPhaseBoth('playing');
+  }, []);
+
+  useEffect(() => {
+    void restart();
+    void bridge.game.laterCards().then((c) => (cards.current = c));
+    const off = bridge.game.onPause(() => phaseRef.current === 'playing' && setPhaseBoth('paused'));
+    const onResize = () => (arena.current = { width: window.innerWidth, height: window.innerHeight });
+    window.addEventListener('resize', onResize);
+    // 失焦超过 3 秒自动暂停
+    const onBlur = () => {
+      blurTimer.current = window.setTimeout(() => phaseRef.current === 'playing' && setPhaseBoth('paused'), 3000);
+    };
+    const onFocus = () => blurTimer.current && window.clearTimeout(blurTimer.current);
+    const onVis = () => document.visibilityState === 'hidden' && phaseRef.current === 'playing' && setPhaseBoth('paused');
+    window.addEventListener('blur', onBlur);
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      off();
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, [restart]);
+
+  const end = useCallback(() => {
+    const g = game.current;
+    setIgnore(false);
+    setPhaseBoth('over');
+    if (g) setHud((h) => ({ ...h, best: Math.max(h.best, g.best) }));
+  }, [setIgnore]);
+
+  const leave = useCallback(() => {
+    const g = game.current;
+    bridge.game.end({ best: g?.best ?? 0, combo: roundBest.current, drops });
+  }, [drops]);
+
+  // 物理循环：只在游戏进行中运行
+  useEffect(() => {
+    if (phase !== 'playing') return;
+    let raf = 0;
+    let last = performance.now();
+    const loop = (t: number) => {
+      const dt = Math.min(0.033, (t - last) / 1000);
+      last = t;
+      const g = game.current;
+      if (g) {
+        const r = step(g, arena.current, dt);
+        game.current = r.missed ? { ...serve(arena.current, origin(), r.state.best), misses: r.state.misses } : r.state;
+        if (r.missed) setHud((h) => ({ ...h, combo: 0 }));
+        draw();
+      }
+      raf = requestAnimationFrame(loop);
+    };
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [phase]);
+
+  function draw() {
+    const c = canvasRef.current;
+    const g = game.current;
+    if (!c || !g) return;
+    const dpr = window.devicePixelRatio || 1;
+    if (c.width !== arena.current.width * dpr) {
+      c.width = arena.current.width * dpr;
+      c.height = arena.current.height * dpr;
+    }
+    const ctx = c.getContext('2d')!;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, arena.current.width, arena.current.height);
+    const b = g.ball;
+    ctx.beginPath();
+    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
+    ctx.fillStyle = '#ffffff';
+    ctx.shadowColor = 'rgba(22,24,29,.2)';
+    ctx.shadowBlur = 6;
+    ctx.shadowOffsetY = 3;
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = '#16181d';
+    ctx.stroke();
+  }
+
+  // 穿透：只有球附近、HUD、卡片接收鼠标
+  useEffect(() => {
+    const inside = (el: HTMLElement | null, x: number, y: number) => {
+      if (!el) return false;
+      const r = el.getBoundingClientRect();
+      return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
+    };
+    const onMove = (e: MouseEvent) => {
+      if (phaseRef.current !== 'playing') return setIgnore(false);
+      const g = game.current;
+      const over = (g && isNearBall(g.ball, e.clientX, e.clientY)) || inside(hudRef.current, e.clientX, e.clientY) || inside(qRef.current, e.clientX, e.clientY);
+      setIgnore(!over);
+    };
+    window.addEventListener('mousemove', onMove);
+    return () => window.removeEventListener('mousemove', onMove);
+  }, [setIgnore]);
+
+  useEffect(() => {
+    if (phase !== 'playing') setIgnore(false);
+  }, [phase, setIgnore]);
+
+  const onPointerDown = (e: React.PointerEvent) => {
+    if (phaseRef.current !== 'playing' || !game.current) return;
+    const r = kick(game.current, e.clientX, e.clientY);
+    if (!r.hit) return;
+    game.current = r.state;
+    roundBest.current = Math.max(roundBest.current, r.state.combo);
+    setHud({ combo: r.state.combo, best: r.state.best, roundBest: roundBest.current });
+    const id = Date.now() + Math.random();
+    setPluses((p) => [...p.slice(-6), { id, x: e.clientX + 12, y: e.clientY - 20 }]);
+    window.setTimeout(() => setPluses((p) => p.filter((x) => x.id !== id)), 650);
+    if (r.milestone) {
+      const pool = cards.current;
+      if (pool.length > 0) {
+        const pick = pool[(r.milestone / 10 - 1) % pool.length];
+        setCard({ ...pick, cached: true });
+        setDrops((d) => d + 1);
+      }
+    }
+  };
+
+  // 问题卡不暂停游戏，5 秒后自动收进“稍后看”
+  useEffect(() => {
+    if (!card) return;
+    const t = window.setTimeout(() => {
+      void bridge.game.saveLater({ title: card.title, url: card.url });
+      setCard(null);
+    }, 5000);
+    return () => window.clearTimeout(t);
+  }, [card]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === ' ' || e.key.toLowerCase() === 'p') {
+        e.preventDefault();
+        if (phaseRef.current === 'playing') setPhaseBoth('paused');
+        else if (phaseRef.current === 'paused') setPhaseBoth('playing');
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        leave();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [leave]);
+
+  return (
+    <div style={{ position: 'absolute', inset: 0 }} onPointerDown={onPointerDown}>
+      <canvas ref={canvasRef} className="arena" aria-label="颠球游戏区域" />
+      {phase === 'playing' && (
+        <div ref={hudRef} className="hud" role="toolbar" aria-label="颠球">
+          <span className="hud__combo num">连击 {hud.combo}</span>
+          <span className="t-meta num">最佳 {hud.best}</span>
+          <button type="button" className="btn btn--sm" onClick={() => setPhaseBoth('paused')}>暂停</button>
+          <button type="button" className="btn btn--sm" onClick={end}>结束</button>
+        </div>
+      )}
+      {pluses.map((p) => (
+        <span key={p.id} className="plus" style={{ left: p.x, top: p.y }}>+1</span>
+      ))}
+      {card && phase === 'playing' && (
+        <div ref={qRef} className="q-card" role="status">
+          <span className="tag tag--cache" style={{ alignSelf: 'flex-start' }}>缓存 · 热榜</span>
+          <p className="clamp-2" style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: '20px' }}>{card.title}</p>
+          <div className="row" style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="btn btn--sm" onClick={() => { void bridge.game.saveLater({ title: card.title, url: card.url }); setCard(null); }}>稍后看</button>
+            <button type="button" className="btn btn--sm btn--link" onClick={() => setCard(null)}>收起</button>
+          </div>
+        </div>
+      )}
+      {phase === 'paused' && (
+        <div ref={cardRef} className="card-center" role="dialog" aria-label="已暂停">
+          <p className="t-heading">已暂停</p>
+          <p className="t-meta num">连击 {hud.combo} · 球停在原地</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn--play" autoFocus onClick={() => setPhaseBoth('playing')}>继续</button>
+            <button type="button" className="btn" onClick={end}>结束</button>
+          </div>
+        </div>
+      )}
+      {phase === 'over' && (
+        <div ref={cardRef} className="card-center" role="dialog" aria-label="本局结束">
+          <p className="t-meta">本局最高连击</p>
+          <p className="t-display num" style={{ color: 'var(--play-text)', fontSize: 40, lineHeight: '48px' }}>{roundBest.current}</p>
+          <p className="t-meta num">最佳 {Math.max(hud.best, game.current?.best ?? 0)} · 掉落问题卡 {drops} 张</p>
+          <div style={{ display: 'flex', gap: 8 }}>
+            <button type="button" className="btn btn--play" autoFocus onClick={() => void restart()}>再来一局</button>
+            <button type="button" className="btn" onClick={leave}>回到桌面</button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

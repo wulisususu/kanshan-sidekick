@@ -1,0 +1,85 @@
+/**
+ * 最小化 contextBridge：只暴露 DesktopBridge 的具名方法，
+ * 不暴露 ipcRenderer、不提供任意通道调用、不暴露 Node API（执行计划 F1-6/7）。
+ */
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import { IPC, type DesktopBridge } from '../shared/ipc';
+
+const invoke = <T>(channel: string, ...args: unknown[]): Promise<T> => ipcRenderer.invoke(channel, ...args) as Promise<T>;
+
+function listen<T>(channel: string, cb: (payload: T) => void): () => void {
+  const handler = (_e: IpcRendererEvent, payload: T) => cb(payload);
+  ipcRenderer.on(channel, handler);
+  return () => ipcRenderer.removeListener(channel, handler);
+}
+
+const bridge: DesktopBridge = {
+  app: {
+    info: () => invoke(IPC.appInfo),
+    quit: () => invoke(IPC.appQuit),
+    openExternal: (url) => invoke(IPC.appOpenExternal, url),
+    setMockScenario: (name) => invoke(IPC.appSetMockScenario, name),
+  },
+  prefs: {
+    get: () => invoke(IPC.prefsGet),
+    set: (patch) => invoke(IPC.prefsSet, patch),
+    onChange: (cb) => listen(IPC.prefsChanged, cb),
+    resetPetPosition: () => invoke(IPC.prefsResetPet),
+  },
+  api: {
+    brief: (limit) => invoke(IPC.apiBrief, limit),
+    highVotePack: (limit) => invoke(IPC.apiPack, limit),
+    usage: () => invoke(IPC.apiUsage),
+    plan: (req) => invoke(IPC.apiPlan, req),
+  },
+  tasks: {
+    ask: (req) => invoke(IPC.taskAsk, req),
+    decide: (req) => invoke(IPC.taskDecide, req),
+    deepen: (taskId) => invoke(IPC.taskDeepen, taskId),
+    cancel: (taskId) => invoke(IPC.taskCancel, taskId),
+    list: () => invoke(IPC.taskList),
+    resync: (taskId) => invoke(IPC.taskResync, taskId),
+    onUpdate: (cb) => listen(IPC.taskUpdate, cb),
+  },
+  service: {
+    status: () => invoke(IPC.serviceStatus),
+    onStatus: (cb) => listen(IPC.serviceChanged, cb),
+  },
+  pet: {
+    layout: () => invoke(IPC.petLayout),
+    onLayout: (cb) => listen(IPC.petLayoutChanged, cb),
+    setIgnoreMouse: (ignore) => ipcRenderer.send(IPC.petIgnoreMouse, ignore),
+    setExpanded: (expanded) => invoke(IPC.petExpand, expanded),
+    setFocusable: (focusable) => invoke(IPC.petFocusable, focusable),
+    dragBy: (dx, dy) => ipcRenderer.send(IPC.petDragBy, dx, dy),
+    dragEnd: () => ipcRenderer.send(IPC.petDragEnd),
+    openPanel: (req) => invoke(IPC.petOpenPanel, req),
+    togglePanel: () => invoke(IPC.petTogglePanel),
+    contextMenu: () => ipcRenderer.send(IPC.petContextMenu),
+    onEvent: (cb) => listen(IPC.petEvent, cb),
+    reportVisible: (visible) => ipcRenderer.send(IPC.petVisible, visible),
+  },
+  panel: {
+    onOpen: (cb) => listen(IPC.panelOpen, cb),
+    ready: () => ipcRenderer.send(IPC.panelReady),
+    close: () => ipcRenderer.send(IPC.panelClose),
+    startJuggle: () => invoke(IPC.panelStartJuggle),
+  },
+  game: {
+    setIgnoreMouse: (ignore) => ipcRenderer.send(IPC.gameIgnoreMouse, ignore),
+    end: (result) => ipcRenderer.send(IPC.gameEnd, result),
+    laterCards: () => invoke(IPC.gameLaterCards),
+    saveLater: (card) => invoke(IPC.gameSaveLater, card),
+    arena: () => invoke(IPC.gameArena),
+    onPause: (cb) => listen(IPC.gamePause, () => cb()),
+  },
+  memory: {
+    list: () => invoke(IPC.memoryList),
+    create: (draft) => invoke(IPC.memoryCreate, draft),
+    update: (id, patch) => invoke(IPC.memoryUpdate, id, patch),
+    remove: (id) => invoke(IPC.memoryRemove, id),
+    clearAll: () => invoke(IPC.memoryClear),
+  },
+};
+
+contextBridge.exposeInMainWorld('kanshan', bridge);

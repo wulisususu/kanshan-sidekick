@@ -1,0 +1,113 @@
+/**
+ * 高赞猜猜猜本地对局（接口规范 API-05；画板 12）。
+ * 作答前的视图对象不含 voteUpCount / correctOptionId，组件拿不到也就渲染不进 DOM。
+ */
+import type { GamePack, GameQuestion, OptionId } from '../api/types';
+
+export interface HiddenOption {
+  optionId: OptionId;
+  authorName: string | null;
+  authorHeadline: string | null;
+  excerpt: string;
+}
+
+export interface QuestionPrompt {
+  id: string;
+  stem: string;
+  options: [HiddenOption, HiddenOption];
+}
+
+export interface Reveal {
+  chosen: OptionId;
+  correct: OptionId;
+  isCorrect: boolean;
+  options: GameQuestion['options'];
+  capturedAt: string;
+}
+
+export function toPrompt(q: GameQuestion): QuestionPrompt {
+  const hide = (o: GameQuestion['options'][number]): HiddenOption => ({
+    optionId: o.optionId,
+    authorName: o.authorName,
+    authorHeadline: o.authorHeadline,
+    excerpt: o.excerpt,
+  });
+  return { id: q.id, stem: q.stem, options: [hide(q.options[0]), hide(q.options[1])] };
+}
+
+const SAME_QUESTION = /\/question\/(\d+)\/answer\/(\d+)/;
+
+/** 本地二次校验题目完整性（服务端已过滤，这里防御缺字段的题）。 */
+export function isPlayable(q: GameQuestion): boolean {
+  if (q.qualityStatus !== 'valid' || q.options?.length !== 2) return false;
+  const [a, b] = q.options;
+  if (typeof a.voteUpCount !== 'number' || typeof b.voteUpCount !== 'number') return false;
+  if (q.correctOptionId !== 'A' && q.correctOptionId !== 'B') return false;
+  const ma = SAME_QUESTION.exec(a.sourceUrl);
+  const mb = SAME_QUESTION.exec(b.sourceUrl);
+  if (!ma || !mb || ma[1] !== mb[1] || ma[2] === mb[2]) return false;
+  const hi = Math.max(a.voteUpCount, b.voteUpCount);
+  const lo = Math.min(a.voteUpCount, b.voteUpCount);
+  if (hi < 20 || hi < lo * 3) return false;
+  const expected: OptionId = a.voteUpCount > b.voteUpCount ? 'A' : 'B';
+  return expected === q.correctOptionId;
+}
+
+export interface GameState {
+  packId: string | null;
+  capturedAt: string | null;
+  queue: GameQuestion[];
+  index: number;
+  answered: number;
+  correct: number;
+  streak: number;
+  bestStreak: number;
+  skipped: number;
+  reveal: Reveal | null;
+  preferences: Record<string, OptionId>;
+}
+
+export function startGame(pack: GamePack, playedIds: ReadonlySet<string>): GameState {
+  const valid = pack.questions.filter(isPlayable);
+  const fresh = valid.filter((q) => !playedIds.has(q.id));
+  const queue = fresh.length > 0 ? fresh : valid;
+  return {
+    packId: pack.packId,
+    capturedAt: pack.capturedAt,
+    queue,
+    index: 0,
+    answered: 0,
+    correct: 0,
+    streak: 0,
+    bestStreak: 0,
+    skipped: pack.questions.length - valid.length,
+    reveal: null,
+    preferences: {},
+  };
+}
+
+export const currentQuestion = (s: GameState): GameQuestion | null => s.queue[s.index] ?? null;
+
+export function answer(s: GameState, chosen: OptionId): GameState {
+  const q = currentQuestion(s);
+  if (!q || s.reveal) return s;
+  const isCorrect = chosen === q.correctOptionId;
+  const streak = isCorrect ? s.streak + 1 : 0;
+  return {
+    ...s,
+    answered: s.answered + 1,
+    correct: s.correct + (isCorrect ? 1 : 0),
+    streak,
+    bestStreak: Math.max(s.bestStreak, streak),
+    reveal: { chosen, correct: q.correctOptionId, isCorrect, options: q.options, capturedAt: q.capturedAt },
+  };
+}
+
+export function next(s: GameState): GameState {
+  if (!s.reveal) return s;
+  return { ...s, index: s.index + 1, reveal: null };
+}
+
+export const isFinished = (s: GameState): boolean => s.index >= s.queue.length;
+/** 每 10 题出一次本轮小结。 */
+export const shouldSummarize = (s: GameState): boolean => s.reveal === null && s.answered > 0 && s.answered % 10 === 0;

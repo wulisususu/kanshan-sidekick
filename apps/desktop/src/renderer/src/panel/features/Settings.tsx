@@ -1,0 +1,287 @@
+/**
+ * 设置与隐私（画板 14）。改动即时生效；系统级设置失败时开关回到原位并说明原因。
+ * 知乎账号在授权安全方案确认前只显示“暂未开放”。
+ */
+import { useEffect, useState } from 'react';
+import type { Prefs } from '../../../../shared/ipc';
+import type { AnimationMode } from '../../../../shared/pet/animation';
+import { bridge } from '../../lib/bridge';
+import { Banner, Button, ConfirmDialog, PanelPage, Segmented, StateView, Switch, Tag } from '../../design-system';
+import { IconChevron } from '../../design-system/icons';
+import { usePanel } from '../store';
+import type { PageProps } from '../types';
+
+type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'about';
+
+const isMac = navigator.userAgent.includes('Mac');
+const pretty = (accel: string | null) =>
+  (accel ?? '未设置')
+    .replace('CommandOrControl', isMac ? '⌘' : 'Ctrl')
+    .replace('Shift', isMac ? '⇧' : 'Shift')
+    .replace('Alt', isMac ? '⌥' : 'Alt')
+    .split('+');
+
+function toAccelerator(e: KeyboardEvent): string | null {
+  const mods: string[] = [];
+  if (e.metaKey || e.ctrlKey) mods.push('CommandOrControl');
+  if (e.altKey) mods.push('Alt');
+  if (e.shiftKey) mods.push('Shift');
+  const k = e.key;
+  if (['Control', 'Meta', 'Shift', 'Alt'].includes(k)) return null;
+  if (mods.length === 0) return null;
+  const key = k === ' ' ? 'Space' : k.length === 1 ? k.toUpperCase() : k;
+  return [...mods, key].join('+');
+}
+
+function Row({ title, hint, children }: { title: string; hint?: string; children: React.ReactNode }) {
+  return (
+    <div className="set-row">
+      <div className="set-row__text">
+        <p className="set-row__title">{title}</p>
+        {hint && <p className="set-row__hint">{hint}</p>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+export function Settings({ close, toast }: PageProps) {
+  const prefs = usePanel((s) => s.prefs);
+  const info = usePanel((s) => s.info);
+  const service = usePanel((s) => s.service);
+  const setPrefs = usePanel((s) => s.setPrefs);
+  const [sub, setSub] = useState<Sub>('home');
+  const [error, setError] = useState<string | null>(null);
+
+  const apply = async (patch: Parameters<typeof setPrefs>[0]) => {
+    const msg = await setPrefs(patch);
+    setError(msg);
+    return msg === null;
+  };
+
+  const back = () => {
+    setSub('home');
+    setError(null);
+  };
+
+  if (sub === 'shortcuts') return <Shortcuts prefs={prefs} apply={apply} error={error} onBack={back} close={close} selectionSupported={!!info?.selectionCopySupported} />;
+  if (sub === 'privacy') return <Privacy prefs={prefs} apply={apply} onBack={back} close={close} toast={toast} />;
+  if (sub === 'account') {
+    return (
+      <PanelPage title="知乎账号" onBack={back} onClose={close}>
+        <StateView action="idle" title="账号绑定暂未开放" text={<>绑定后可以消化你的知乎收藏。<br />我们在等官方确认授权的安全方案，确认后再开放。<br />不绑定也能使用全部其他功能。</>} />
+      </PanelPage>
+    );
+  }
+  if (sub === 'about') {
+    const mockOnly = info?.apiMode === 'mock' && !info.apiBase;
+    return (
+      <PanelPage title="关于看山" onBack={back} onClose={close}>
+        <Row title="版本"><span className="t-meta">{info?.version ?? '—'}（参赛预览）</span></Row>
+        <Row title="服务状态">
+          <Tag tone={service === 'available' ? 'live' : service === 'degraded' ? 'cache' : 'err'}>
+            {service === 'available' ? '已连接' : service === 'degraded' ? '已降级' : service === 'quota_exhausted' ? '额度用完' : service === 'offline' ? '离线' : '暂不可用'}
+          </Tag>
+        </Row>
+        <Row title="演示模式" hint={mockOnly ? '还没有连接后端，所有内容都是演示数据，每个面板都会显示“演示数据”标签。' : '使用预置数据，每个面板会显示“演示数据”标签。网络或额度出问题时用于演示。'}>
+          <Switch label="演示模式" checked={mockOnly || prefs.demoMode} disabled={mockOnly} onChange={(v) => void apply({ demoMode: v })} />
+        </Row>
+        {info && info.mockScenarios.length > 0 && info.apiMode === 'mock' && (
+          <Row title="Mock 场景（开发）" hint="切换后对新的请求生效">
+            <select className="input" style={{ width: 190, height: 32, padding: '0 8px', fontSize: 12 }} value={info.mockScenario ?? 'default'} onChange={(e) => void bridge.app.setMockScenario(e.target.value).then(() => usePanel.getState().init())} aria-label="Mock 场景">
+              {info.mockScenarios.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </Row>
+        )}
+        {!info?.assetsAvailable && <Banner tone="warn">没有找到官方刘看山动作素材，桌宠正在使用占位图。开发时把素材放在仓库根目录的“刘看山素材/刘看山动态”，或设置 KANSHAN_ASSETS_DIR。</Banner>}
+        <p className="t-meta" style={{ lineHeight: '20px' }}>内容来自知乎开放平台的公开数据，版权归原作者。刘看山形象版权归知乎所有，仅在知乎黑客松参赛期间使用。</p>
+      </PanelPage>
+    );
+  }
+
+  return (
+    <PanelPage title="设置" onClose={close}>
+      {error && <Banner tone="err">{error}</Banner>}
+      <Row title="开机时启动看山">
+        <Switch label="开机时启动看山" checked={prefs.launchAtLogin} onChange={(v) => void apply({ launchAtLogin: v })} />
+      </Row>
+      <Row title="总在最前面" hint="关闭后看山会被其他窗口挡住">
+        <Switch label="总在最前面" checked={prefs.alwaysOnTop} onChange={(v) => void apply({ alwaysOnTop: v })} />
+      </Row>
+      <Row title="动画" hint="“少一点”= 不闲逛；“关闭”= 只显示静帧">
+        <Segmented<AnimationMode>
+          label="动画"
+          value={prefs.animation}
+          options={[
+            { value: 'normal', label: '正常' },
+            { value: 'reduced', label: '少一点' },
+            { value: 'off', label: '关闭' },
+          ]}
+          onChange={(v) => void apply({ animation: v, wander: v === 'normal' })}
+        />
+      </Row>
+      <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">
+        <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
+      </Row>
+      <Row title="把看山放回右下角">
+        <Button size="sm" onClick={() => void bridge.prefs.resetPetPosition()}>复位</Button>
+      </Row>
+      {(
+        [
+          ['shortcuts', '快捷键'],
+          ['privacy', '隐私与本地数据'],
+          ['account', '知乎账号'],
+          ['about', '关于看山'],
+        ] as [Sub, string][]
+      ).map(([key, label]) => (
+        <button key={key} type="button" className="nav-row" onClick={() => setSub(key)}>
+          <span className="grow">{label}</span>
+          {key === 'account' ? <Tag>暂未开放</Tag> : <IconChevron width={14} height={14} />}
+        </button>
+      ))}
+    </PanelPage>
+  );
+}
+
+function Shortcuts({ prefs, apply, error, onBack, close, selectionSupported }: { prefs: Prefs; apply: (p: Partial<Prefs>) => Promise<boolean>; error: string | null; onBack: () => void; close: () => void; selectionSupported: boolean }) {
+  const [recording, setRecording] = useState(false);
+  useEffect(() => {
+    if (!recording) return;
+    const onKey = (e: KeyboardEvent) => {
+      e.preventDefault();
+      if (e.key === 'Escape') {
+        e.stopPropagation();
+        setRecording(false);
+        return;
+      }
+      const accel = toAccelerator(e);
+      if (accel) {
+        setRecording(false);
+        void apply({ quickAskShortcut: accel });
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [recording, apply]);
+
+  return (
+    <PanelPage title="快捷键" onBack={onBack} onClose={close}>
+      <div className="set-row">
+        <div className="set-row__text">
+          <p className="set-row__title">打开随手问</p>
+          <p className="set-row__hint" style={recording ? { color: 'var(--accent)' } : undefined}>{recording ? '请按下新的组合键…（Esc 取消）' : '任何时候按下都能叫出看山'}</p>
+        </div>
+        <button type="button" className="btn btn--text" onClick={() => setRecording(true)} aria-label="修改打开随手问的快捷键">
+          {pretty(prefs.quickAskShortcut).map((k) => (
+            <span key={k} className="key" style={recording ? { borderColor: 'var(--accent)' } : undefined}>{k}</span>
+          ))}
+        </button>
+      </div>
+      {error && <Banner tone="err">{error}</Banner>}
+      <div className="set-row" style={{ alignItems: 'flex-start' }}>
+        <div className="set-row__text">
+          <p className="set-row__title">用快捷键问选中的文字</p>
+          <p className="set-row__hint">
+            默认关闭。开启后，只有在你按下快捷键时，看山才模拟一次“复制”读取选中的文字，先给你预览，确认后才发送。读完如果剪贴板还是这次复制的内容，就恢复成原来的；已被别的程序改过就不动。看山不会在后台读取或监听剪贴板。
+          </p>
+          {!selectionSupported && <p className="set-row__hint" style={{ color: 'var(--warn)' }}>这个版本还不支持模拟复制，先用拖放把文字交给看山。</p>}
+        </div>
+        <Switch label="用快捷键问选中的文字" checked={prefs.selectionShortcutEnabled} disabled={!selectionSupported} onChange={(v) => void apply({ selectionShortcutEnabled: v })} />
+      </div>
+      <div className="set-row" style={{ opacity: prefs.selectionShortcutEnabled ? 1 : 0.5 }}>
+        <div className="set-row__text">
+          <p className="set-row__title">问选中文字的快捷键</p>
+          <p className="set-row__hint">开启上面的选项后可设置</p>
+        </div>
+        {pretty(prefs.selectionShortcut).map((k) => (
+          <span key={k} className="key">{k}</span>
+        ))}
+      </div>
+    </PanelPage>
+  );
+}
+
+function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: (p: Partial<Prefs>) => Promise<boolean>; onBack: () => void; close: () => void; toast: PageProps['toast'] }) {
+  const [drawer, setDrawer] = useState(false);
+  const [memCount, setMemCount] = useState<number | null>(null);
+  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false });
+  const [confirm, setConfirm] = useState(false);
+  useEffect(() => {
+    void bridge.memory.list().then((r) => setMemCount(r.ok ? r.data.length : null));
+  }, []);
+  const n = Object.values(sel).filter(Boolean).length;
+
+  const run = async () => {
+    setConfirm(false);
+    if (sel.memory) {
+      const r = await bridge.memory.clearAll();
+      if (!r.ok) toast('看山记得没能清除：系统安全存储不可用');
+    }
+    const patch: Partial<Prefs> = {};
+    if (sel.games) Object.assign(patch, { playedQuestionIds: [], highVoteBest: { bestStreak: 0, answered: 0, correct: 0 }, juggleBest: 0 });
+    if (sel.topics) patch.topics = { followed: [], customKeywords: [] };
+    if (sel.later) patch.laterCards = [];
+    if (Object.keys(patch).length) await apply(patch);
+    if (sel.games) {
+      try {
+        localStorage.removeItem('kanshan.highvote.pack');
+      } catch {
+        /* 无需处理 */
+      }
+    }
+    setDrawer(false);
+    setSel({ memory: false, games: false, topics: false, later: false });
+    toast(`已清除 ${n} 项`);
+  };
+
+  return (
+    <PanelPage title="隐私与本地数据" onBack={onBack} onClose={close}>
+      <p className="set-row__title" style={{ fontWeight: 700 }}>看山不会</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>读你的屏幕、窗口标题或键盘输入；在后台读取或监听剪贴板；没有你的确认就发送任何文字。</p>
+      <p className="set-row__title" style={{ fontWeight: 700 }}>只在你允许时</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>“用快捷键问选中的文字”默认关闭。开启后，只在你按下快捷键时读取一次选中的文字，先预览，确认后才发送；剪贴板只在仍是这次复制的内容时才恢复。</p>
+      <p className="set-row__title" style={{ fontWeight: 700 }}>会发送到看山服务器的</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。</p>
+      <p className="set-row__title" style={{ fontWeight: 700 }}>只留在这台电脑上的</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、游戏记录、关注主题、窗口位置和设置。</p>
+      <div>
+        <Button onClick={() => setDrawer(true)}>清除本地记录…</Button>
+      </div>
+      {drawer && (
+        <>
+          <div className="dialog-scrim" style={{ background: 'rgba(22,24,29,.16)' }} onClick={() => setDrawer(false)} />
+          <div className="drawer" role="dialog" aria-label="清除本地记录">
+            <div className="drawer__body">
+              <p className="t-heading">清除本地记录</p>
+              {(
+                [
+                  ['memory', '看山记得', memCount === null ? '系统安全存储不可用' : `${memCount} 条记忆`],
+                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目'],
+                  ['topics', '关注主题和看山报偏好', ''],
+                  ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
+                ] as [keyof typeof sel, string, string][]
+              ).map(([k, label, hint]) => (
+                <label key={k} className="ck">
+                  <input type="checkbox" checked={sel[k]} disabled={k === 'memory' && memCount === null} onChange={(e) => setSel({ ...sel, [k]: e.target.checked })} />
+                  <span>
+                    <b>{label}</b>
+                    {hint && <span className="t-meta" style={{ display: 'block' }}>{hint}</span>}
+                  </span>
+                </label>
+              ))}
+              <p className="t-meta">设置和窗口位置不会被清除。</p>
+              <div className="row">
+                <span className="t-meta grow">清除后无法恢复</span>
+                <Button variant="text" onClick={() => setDrawer(false)}>取消</Button>
+                <Button variant="danger" disabled={n === 0} onClick={() => setConfirm(true)}>清除 {n} 项</Button>
+              </div>
+            </div>
+          </div>
+        </>
+      )}
+      {confirm && <ConfirmDialog title={`清除 ${n} 项本地记录？`} body="清除后无法恢复。" confirmLabel="清除" danger onCancel={() => setConfirm(false)} onConfirm={() => void run()} />}
+    </PanelPage>
+  );
+}

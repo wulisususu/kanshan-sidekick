@@ -1,0 +1,397 @@
+/**
+ * 三窗口（F0_DECISIONS A1）：桌宠窗口 + 面板窗口 + 颠球覆盖窗口。
+ * 桌宠常驻不可聚焦；面板按需创建，关闭即销毁（任务在主进程继续）；覆盖窗口只在颠球时存在。
+ */
+import { join } from 'node:path';
+import { BrowserWindow, Menu, screen, shell, type Rectangle } from 'electron';
+import { IPC, type JuggleResult, type PanelOpenRequest, type PetEvent, type PetLayout } from '../shared/ipc';
+import { clampIntoWorkArea, placePanel, type Rect } from '../shared/geometry/panel';
+import type { PrefsStore } from './store/prefs';
+
+const here = import.meta.dirname;
+const PET_W = 280;
+const PET_H = 300;
+const EXP_EXTRA_W = 240;
+const EXP_EXTRA_H = 40;
+const BOX = 160;
+const BOX_X = (PET_W - BOX) / 2;
+const BOX_Y = PET_H - BOX - 12;
+const EDGE = 24;
+
+function rendererUrl(page: 'pet' | 'panel' | 'game'): { url?: string; file?: string } {
+  const dev = process.env.ELECTRON_RENDERER_URL;
+  if (dev) return { url: `${dev}/${page}.html` };
+  return { file: join(here, '../renderer', `${page}.html`) };
+}
+
+function secureWebPreferences(): Electron.WebPreferences {
+  return {
+    preload: join(here, '../preload/index.cjs'),
+    contextIsolation: true,
+    nodeIntegration: false,
+    sandbox: true,
+    webSecurity: true,
+    spellcheck: false,
+    backgroundThrottling: false,
+  };
+}
+
+function harden(win: BrowserWindow): void {
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  win.webContents.on('will-navigate', (e, url) => {
+    const dev = process.env.ELECTRON_RENDERER_URL;
+    if (!(dev && url.startsWith(dev))) e.preventDefault();
+  });
+}
+
+function load(win: BrowserWindow, page: 'pet' | 'panel' | 'game'): void {
+  const target = rendererUrl(page);
+  if (target.url) void win.loadURL(target.url);
+  else void win.loadFile(target.file!);
+}
+
+export interface WindowHooks {
+  onPanelOpenChanged(open: boolean): void;
+  onGameEnded(result: JuggleResult): void;
+  onContextAction(action: 'hide' | 'toggle-animation' | 'settings' | 'quit'): void;
+  animationPaused(): boolean;
+}
+
+export class WindowManager {
+  pet: BrowserWindow | null = null;
+  panel: BrowserWindow | null = null;
+  game: BrowserWindow | null = null;
+  private expanded = false;
+  private side: 'left' | 'right' = 'left';
+  /** 角色方框在屏幕上的位置（DIP）。 */
+  private box: Rect = { x: 0, y: 0, width: BOX, height: BOX };
+  private pendingOpen: PanelOpenRequest | null = null;
+  private panelReady = false;
+  private panelWasOpenBeforeGame = false;
+  private saveTimer: NodeJS.Timeout | null = null;
+
+  constructor(private readonly prefs: PrefsStore, private readonly hooks: WindowHooks) {}
+
+  // ---------- 桌宠 ----------
+
+  createPet(): BrowserWindow {
+    this.box = this.initialBox();
+    const win = new BrowserWindow({
+      ...this.petWindowRect(),
+      transparent: true,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      focusable: false,
+      show: false,
+      alwaysOnTop: this.prefs.get().alwaysOnTop,
+      backgroundColor: '#00000000',
+      webPreferences: secureWebPreferences(),
+    });
+    harden(win);
+    win.setIgnoreMouseEvents(true, { forward: true });
+    if (this.prefs.get().alwaysOnTop) win.setAlwaysOnTop(true, 'floating');
+    win.once('ready-to-show', () => win.showInactive());
+    load(win, 'pet');
+    this.pet = win;
+    win.on('closed', () => (this.pet = null));
+    return win;
+  }
+
+  layout(): PetLayout {
+    const r = this.petWindowRect();
+    return {
+      width: r.width,
+      height: r.height,
+      petX: this.box.x - r.x,
+      petY: this.box.y - r.y,
+      side: this.side,
+      expanded: this.expanded,
+      bubbleBelow: false,
+    };
+  }
+
+  private workAreaFor(rect: Rect): Rect {
+    return screen.getDisplayMatching(rect as Rectangle).workArea;
+  }
+
+  private initialBox(): Rect {
+    const saved = this.prefs.get().petPosition;
+    if (saved) {
+      const display = screen.getAllDisplays().find((d) => d.id === saved.displayId);
+      if (display) {
+        const wa = display.workArea;
+        return clampIntoWorkArea(
+          { x: wa.x + saved.rx * (wa.width - BOX), y: wa.y + saved.ry * (wa.height - BOX), width: BOX, height: BOX },
+          wa,
+        );
+      }
+    }
+    const wa = screen.getPrimaryDisplay().workArea;
+    return { x: wa.x + wa.width - BOX - EDGE, y: wa.y + wa.height - BOX - EDGE, width: BOX, height: BOX };
+  }
+
+  private petWindowRect(): Rect {
+    if (!this.expanded) return { x: Math.round(this.box.x - BOX_X), y: Math.round(this.box.y - BOX_Y), width: PET_W, height: PET_H };
+    const x = this.side === 'left' ? this.box.x - BOX_X - EXP_EXTRA_W : this.box.x - BOX_X;
+    return { x: Math.round(x), y: Math.round(this.box.y - BOX_Y - EXP_EXTRA_H), width: PET_W + EXP_EXTRA_W, height: PET_H + EXP_EXTRA_H };
+  }
+
+  private applyPetBounds(): void {
+    if (!this.pet) return;
+    this.pet.setBounds(this.petWindowRect() as Rectangle);
+    this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
+  }
+
+  /** 菜单 / 预览卡打开时向空间大的一侧扩展（INTERACTION_MAP 1）。 */
+  setExpanded(expanded: boolean): PetLayout {
+    if (expanded) {
+      const wa = this.workAreaFor(this.box);
+      this.side = this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
+    }
+    this.expanded = expanded;
+    this.applyPetBounds();
+    return this.layout();
+  }
+
+  /** INTERACTION_MAP 5.1：只在用户点开菜单 / 预览卡时可聚焦。 */
+  setPetFocusable(focusable: boolean): void {
+    if (!this.pet) return;
+    this.pet.setFocusable(focusable);
+    if (focusable) this.pet.focus();
+    else this.pet.blur();
+  }
+
+  setIgnoreMouse(win: BrowserWindow | null, ignore: boolean): void {
+    if (!win || win.isDestroyed()) return;
+    win.setIgnoreMouseEvents(ignore, ignore ? { forward: true } : undefined);
+  }
+
+  dragBy(dx: number, dy: number): void {
+    if (!Number.isFinite(dx) || !Number.isFinite(dy)) return;
+    this.box = { ...this.box, x: this.box.x + dx, y: this.box.y + dy };
+    const r = this.petWindowRect();
+    this.pet?.setPosition(r.x, r.y);
+  }
+
+  /** 松手吸附回工作区，并按“显示器 + 工作区相对坐标”保存。 */
+  dragEnd(): void {
+    const display = screen.getDisplayMatching(this.box as Rectangle);
+    this.box = clampIntoWorkArea(this.box, display.workArea);
+    this.applyPetBounds();
+    this.savePosition(display.id, display.workArea);
+    this.repositionPanel();
+  }
+
+  private savePosition(displayId: number, wa: Rect): void {
+    const rx = wa.width > BOX ? (this.box.x - wa.x) / (wa.width - BOX) : 0;
+    const ry = wa.height > BOX ? (this.box.y - wa.y) / (wa.height - BOX) : 0;
+    this.prefs.update({ petPosition: { displayId, rx, ry } });
+  }
+
+  resetPetPosition(): void {
+    const wa = screen.getPrimaryDisplay().workArea;
+    this.box = { x: wa.x + wa.width - BOX - EDGE, y: wa.y + wa.height - BOX - EDGE, width: BOX, height: BOX };
+    this.applyPetBounds();
+    this.prefs.update({ petPosition: null });
+    this.repositionPanel();
+  }
+
+  /** 显示器拓扑或工作区变化：位置无效时回到主屏右下角。 */
+  onDisplaysChanged(): void {
+    const valid = screen.getAllDisplays().some((d) => {
+      const wa = d.workArea;
+      return this.box.x + BOX / 2 >= wa.x && this.box.x + BOX / 2 <= wa.x + wa.width && this.box.y + BOX / 2 >= wa.y && this.box.y + BOX / 2 <= wa.y + wa.height;
+    });
+    if (!valid) this.resetPetPosition();
+    else {
+      this.box = clampIntoWorkArea(this.box, this.workAreaFor(this.box));
+      this.applyPetBounds();
+      this.repositionPanel();
+    }
+    if (this.game) this.game.webContents.send(IPC.gamePause);
+  }
+
+  setAlwaysOnTop(on: boolean): void {
+    if (!this.pet) return;
+    this.pet.setAlwaysOnTop(on, on ? 'floating' : undefined);
+  }
+
+  showPet(show: boolean): void {
+    if (!this.pet) return;
+    if (show) this.pet.showInactive();
+    else this.pet.hide();
+  }
+
+  sendPet(event: PetEvent): void {
+    if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petEvent, event);
+  }
+
+  popupContextMenu(): void {
+    if (!this.pet) return;
+    Menu.buildFromTemplate([
+      { label: '隐藏看山', click: () => this.hooks.onContextAction('hide') },
+      { label: this.hooks.animationPaused() ? '恢复动画' : '暂停动画', click: () => this.hooks.onContextAction('toggle-animation') },
+      { type: 'separator' },
+      { label: '设置', click: () => this.hooks.onContextAction('settings') },
+      { label: '退出', click: () => this.hooks.onContextAction('quit') },
+    ]).popup({ window: this.pet });
+  }
+
+  // ---------- 面板 ----------
+
+  isPanelOpen(): boolean {
+    return !!this.panel && !this.panel.isDestroyed() && this.panel.isVisible();
+  }
+
+  openPanel(req: PanelOpenRequest): void {
+    if (this.panel && !this.panel.isDestroyed()) {
+      if (!this.panel.isVisible()) this.panel.show();
+      this.panel.focus();
+      if (this.panelReady) this.panel.webContents.send(IPC.panelOpen, req);
+      else this.pendingOpen = req;
+      return;
+    }
+    const placement = placePanel({ workArea: this.workAreaFor(this.box), pet: this.box, saved: this.prefs.get().panelSize });
+    const win = new BrowserWindow({
+      ...placement.bounds,
+      minWidth: placement.min.width,
+      minHeight: placement.min.height,
+      maxWidth: placement.max.width,
+      maxHeight: placement.max.height,
+      frame: false,
+      transparent: true,
+      resizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      minimizable: false,
+      skipTaskbar: true,
+      show: false,
+      alwaysOnTop: this.prefs.get().alwaysOnTop,
+      backgroundColor: '#00000000',
+      title: '刘看山',
+      webPreferences: secureWebPreferences(),
+    });
+    harden(win);
+    this.panel = win;
+    this.panelReady = false;
+    this.pendingOpen = req;
+    win.once('ready-to-show', () => {
+      win.show();
+      win.focus();
+    });
+    win.on('resize', () => this.queueSaveSize());
+    win.on('closed', () => {
+      this.panel = null;
+      this.panelReady = false;
+      this.hooks.onPanelOpenChanged(false);
+    });
+    load(win, 'panel');
+    this.hooks.onPanelOpenChanged(true);
+  }
+
+  panelDidLoad(): void {
+    this.panelReady = true;
+    if (this.pendingOpen && this.panel) {
+      this.panel.webContents.send(IPC.panelOpen, this.pendingOpen);
+      this.pendingOpen = null;
+    }
+  }
+
+  closePanel(): void {
+    if (this.panel && !this.panel.isDestroyed()) this.panel.close();
+  }
+
+  togglePanel(): boolean {
+    if (this.isPanelOpen()) {
+      this.closePanel();
+      return false;
+    }
+    return false;
+  }
+
+  private queueSaveSize(): void {
+    if (this.saveTimer) clearTimeout(this.saveTimer);
+    this.saveTimer = setTimeout(() => {
+      if (!this.panel || this.panel.isDestroyed()) return;
+      const [width, height] = this.panel.getSize();
+      this.prefs.update({ panelSize: { width, height } });
+    }, 400);
+  }
+
+  /** 工作区变化或桌宠移动后重新约束面板（INTERACTION_MAP 1.1）。 */
+  repositionPanel(): void {
+    if (!this.panel || this.panel.isDestroyed()) return;
+    const [width, height] = this.panel.getSize();
+    const p = placePanel({ workArea: this.workAreaFor(this.box), pet: this.box, saved: { width, height } });
+    this.panel.setMinimumSize(p.min.width, p.min.height);
+    this.panel.setMaximumSize(p.max.width, p.max.height);
+    this.panel.setBounds(p.bounds as Rectangle);
+  }
+
+  // ---------- 颠球覆盖窗口 ----------
+
+  gameArena(): Rect {
+    return this.workAreaFor(this.box);
+  }
+
+  startGame(): void {
+    if (this.game) return;
+    const wa = this.gameArena();
+    this.panelWasOpenBeforeGame = this.isPanelOpen();
+    if (this.panelWasOpenBeforeGame) this.panel!.hide();
+    const win = new BrowserWindow({
+      ...wa,
+      transparent: true,
+      frame: false,
+      resizable: false,
+      movable: false,
+      skipTaskbar: true,
+      hasShadow: false,
+      alwaysOnTop: true,
+      fullscreenable: false,
+      show: false,
+      backgroundColor: '#00000000',
+      webPreferences: secureWebPreferences(),
+    });
+    harden(win);
+    win.setAlwaysOnTop(true, 'screen-saver');
+    win.setIgnoreMouseEvents(true, { forward: true });
+    win.once('ready-to-show', () => {
+      win.show();
+      win.focus();
+    });
+    win.on('closed', () => (this.game = null));
+    load(win, 'game');
+    this.game = win;
+    this.sendPet({ type: 'game', active: true });
+  }
+
+  /** 退出顺序见 INTERACTION_MAP 11：恢复桌宠 → 销毁覆盖窗口 → 焦点交还面板或系统。 */
+  endGame(result: JuggleResult): void {
+    this.sendPet({ type: 'game', active: false });
+    const win = this.game;
+    this.game = null;
+    if (win && !win.isDestroyed()) win.destroy();
+    if (this.panelWasOpenBeforeGame && this.panel && !this.panel.isDestroyed()) {
+      this.panel.show();
+      this.panel.focus();
+    }
+    this.hooks.onGameEnded(result);
+  }
+
+  openExternal(url: string): Promise<boolean> {
+    return shell.openExternal(url).then(() => true, () => false);
+  }
+
+  broadcast(channel: string, payload: unknown): void {
+    for (const w of [this.pet, this.panel, this.game]) {
+      if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
+    }
+  }
+}

@@ -1,0 +1,101 @@
+/* 「白纸墨点」Tokens（DESIGN_SPEC 第 2 节）。组件内不硬编码颜色。 */
+:root {
+  --paper: #ffffff;
+  --paper-sub: #f6f7f9;
+  --chip-bg: #f1f3f6;
+  --line: #e3e6eb;
+  --line-strong: #d5d9e0;
+  --ink: #16181d;
+  --ink-2: #4a5160;
+  --ink-3: #6b7280;
+  --ink-disabled: #9aa1ad;
+  --accent: #1f5fe0;
+  --accent-hover: #1a53c7;
+  --accent-pressed: #1747ae;
+  --accent-soft: #eaf1ff;
+  --play: #e8590c;
+  --play-text: #c2410c;
+  --play-soft: #fff1e6;
+  --ok: #13795b;
+  --ok-soft: #e7f6ef;
+  --warn: #7a4f00;
+  --warn-soft: #fff6db;
+  --err: #b4232a;
+  --err-soft: #fdecec;
+  --mock: #5b3cc4;
+  --mock-soft: #f1eeff;
+  --scrim: rgba(22, 24, 29, 0.32);
+
+  --font: 'PingFang SC', 'Microsoft YaHei UI', 'Noto Sans SC', system-ui, sans-serif;
+  --mono: ui-monospace, Menlo, Consolas, monospace;
+
+  --r-tag: 6px;
+  --r-ctl: 10px;
+  --r-card: 12px;
+  --r-pop: 16px;
+  --r-panel: 20px;
+
+  --shadow-pop: 0 6px 16px rgba(22, 24, 29, 0.12);
+  --shadow-panel: 0 12px 32px rgba(22, 24, 29, 0.14), 0 2px 6px rgba(22, 24, 29, 0.06);
+  --focus-ring: 0 0 0 2px #fff, 0 0 0 4px var(--accent);
+
+  --t-instant: 120ms ease-out;
+  --t-pop: 180ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-panel: 240ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  --t-reveal: 320ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --t-instant: 0ms;
+    --t-pop: 0ms;
+    --t-panel: 0ms;
+    --t-reveal: 0ms;
+  }
+}
+:root[data-motion='off'] {
+  --t-instant: 0ms;
+  --t-pop: 0ms;
+  --t-panel: 0ms;
+  --t-reveal: 0ms;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 23px;
+  -webkit-font-smoothing: antialiased;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+  color: inherit;
+}
+
+:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.num {
+  font-variant-numeric: tabular-nums;
+}
+
+.t-title { font-size: 18px; line-height: 26px; font-weight: 700; margin: 0; }
+.t-heading { font-size: 16px; line-height: 24px; font-weight: 700; margin: 0; }
+.t-meta { font-size: 12px; line-height: 18px; color: var(--ink-3); margin: 0; }
+.t-label { font-size: 12px; line-height: 16px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink-2); margin: 0; }
+.t-display { font-size: 28px; line-height: 36px; font-weight: 700; margin: 0; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }

@@ -1,0 +1,170 @@
+/**
+ * 真实后端客户端（接口规范 V1.0）。F8 联调时启用：KANSHAN_API_MODE=http KANSHAN_API_BASE=https://…
+ * 只连接配置的后端，不直连知乎或模型 API。
+ */
+import { randomUUID } from 'node:crypto';
+import type {
+  ApiErrorBody,
+  ApiResult,
+  ApiSuccess,
+  AskRequest,
+  BriefData,
+  CancelResult,
+  DecisionDepth,
+  DecisionPlan,
+  DecisionRequest,
+  GamePack,
+  PlanRequest,
+  SessionData,
+  SessionRequest,
+  TaskCreated,
+  TaskEventEnvelope,
+  TaskSnapshot,
+  UsageData,
+} from '../../shared/api/types';
+import { SseParser } from '../../shared/task/sse';
+import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
+import { networkError } from './client';
+
+type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+
+export interface HttpClientOptions {
+  baseUrl: string;
+  fetch: FetchLike;
+  sessionRequest: () => SessionRequest;
+}
+
+export class HttpApiClient implements ApiClient {
+  readonly mode = 'http' as const;
+  private session: SessionData | null = null;
+  private pendingSession: Promise<ApiResult<SessionData>> | null = null;
+
+  constructor(private readonly opts: HttpClientOptions) {}
+
+  private url(path: string): string {
+    return `${this.opts.baseUrl.replace(/\/+$/, '')}/api/v1${path}`;
+  }
+
+  async ensureSession(): Promise<ApiResult<SessionData>> {
+    if (this.session && Date.parse(this.session.expiresAt) - Date.now() > 60_000) {
+      return { ok: true, data: this.session, meta: { requestId: 'cached', dataMode: 'live', servedAt: new Date().toISOString() } };
+    }
+    if (!this.pendingSession) {
+      this.pendingSession = this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false).finally(() => {
+        this.pendingSession = null;
+      });
+    }
+    const r = await this.pendingSession;
+    if (r.ok) this.session = r.data;
+    return r;
+  }
+
+  private async raw<T>(method: string, path: string, body: unknown, auth: boolean, idempotent = false): Promise<ApiResult<T>> {
+    const headers: Record<string, string> = { Accept: 'application/json', 'X-Request-Id': randomUUID() };
+    if (body !== undefined) headers['Content-Type'] = 'application/json';
+    if (idempotent) headers['Idempotency-Key'] = randomUUID();
+    if (auth && this.session) headers.Authorization = `Bearer ${this.session.sessionToken}`;
+    let res: Response;
+    try {
+      res = await this.opts.fetch(this.url(path), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+    } catch {
+      return { ok: false, error: networkError(), status: null };
+    }
+    let json: unknown = null;
+    try {
+      json = await res.json();
+    } catch {
+      json = null;
+    }
+    if (res.ok && json && typeof json === 'object' && 'data' in json) {
+      const ok = json as ApiSuccess<T>;
+      return { ok: true, data: ok.data, meta: ok.meta };
+    }
+    const errBody = (json && typeof json === 'object' && 'error' in json ? (json as { error: ApiErrorBody }).error : null) ?? {
+      code: 'INTERNAL_ERROR',
+      message: `服务返回了无法识别的响应（${res.status}）`,
+      retryable: res.status >= 500,
+    };
+    const retryAfter = res.headers.get('Retry-After');
+    return { ok: false, error: { ...errBody, retryAfterSec: retryAfter ? Number(retryAfter) || null : null }, status: res.status };
+  }
+
+  /** 需要授权的请求：401 时重新领取匿名会话并重试一次。 */
+  private async call<T>(method: string, path: string, body?: unknown, idempotent = false): Promise<ApiResult<T>> {
+    const s = await this.ensureSession();
+    if (!s.ok) return s as ApiResult<T>;
+    const r = await this.raw<T>(method, path, body, true, idempotent);
+    if (!r.ok && r.error.code === 'AUTH_REQUIRED') {
+      this.session = null;
+      const again = await this.ensureSession();
+      if (!again.ok) return again as ApiResult<T>;
+      return this.raw<T>(method, path, body, true, idempotent);
+    }
+    return r;
+  }
+
+  usage = () => this.call<UsageData>('GET', '/usage');
+  brief = (limit: number) => this.call<BriefData>('GET', `/brief?limit=${Math.min(30, Math.max(1, limit))}`);
+  pack = (limit: number) => this.call<GamePack>('GET', `/game/high-vote/pack?limit=${Math.min(50, Math.max(1, limit))}`);
+  ask = (req: AskRequest) => this.call<TaskCreated>('POST', '/ask', req, true);
+  plan = (req: PlanRequest) => this.call<DecisionPlan>('POST', '/decision/plan', req);
+  decide = (req: DecisionRequest) => this.call<TaskCreated>('POST', '/decision', req, true);
+  deepen = (taskId: string, depth: DecisionDepth) => this.call<TaskCreated>('POST', `/decision/${encodeURIComponent(taskId)}/deepen`, { depth }, true);
+  getTask = (taskId: string) => this.call<TaskSnapshot>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+  cancel = (taskId: string) => this.call<CancelResult>('POST', `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
+
+  async streamEvents(taskId: string, lastEventId: string | null, signal: AbortSignal, handlers: EventStreamHandlers): Promise<StreamEnd> {
+    const s = await this.ensureSession();
+    if (!s.ok) return { kind: 'error', error: s.error, status: s.status };
+    const headers: Record<string, string> = {
+      Accept: 'text/event-stream',
+      Authorization: `Bearer ${s.data.sessionToken}`,
+      'Cache-Control': 'no-cache',
+    };
+    if (lastEventId) headers['Last-Event-ID'] = lastEventId;
+    let res: Response;
+    try {
+      res = await this.opts.fetch(this.url(`/tasks/${encodeURIComponent(taskId)}/events`), { headers, signal });
+    } catch {
+      return signal.aborted ? { kind: 'aborted' } : { kind: 'error', error: networkError('事件流连接失败'), status: null };
+    }
+    if (!res.ok || !res.body) {
+      let error: ApiErrorBody = { code: 'INTERNAL_ERROR', message: `事件流返回 ${res.status}`, retryable: res.status >= 500 };
+      try {
+        const j = (await res.json()) as { error?: ApiErrorBody };
+        if (j.error) error = j.error;
+      } catch {
+        /* 非 JSON 错误体 */
+      }
+      if (res.status === 401) this.session = null;
+      return { kind: 'error', error, status: res.status };
+    }
+    handlers.onOpen?.();
+    const parser = new SseParser({
+      onFrame: (frame) => {
+        handlers.onActivity();
+        try {
+          const env = JSON.parse(frame.data) as TaskEventEnvelope;
+          if (env && typeof env.type === 'string') handlers.onEvent({ ...env, eventId: env.eventId ?? frame.id ?? '' });
+        } catch {
+          /* 忽略无法解析的帧，不渲染原始内容 */
+        }
+      },
+      onComment: () => handlers.onActivity(),
+    });
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        handlers.onActivity();
+        parser.push(decoder.decode(value, { stream: true }));
+      }
+      parser.end();
+      return { kind: 'ended' };
+    } catch {
+      return signal.aborted ? { kind: 'aborted' } : { kind: 'error', error: networkError('事件流中断'), status: null };
+    }
+  }
+}

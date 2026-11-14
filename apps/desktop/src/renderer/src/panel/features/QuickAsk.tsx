@@ -1,0 +1,266 @@
+/**
+ * 随手问（画板 08；接口规范 API-06/10/11/12）。
+ * 关闭面板不停止生成；“停止生成”是唯一的取消入口；再次打开按 task_id 回到这次会话。
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
+import type { TaskView } from '../../../../shared/task/model';
+import { isTerminal } from '../../../../shared/api/types';
+import { bridge } from '../../lib/bridge';
+import { errorText } from '../../lib/format';
+import { Banner, Button, DataTag, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { openUrl, usePanel } from '../store';
+import type { PageProps } from '../types';
+import { TaskBanners } from './TaskBanners';
+
+const CONV_KEY = 'kanshan.qa.conversation';
+
+interface ConvMarker {
+  conversationId: string | null;
+  startedAt: string;
+}
+
+function readMarker(): ConvMarker {
+  try {
+    const m = JSON.parse(localStorage.getItem(CONV_KEY) ?? 'null') as ConvMarker | null;
+    if (m && typeof m.startedAt === 'string') return m;
+  } catch {
+    /* 读不到就开新会话 */
+  }
+  return { conversationId: null, startedAt: new Date(0).toISOString() };
+}
+
+function writeMarker(m: ConvMarker): void {
+  try {
+    localStorage.setItem(CONV_KEY, JSON.stringify(m));
+  } catch {
+    /* 本机偏好写入失败不影响使用 */
+  }
+}
+
+/** 直答按大块推送，前端以打字机方式显现（每 40ms 2–4 字），可跳过。 */
+function useTypewriter(full: string, instant: boolean): [string, () => void] {
+  const [shown, setShown] = useState(instant ? full.length : 0);
+  useEffect(() => {
+    if (instant) {
+      setShown(full.length);
+      return;
+    }
+    if (shown >= full.length) return;
+    const t = window.setTimeout(() => setShown((n) => Math.min(full.length, n + 3)), 40);
+    return () => window.clearTimeout(t);
+  }, [full, shown, instant]);
+  return [full.slice(0, Math.min(shown, full.length)), () => setShown(full.length)];
+}
+
+function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void }) {
+  const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
+  const answerFailed = task.answerStatus === 'failed';
+  const sourcesFailed = task.sourceStatus === 'failed';
+  const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
+  const typing = text.length < task.answer.length;
+  const cancel = () => void bridge.tasks.cancel(task.taskId);
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+      <div className="q-bubble">{task.question}</div>
+      <TaskBanners task={task} now={now} onCancel={cancel} noun="回答" />
+      {bothFailed ? (
+        <StateView action="sleepy" title={task.error?.code === 'NETWORK_ERROR' ? '网络断开了' : '这次没答上来'} text={`${errorText(task.error?.code, task.error?.message)} 问题还在，可以再试一次。`} />
+      ) : (
+        <>
+          {task.answerProvider === 'general-model' && <Banner tone="warn">当前由通用模型基于知乎来源回答（直答额度不足或暂不可用）。</Banner>}
+          {!answerFailed && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+              <div className="row">
+                <span className="section-title" style={{ margin: 0 }}>看山的回答</span>
+                <Tag>{task.answerProvider === 'general-model' ? 'AI 生成 · 通用模型' : 'AI 生成 · 知乎直答'}</Tag>
+                {task.status === 'cancelled' && <Tag>未完成</Tag>}
+                {task.dataMode === 'mock' && <DataTag mode="mock" />}
+                {typing && (
+                  <Button size="sm" variant="text" style={{ marginLeft: 'auto' }} onClick={skip}>
+                    跳过动画
+                  </Button>
+                )}
+              </div>
+              {text ? <p className="answer">{text}</p> : !isTerminal(task.status) ? <p className="t-meta">正在回答…</p> : null}
+              {task.status === 'cancelled' && <p className="t-meta">已停止生成</p>}
+            </div>
+          )}
+          {answerFailed && <Banner tone="err">回答没生成出来。下面是找到的知乎来源，可以直接看。</Banner>}
+          {sourcesFailed && <Banner tone="warn">未获取可核验的知乎来源。上面的回答没有知乎原文支持，请谨慎参考。</Banner>}
+          {task.sources.length > 0 && (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <p className="section-title">知乎来源 · {task.sources.length} 条</p>
+              {task.sources.slice(0, 3).map((s) => (
+                <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
+              ))}
+              <p className="t-meta">回答正文中的链接不算可核验来源；摘录不是全文。</p>
+            </div>
+          )}
+          {task.sourceStatus === 'pending' && !isTerminal(task.status) && <p className="t-meta">正在找知乎来源…</p>}
+          {task.status === 'succeeded' && (
+            <div className="row">
+              <Button size="sm" variant="text" onClick={() => onHandoff(task.question)}>
+                这也是我的纠结 → 帮我拿主意
+              </Button>
+            </div>
+          )}
+        </>
+      )}
+    </div>
+  );
+}
+
+export function QuickAsk({ intent, navigate, close }: PageProps) {
+  const tasks = usePanel((s) => s.tasks);
+  const now = usePanel((s) => s.now);
+  const motion = usePanel((s) => s.prefs.animation);
+  const [marker, setMarker] = useState<ConvMarker>(readMarker);
+  const [input, setInput] = useState('');
+  const [inputError, setInputError] = useState<string | null>(null);
+  const [submitError, setSubmitError] = useState<{ code: string; message: string } | null>(null);
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState<string | null>(null);
+  const bodyRef = useRef<HTMLDivElement>(null);
+  const stick = useRef(true);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+
+  // 拖放 / 划词预填：不自动发送（A3）
+  useEffect(() => {
+    if (intent.prefill) {
+      setInput(intent.prefill.text);
+      setNotice(intent.prefill.exceedsLimit ? `原文 ${intent.prefill.originalLength} 字，已只保留前 ${TEXT_LIMIT} 字。检查后再发送。` : null);
+    } else if (intent.followUp) setInput(intent.followUp);
+    inputRef.current?.focus();
+  }, [intent.nonce, intent.prefill, intent.followUp]);
+
+  // 按 task_id 恢复：当前会话的所有任务
+  const turns = useMemo(() => {
+    const list = Object.values(tasks).filter((t) => t.kind === 'ask');
+    const ofConv = marker.conversationId ? list.filter((t) => t.conversationId === marker.conversationId) : list.filter((t) => t.createdAt > marker.startedAt && intent.taskId === t.taskId);
+    return ofConv.sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  }, [tasks, marker, intent.taskId]);
+  const active = turns.find((t) => !isTerminal(t.status)) ?? null;
+
+  useEffect(() => {
+    const el = bodyRef.current;
+    if (el && stick.current) el.scrollTop = el.scrollHeight;
+  });
+
+  const send = async () => {
+    const check = checkQuestion(input);
+    if (!check.ok) {
+      setInputError(check.reason === 'too-short' ? '问题至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题');
+      return;
+    }
+    setInputError(null);
+    setSubmitError(null);
+    setSending(true);
+    const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
+    setSending(false);
+    if (!r.ok) {
+      setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+      return;
+    }
+    const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeMarker(m);
+    setInput('');
+    setNotice(null);
+    stick.current = true;
+  };
+
+  const newConversation = () => {
+    const m = { conversationId: null, startedAt: new Date().toISOString() };
+    setMarker(m);
+    writeMarker(m);
+    setSubmitError(null);
+    inputRef.current?.focus();
+  };
+
+  const n = charLength(input);
+  const footer = (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6, width: '100%' }}>
+      {active ? (
+        <div className="row">
+          <span className="t-meta grow">关闭面板也会继续回答</span>
+          <Button onClick={() => void bridge.tasks.cancel(active.taskId)}>停止生成</Button>
+        </div>
+      ) : (
+        <div className="row" style={{ alignItems: 'flex-end' }}>
+          <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            <textarea
+              ref={inputRef}
+              className="textarea"
+              rows={2}
+              value={input}
+              placeholder={turns.length ? '继续追问' : '想问点什么？也可以把文字拖到看山身上'}
+              aria-label={turns.length ? '继续追问' : '输入问题'}
+              aria-invalid={!!inputError}
+              onChange={(e) => setInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  void send();
+                }
+              }}
+            />
+            <div className="row">
+              {inputError ? <span className="field__error grow">{inputError}</span> : <span className="t-meta grow">Enter 发送 · Shift+Enter 换行</span>}
+              <span className="t-meta num" style={{ color: n > TEXT_LIMIT ? 'var(--err)' : undefined }}>{n}/{TEXT_LIMIT}</span>
+            </div>
+          </div>
+          <Button variant="primary" disabled={sending || n === 0} onClick={() => void send()}>
+            发送
+          </Button>
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <PanelPage
+      title="随手问"
+      onClose={close}
+      tag={turns.length > 0 && !active ? <Button size="sm" variant="text" onClick={newConversation}>新问题</Button> : undefined}
+      footer={footer}
+      bodyRef={bodyRef}
+    >
+      <div
+        style={{ display: 'contents' }}
+        onWheel={() => {
+          const el = bodyRef.current;
+          if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+        }}
+      >
+        {notice && <Banner tone="warn">{notice}</Banner>}
+        {turns.length === 0 && !submitError && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
+            <p className="t-title">想知道点什么？</p>
+            <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山用知乎直答快速回答，并单独找来知乎上的真实回答作为来源。</p>
+          </div>
+        )}
+        {turns.map((t) => (
+          <Turn key={t.taskId} task={t} now={now} instantText={motion === 'off'} onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })} />
+        ))}
+        {submitError &&
+          (submitError.code === 'NETWORK_ERROR' ? (
+            <StateView
+              action="sleepy"
+              title="网络断开了"
+              text={<>问题还在，联网后点重试就行。<br />等待的时候可以去颠颠球。</>}
+              actions={
+                <>
+                  <Button variant="primary" onClick={() => void send()}>重试</Button>
+                  <Button onClick={() => navigate('playground')}>去游乐场</Button>
+                </>
+              }
+            />
+          ) : (
+            <Banner tone={submitError.code === 'QUOTA_EXHAUSTED' ? 'warn' : 'err'}>{submitError.message}</Banner>
+          ))}
+      </div>
+    </PanelPage>
+  );
+}

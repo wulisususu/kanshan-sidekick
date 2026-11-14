@@ -1,0 +1,404 @@
+/**
+ * 主进程入口。负责：三窗口、IPC、任务运行时、本地存储、托盘与快捷键。
+ * 渲染进程不直接访问网络、Node 或密钥；所有能力经 preload 的具名方法进入这里。
+ */
+import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, Tray, Menu } from 'electron';
+import { join } from 'node:path';
+import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult } from '../shared/ipc';
+import type { ApiResult } from '../shared/api/types';
+import type { ServiceStatus } from '../shared/pet/animation';
+import { dueReminders, localDay } from '../shared/memory';
+import type { TaskView } from '../shared/task/model';
+import { scenarioNames } from '../shared/mock/scenarios';
+import { handleAssetProtocol, registerAssetScheme, resolveAssetFiles } from './assets';
+import type { ApiClient } from './api/client';
+import { HttpApiClient } from './api/http-client';
+import { MockApiClient } from './api/mock-client';
+import { ServiceMonitor } from './api/service-monitor';
+import { TaskRuntime } from './api/task-runtime';
+import { MemoryStore } from './store/memory';
+import { loadDeviceId, PrefsStore } from './store/prefs';
+import * as v from './validate';
+import { WindowManager } from './windows';
+
+registerAssetScheme();
+
+// 测试 / 多实例调试用：隔离本地数据目录
+if (process.env.KANSHAN_USER_DATA) app.setPath('userData', process.env.KANSHAN_USER_DATA);
+
+if (!app.requestSingleInstanceLock()) app.quit();
+
+const isDev = !app.isPackaged;
+const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
+/** 后端未就绪时默认 Mock（执行计划 0.2）；设置 KANSHAN_API_MODE=http 且提供 API_BASE 才连真实后端。 */
+const envMode = process.env.KANSHAN_API_MODE === 'http' && API_BASE ? 'http' : 'mock';
+let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default';
+
+let prefs: PrefsStore;
+let windows: WindowManager;
+let memory: MemoryStore;
+let runtime: TaskRuntime;
+let service: ServiceMonitor;
+let tray: Tray | null = null;
+let httpClient: ApiClient | null = null;
+let mockClient: ApiClient | null = null;
+let assetsAvailable = false;
+
+function client(): ApiClient {
+  // 演示模式（A4）或后端未配置时使用 Mock，所有数据带 dataMode=mock
+  if (envMode === 'http' && !prefs.get().demoMode) return httpClient!;
+  return mockClient!;
+}
+
+const platformName = (): 'windows' | 'macos' | 'linux' =>
+  process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
+
+function cipherAvailable(): boolean {
+  if (!safeStorage.isEncryptionAvailable()) return false;
+  // Linux 的 basic_text 后端等同明文，不接受（INTERACTION_MAP 13）
+  if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend?.() === 'basic_text') return false;
+  return true;
+}
+
+function appInfo(): AppInfo {
+  return {
+    version: app.getVersion(),
+    platform: process.platform,
+    apiMode: client().mode,
+    apiBase: envMode === 'http' ? API_BASE : null,
+    mockScenario: client().mode === 'mock' ? mockScenario : null,
+    mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
+    assetsAvailable,
+    safeStorageAvailable: memory.available(),
+    selectionCopySupported: false,
+    isDev,
+  };
+}
+
+// ---------- 快捷键 ----------
+
+let registeredQuickAsk: string | null = null;
+
+function registerQuickAsk(accel: string | null): boolean {
+  if (registeredQuickAsk) globalShortcut.unregister(registeredQuickAsk);
+  registeredQuickAsk = null;
+  if (!accel) return true;
+  try {
+    const ok = globalShortcut.register(accel, () => windows.openPanel({ route: 'quick-ask' }));
+    if (ok) registeredQuickAsk = accel;
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+// ---------- 偏好 ----------
+
+function setPrefs(raw: unknown): PrefsResult {
+  const patch = v.prefsPatch(raw);
+  const current = prefs.get();
+  if (!patch) return { ok: false, prefs: current, message: '设置值无效' };
+
+  if (patch.quickAskShortcut !== undefined && patch.quickAskShortcut !== current.quickAskShortcut) {
+    if (!registerQuickAsk(patch.quickAskShortcut)) {
+      registerQuickAsk(current.quickAskShortcut);
+      return { ok: false, prefs: current, message: `${patch.quickAskShortcut} 已经被系统或其他软件占用，换一个吧。` };
+    }
+  }
+  if (patch.selectionShortcutEnabled === true) {
+    return { ok: false, prefs: current, message: '这个版本还不能模拟复制（需要额外的系统能力，正在评估），先用拖放吧。' };
+  }
+  if (patch.launchAtLogin !== undefined && patch.launchAtLogin !== current.launchAtLogin) {
+    if (process.platform === 'linux') return { ok: false, prefs: current, message: '没能设置开机启动：当前系统不支持由应用修改登录项。' };
+    try {
+      app.setLoginItemSettings({ openAtLogin: patch.launchAtLogin });
+      if (app.getLoginItemSettings().openAtLogin !== patch.launchAtLogin) throw new Error('rejected');
+    } catch {
+      return { ok: false, prefs: current, message: '没能设置开机启动：系统拒绝了这次修改。可以在系统设置的“登录项 / 启动应用”里手动添加。' };
+    }
+  }
+  const next = prefs.update(patch);
+  if (patch.alwaysOnTop !== undefined) windows.setAlwaysOnTop(patch.alwaysOnTop);
+  return { ok: true, prefs: next };
+}
+
+// ---------- 任务 ----------
+
+function taskResult(r: ApiResult<unknown>, view?: TaskView): ApiResult<TaskView> {
+  if (!r.ok) return r;
+  return { ok: true, data: view!, meta: r.meta };
+}
+
+function onTaskFinished(view: TaskView): void {
+  if (view.status === 'succeeded') windows.sendPet({ type: 'celebrate' });
+  if (view.answerProvider === 'general-model') service.markDegraded();
+  if (windows.isPanelOpen() || !prefs.get().reminderBubbles) return;
+  if (view.status === 'succeeded') {
+    windows.sendPet({
+      type: 'bubble',
+      bubble: {
+        id: `done-${view.taskId}`,
+        kind: 'info',
+        text: view.kind === 'decision' ? '分析好了，点我查看' : '回答好了，点我查看',
+        target: view.kind === 'decision' ? 'decision' : 'quick-ask',
+        createdAt: Date.now(),
+        expiresAt: Date.now() + 60_000,
+      },
+    });
+  }
+}
+
+// ---------- 提醒与回到电脑 ----------
+
+let wasAway = false;
+let greetedToday: string | null = null;
+
+function checkReminders(): void {
+  if (!prefs.get().reminderBubbles) return;
+  const today = localDay(new Date());
+  const r = memory.list();
+  if (!r.ok) return;
+  const due = dueReminders(r.data, today)[0];
+  if (due) {
+    memory.update(due.memoryId, { lastRemindedOn: today });
+    windows.sendPet({ type: 'memory-due', memory: due });
+  }
+}
+
+function pollPresence(): void {
+  const idle = powerMonitor.getSystemIdleTime();
+  if (idle >= 30 * 60) wasAway = true;
+  else if (wasAway && idle < 5) {
+    wasAway = false;
+    windows.sendPet({ type: 'greet' });
+    checkReminders();
+  }
+}
+
+// ---------- IPC ----------
+
+function registerIpc(): void {
+  const h = ipcMain.handle.bind(ipcMain);
+  h(IPC.appInfo, () => appInfo());
+  h(IPC.appQuit, () => app.quit());
+  h(IPC.appOpenExternal, (_e, url: unknown) => (v.isZhihuUrl(url) ? windows.openExternal(url as string) : false));
+  h(IPC.appSetMockScenario, (_e, name: unknown) => {
+    if (typeof name === 'string' && scenarioNames().includes(name) && appInfo().mockScenarios.length > 0) mockScenario = name;
+  });
+
+  h(IPC.prefsGet, () => prefs.get());
+  h(IPC.prefsSet, (_e, patch: unknown) => setPrefs(patch));
+  h(IPC.prefsResetPet, () => windows.resetPetPosition());
+
+  h(IPC.apiBrief, async (_e, limit: unknown) => service.observe(await client().brief(typeof limit === 'number' ? limit : 30)));
+  h(IPC.apiPack, async (_e, limit: unknown) => service.observe(await client().pack(typeof limit === 'number' ? limit : 20)));
+  h(IPC.apiUsage, async () => {
+    const r = await client().usage();
+    service.observeUsage(r);
+    return r;
+  });
+  h(IPC.apiPlan, async (_e, raw: unknown) => {
+    const req = v.planRequest(raw);
+    if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    return service.observe(await client().plan(req));
+  });
+
+  h(IPC.taskAsk, async (_e, raw: unknown) => {
+    const req = v.askRequest(raw);
+    if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    const r = service.observe(await client().ask(req));
+    if (!r.ok) return r;
+    return taskResult(r, runtime.track(r.data, { kind: 'ask', question: req.question }, r.meta.dataMode));
+  });
+  h(IPC.taskDecide, async (_e, raw: unknown) => {
+    const req = v.decisionRequest(raw);
+    if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    const r = service.observe(await client().decide(req));
+    if (!r.ok) return r;
+    return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId }, r.meta.dataMode));
+  });
+  h(IPC.taskDeepen, async (_e, taskId: unknown) => {
+    if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    const parent = runtime.get(taskId);
+    const r = service.observe(await client().deepen(taskId, 'full'));
+    if (!r.ok) return r;
+    return taskResult(
+      r,
+      runtime.track(r.data, { kind: 'decision', question: parent?.question ?? '', depth: 'full', parentTaskId: taskId, angles: parent?.angles, evidence: parent?.evidence }, r.meta.dataMode),
+    );
+  });
+  h(IPC.taskCancel, async (_e, taskId: unknown) => {
+    if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    return service.observe(await runtime.cancel(taskId));
+  });
+  h(IPC.taskList, () => runtime.list());
+  h(IPC.taskResync, (_e, taskId: unknown) => (v.isTaskId(taskId) ? runtime.resync(taskId) : undefined));
+
+  h(IPC.serviceStatus, () => service.current);
+
+  h(IPC.petLayout, () => windows.layout());
+  h(IPC.petExpand, (_e, expanded: unknown) => windows.setExpanded(expanded === true));
+  h(IPC.petFocusable, (_e, focusable: unknown) => windows.setPetFocusable(focusable === true));
+  h(IPC.petOpenPanel, (_e, raw: unknown) => {
+    const req = v.panelOpen(raw);
+    if (req) windows.openPanel(req);
+  });
+  h(IPC.petTogglePanel, () => windows.togglePanel());
+  ipcMain.on(IPC.petIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));
+  ipcMain.on(IPC.petDragBy, (_e, dx: unknown, dy: unknown) => windows.dragBy(Number(dx), Number(dy)));
+  ipcMain.on(IPC.petDragEnd, () => windows.dragEnd());
+  ipcMain.on(IPC.petContextMenu, () => windows.popupContextMenu());
+  ipcMain.on(IPC.petVisible, () => undefined);
+
+  ipcMain.on(IPC.panelReady, () => windows.panelDidLoad());
+  ipcMain.on(IPC.panelClose, () => windows.closePanel());
+  h(IPC.panelStartJuggle, () => windows.startGame());
+
+  ipcMain.on(IPC.gameIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));
+  ipcMain.on(IPC.gameEnd, (_e, raw: unknown) => {
+    const r = raw as JuggleResult;
+    windows.endGame({ best: Number(r?.best) || 0, combo: Number(r?.combo) || 0, drops: Number(r?.drops) || 0 });
+  });
+  h(IPC.gameArena, () => windows.gameArena());
+  h(IPC.gameLaterCards, async (): Promise<LaterCard[]> => {
+    // 掉落卡只取已缓存热榜（接口规范第 1 节）：从最近一次 /brief 结果中取
+    return lastBriefCards;
+  });
+  h(IPC.gameSaveLater, (_e, card: unknown) => {
+    const c = card as LaterCard;
+    if (!c || typeof c.title !== 'string' || !v.isZhihuUrl(c.url)) return;
+    const later = [{ title: c.title.slice(0, 200), url: c.url, savedAt: new Date().toISOString() }, ...prefs.get().laterCards].slice(0, 50);
+    prefs.update({ laterCards: later });
+  });
+
+  h(IPC.memoryList, () => memory.list());
+  h(IPC.memoryCreate, (_e, raw: unknown) => {
+    const d = v.memoryDraft(raw);
+    return d ? memory.create(d) : { ok: false, reason: 'invalid' };
+  });
+  h(IPC.memoryUpdate, (_e, id: unknown, raw: unknown) => {
+    if (typeof id !== 'string' || !raw || typeof raw !== 'object') return { ok: false, reason: 'invalid' };
+    const p = raw as Record<string, unknown>;
+    const patch: Parameters<MemoryStore['update']>[1] = {};
+    for (const k of ['topic', 'choice', 'concerns', 'nextStep'] as const) if (typeof p[k] === 'string') patch[k] = p[k] as string;
+    if (p.revisitAt === null || typeof p.revisitAt === 'string') patch.revisitAt = p.revisitAt as string | null;
+    if (p.status === 'active' || p.status === 'muted') patch.status = p.status;
+    return memory.update(id, patch);
+  });
+  h(IPC.memoryRemove, (_e, id: unknown) => (typeof id === 'string' ? memory.remove(id) : { ok: false, reason: 'invalid' }));
+  h(IPC.memoryClear, () => memory.clear());
+}
+
+let lastBriefCards: LaterCard[] = [];
+
+// ---------- 托盘（隐藏刘看山后的恢复入口，B9） ----------
+
+function createTray(): void {
+  const icon = nativeImage.createFromPath(join(app.getAppPath(), 'resources', 'tray.png'));
+  if (icon.isEmpty()) return;
+  if (process.platform === 'darwin') icon.setTemplateImage(true);
+  tray = new Tray(icon);
+  tray.setToolTip('刘看山');
+  const menu = () =>
+    Menu.buildFromTemplate([
+      { label: windows.pet?.isVisible() ? '隐藏看山' : '显示看山', click: () => windows.showPet(!windows.pet?.isVisible()) },
+      { label: '随手问', click: () => windows.openPanel({ route: 'quick-ask' }) },
+      { label: '设置', click: () => windows.openPanel({ route: 'settings' }) },
+      { type: 'separator' },
+      { label: '退出', click: () => app.quit() },
+    ]);
+  tray.on('click', () => windows.showPet(true));
+  tray.on('right-click', () => tray?.popUpContextMenu(menu()));
+  tray.setContextMenu(process.platform === 'linux' ? menu() : null);
+}
+
+// ---------- 启动 ----------
+
+app.whenReady().then(() => {
+  const userData = app.getPath('userData');
+  prefs = new PrefsStore(userData);
+  const deviceId = loadDeviceId(userData);
+  memory = new MemoryStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  mockClient = new MockApiClient({ scenario: () => mockScenario });
+  if (envMode === 'http' && API_BASE) {
+    httpClient = new HttpApiClient({
+      baseUrl: API_BASE,
+      fetch: (input, init) => net.fetch(input, init),
+      sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false }),
+    });
+  }
+
+  const files = resolveAssetFiles();
+  assetsAvailable = Object.keys(files).length === 6;
+  handleAssetProtocol(files);
+
+  windows = new WindowManager(prefs, {
+    onPanelOpenChanged: (open) => windows.sendPet({ type: 'panel', open }),
+    onGameEnded: (result) => {
+      if (result.best > prefs.get().juggleBest) prefs.update({ juggleBest: result.best });
+    },
+    onContextAction: (action) => {
+      if (action === 'hide') windows.showPet(false);
+      else if (action === 'toggle-animation') prefs.update({ animation: prefs.get().animation === 'off' ? 'normal' : 'off' });
+      else if (action === 'settings') windows.openPanel({ route: 'settings' });
+      else app.quit();
+    },
+    animationPaused: () => prefs.get().animation === 'off',
+  });
+
+  service = new ServiceMonitor((s: ServiceStatus) => windows.broadcast(IPC.serviceChanged, s));
+  runtime = new TaskRuntime({
+    client,
+    onUpdate: (view) => windows.broadcast(IPC.taskUpdate, view),
+    onFinished: onTaskFinished,
+  });
+
+  prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
+  registerIpc();
+  windows.createPet();
+  createTray();
+  registerQuickAsk(prefs.get().quickAskShortcut);
+
+  // 热榜缓存（供颠球掉落卡使用，不额外请求上游）
+  const refreshBriefCache = async () => {
+    const r = await client().brief(30);
+    if (r.ok) lastBriefCards = r.data.items.map((i) => ({ title: i.title, url: i.url }));
+  };
+  void refreshBriefCache();
+  setInterval(refreshBriefCache, 10 * 60_000);
+
+  const refreshUsage = async () => service.observeUsage(await client().usage());
+  void refreshUsage();
+  setInterval(refreshUsage, 5 * 60_000);
+
+  screen.on('display-metrics-changed', () => windows.onDisplaysChanged());
+  screen.on('display-added', () => windows.onDisplaysChanged());
+  screen.on('display-removed', () => windows.onDisplaysChanged());
+  powerMonitor.on('resume', () => runtime.retryDisconnected());
+  powerMonitor.on('unlock-screen', () => {
+    runtime.retryDisconnected();
+    checkReminders();
+  });
+  setInterval(pollPresence, 30_000);
+  setTimeout(() => {
+    const today = localDay(new Date());
+    if (greetedToday !== today) {
+      greetedToday = today;
+      windows.sendPet({ type: 'greet' });
+    }
+    checkReminders();
+  }, 1500);
+});
+
+app.on('second-instance', () => windows?.showPet(true));
+app.on('window-all-closed', () => {
+  // 桌宠应用：所有窗口关闭不代表退出；退出只通过菜单 / 托盘
+});
+app.on('will-quit', () => {
+  globalShortcut.unregisterAll();
+  runtime?.dispose();
+});

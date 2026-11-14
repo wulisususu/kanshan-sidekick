@@ -1,0 +1,153 @@
+/**
+ * Electron 冒烟测试（Mock 模式）。在 Linux / Xvfb 上验证三窗口启动、面板各页面与关键状态。
+ * 鼠标穿透、拖放、焦点交还等需要 Windows / macOS 真机验证（INTERACTION_MAP 第 16 节），这里不覆盖。
+ */
+import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { DesktopBridge } from '../../src/shared/ipc';
+
+declare global {
+  interface Window {
+    kanshan: DesktopBridge;
+  }
+}
+
+type WithPrefs = { getLastWebPreferences(): Electron.WebPreferences | null };
+
+const SHOTS = process.env.KANSHAN_SHOTS ?? join(tmpdir(), 'kanshan-shots');
+let app: ElectronApplication;
+
+async function windowByPath(name: string): Promise<Page> {
+  for (let i = 0; i < 100; i++) {
+    const w = app.windows().find((p) => p.url().includes(`${name}.html`));
+    if (w) return w;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`window ${name} not found`);
+}
+
+test.beforeAll(async () => {
+  app = await electron.launch({
+    args: [resolve('.'), '--no-sandbox'],
+    env: { ...process.env, KANSHAN_USER_DATA: mkdtempSync(join(tmpdir(), 'kanshan-e2e-')), KANSHAN_MOCK_SCENARIO: 'default' },
+  });
+});
+
+test.afterAll(async () => {
+  await app?.close();
+});
+
+test('桌宠窗口启动，安全边界生效', async () => {
+  const pet = await windowByPath('pet');
+  await expect(pet.getByTestId('pet')).toBeVisible();
+  const env = await pet.evaluate(() => ({ require: typeof (window as unknown as { require?: unknown }).require, process: typeof (window as unknown as { process?: unknown }).process, bridge: Object.keys(window.kanshan) }));
+  expect(env.require).toBe('undefined');
+  expect(env.process).toBe('undefined');
+  expect(env.bridge.sort()).toEqual(['api', 'app', 'game', 'memory', 'panel', 'pet', 'prefs', 'service', 'tasks']);
+  const prefs = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ ci: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.contextIsolation, ni: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.nodeIntegration, sb: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.sandbox })));
+  expect(prefs.every((p) => p.ci === true && p.ni === false && p.sb === true)).toBe(true);
+  await pet.screenshot({ path: join(SHOTS, '01-pet.png') });
+});
+
+test('随手问：流式回答 + 知乎来源 + 演示数据标签', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
+  const panel = await windowByPath('panel');
+  await panel.setViewportSize({ width: 420, height: 640 });
+  await panel.getByLabel('输入问题').fill('RAG 和微调有什么区别？');
+  await panel.getByRole('button', { name: '发送' }).click();
+  await expect(panel.getByText('知乎来源 · 3 条')).toBeVisible({ timeout: 15_000 });
+  await expect(panel.getByText('停止生成')).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '02-quickask-streaming.png') });
+  await expect(panel.getByText(/两者也可以结合使用/)).toBeVisible({ timeout: 20_000 });
+  await expect(panel.getByText('演示数据').first()).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '03-quickask-done.png') });
+});
+
+test('关闭面板不取消任务，重新打开按 task_id 恢复', async () => {
+  const pet = await windowByPath('pet');
+  let panel = await windowByPath('panel');
+  await panel.getByLabel('继续追问').fill('那什么时候该用 RAG？');
+  await panel.getByRole('button', { name: '发送' }).click();
+  await expect(panel.getByText('停止生成')).toBeVisible();
+  await panel.getByRole('button', { name: '关闭面板' }).click();
+  await expect.poll(() => app.windows().filter((p) => p.url().includes('panel.html')).length).toBe(0);
+  const statusWhileClosed = await pet.evaluate(async () => (await window.kanshan.tasks.list()).filter((t) => t.kind === 'ask').map((t) => t.status));
+  expect(statusWhileClosed).not.toContain('cancelled');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
+  panel = await windowByPath('panel');
+  await expect(panel.getByText('那什么时候该用 RAG？')).toBeVisible();
+  await expect.poll(async () => (await pet.evaluate(async () => (await window.kanshan.tasks.list()).filter((t) => t.kind === 'ask').every((t) => t.status === 'succeeded'))), { timeout: 20_000 }).toBe(true);
+});
+
+test('帮我拿主意：检索计划 → 证据先行 → 报告', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'decision' }));
+  const panel = await windowByPath('panel');
+  await panel.getByLabel('你的问题').fill('毕业后第一份工作，去大厂还是去创业公司？');
+  await panel.getByRole('button', { name: /看检索计划/ }).click();
+  await expect(panel.getByLabel('检索角度 1')).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '04-decision-plan.png') });
+  await panel.getByRole('button', { name: '开始分析' }).click();
+  await expect(panel.getByText(/知乎用户观点 · \d+ 条/)).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText('取消分析')).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '05-decision-evidence.png') });
+  await expect(panel.getByText('看山的整理')).toBeVisible({ timeout: 25_000 });
+  await panel.getByRole('button', { name: '查看来源 E1' }).first().click();
+  await expect(panel.getByRole('dialog', { name: '来源 E1' })).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '06-decision-report.png') });
+  await panel.keyboard.press('Escape');
+});
+
+test('今日看山报：列表、本地关键词筛选、详情', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
+  const panel = await windowByPath('panel');
+  await expect(panel.getByText(/止痛药/)).toBeVisible({ timeout: 10_000 });
+  await panel.getByRole('button', { name: '职场' }).click();
+  await panel.screenshot({ path: join(SHOTS, '07-brief.png') });
+  await panel.getByText(/大厂还是创业公司/).first().click();
+  await expect(panel.getByRole('button', { name: '30 秒看懂大家在聊什么' })).toBeVisible();
+});
+
+test('高赞猜猜猜：作答前 DOM 不含赞同数', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'high-vote' }));
+  const panel = await windowByPath('panel');
+  await expect(panel.getByRole('button', { name: '选择 A' })).toBeVisible({ timeout: 10_000 });
+  const html = await panel.content();
+  expect(html).not.toMatch(/赞同 \d/);
+  await panel.screenshot({ path: join(SHOTS, '08-highvote-question.png') });
+  await panel.getByRole('button', { name: '选择 A' }).click();
+  await expect(panel.getByText(/赞同 [\d.]+k?/).first()).toBeVisible();
+  await expect(panel.getByText(/高赞不等于正确/)).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '09-highvote-reveal.png') });
+});
+
+test('设置与看山记得', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
+  const panel = await windowByPath('panel');
+  await expect(panel.getByRole('switch', { name: '总在最前面' })).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '10-settings.png') });
+  await panel.getByRole('button', { name: '隐私与本地数据' }).click();
+  await expect(panel.getByText('看山不会', { exact: true })).toBeVisible();
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'memory' }));
+  await expect(panel.getByText(/看山记得|还没有记住什么|系统安全存储不可用/).first()).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '11-memory.png') });
+});
+
+test('桌宠菜单展开与关闭', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.panel.close());
+  const box = await pet.getByTestId('pet').boundingBox();
+  if (!box) throw new Error('no pet box');
+  await pet.mouse.click(box.x + box.width / 2, box.y + box.height * 0.6);
+  const menu = pet.getByRole('menu', { name: '看山快捷菜单' });
+  await expect(menu).toBeVisible();
+  await pet.screenshot({ path: join(SHOTS, '12-pet-menu.png') });
+  await pet.keyboard.press('Escape');
+  await expect(menu).toBeHidden();
+});

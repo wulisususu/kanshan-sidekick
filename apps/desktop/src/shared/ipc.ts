@@ -1,0 +1,237 @@
+/**
+ * Main ↔ Renderer 的唯一通信契约。Preload 只按本文件暴露具名方法，
+ * 不暴露 ipcRenderer 本身，也不提供任意通道调用（执行计划 F1-7）。
+ */
+import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest } from './api/types';
+import type { TaskView } from './task/model';
+import type { AnimationMode, Bubble, PanelRoute, ServiceStatus } from './pet/animation';
+import type { KanshanMemory, MemoryDraft, MemoryResult } from './memory';
+import type { PreparedText } from './text/limit';
+import type { Rect, Size } from './geometry/panel';
+
+export type ApiMode = 'mock' | 'http';
+
+export interface Prefs {
+  alwaysOnTop: boolean;
+  launchAtLogin: boolean;
+  animation: AnimationMode;
+  wander: boolean;
+  reminderBubbles: boolean;
+  quickAskShortcut: string | null;
+  selectionShortcutEnabled: boolean;
+  selectionShortcut: string;
+  demoMode: boolean;
+  topics: { followed: string[]; customKeywords: string[] };
+  petPosition: { displayId: number; rx: number; ry: number } | null;
+  panelSize: Size | null;
+  playedQuestionIds: string[];
+  highVoteBest: { bestStreak: number; answered: number; correct: number };
+  juggleBest: number;
+  laterCards: { title: string; url: string; savedAt: string }[];
+  briefSeenAt: string | null;
+}
+
+export const DEFAULT_PREFS: Prefs = {
+  alwaysOnTop: true,
+  launchAtLogin: false,
+  animation: 'normal',
+  wander: true,
+  reminderBubbles: true,
+  quickAskShortcut: 'CommandOrControl+Shift+K',
+  selectionShortcutEnabled: false,
+  selectionShortcut: 'CommandOrControl+Shift+J',
+  demoMode: false,
+  topics: { followed: [], customKeywords: [] },
+  petPosition: null,
+  panelSize: null,
+  playedQuestionIds: [],
+  highVoteBest: { bestStreak: 0, answered: 0, correct: 0 },
+  juggleBest: 0,
+  laterCards: [],
+  briefSeenAt: null,
+};
+
+export type PrefsPatch = Partial<Omit<Prefs, 'petPosition'>>;
+export type PrefsResult = { ok: true; prefs: Prefs } | { ok: false; prefs: Prefs; message: string };
+
+export interface AppInfo {
+  version: string;
+  platform: string;
+  apiMode: ApiMode;
+  apiBase: string | null;
+  mockScenario: string | null;
+  mockScenarios: string[];
+  assetsAvailable: boolean;
+  safeStorageAvailable: boolean;
+  /** 划词需要的模拟复制能力是否可用（INTERACTION_MAP 7.1）。 */
+  selectionCopySupported: boolean;
+  isDev: boolean;
+}
+
+export interface PetLayout {
+  width: number;
+  height: number;
+  /** 角色 160×160 方框在窗口内的左上角。 */
+  petX: number;
+  petY: number;
+  /** 菜单 / 预览卡展开的方向。 */
+  side: 'left' | 'right';
+  expanded: boolean;
+  /** 靠近工作区顶部时气泡放到角色下方。 */
+  bubbleBelow: boolean;
+}
+
+export interface PanelOpenRequest {
+  route: PanelRoute;
+  /** 拖放 / 划词确认后填入，不自动提交（A3）。 */
+  prefill?: PreparedText;
+  taskId?: string;
+  memoryId?: string;
+  /** 从看山报或高赞题带入决策台。 */
+  handoff?: { question: string; sourceContext: 'hot-topic' | 'high-vote'; questionId: string | null; url: string | null };
+}
+
+export type PetEvent =
+  | { type: 'bubble'; bubble: Bubble }
+  | { type: 'bubble-clear'; id: string }
+  | { type: 'selection-preview'; text: PreparedText }
+  | { type: 'selection-failed'; reason: 'empty' | 'unsupported' | 'permission' }
+  | { type: 'game'; active: boolean }
+  | { type: 'panel'; open: boolean }
+  | { type: 'celebrate' }
+  | { type: 'greet' }
+  | { type: 'memory-due'; memory: KanshanMemory };
+
+export interface JuggleResult {
+  best: number;
+  combo: number;
+  drops: number;
+}
+
+export interface LaterCard {
+  title: string;
+  url: string;
+}
+
+export interface DesktopBridge {
+  app: {
+    info(): Promise<AppInfo>;
+    quit(): Promise<void>;
+    openExternal(url: string): Promise<boolean>;
+    setMockScenario(name: string): Promise<void>;
+  };
+  prefs: {
+    get(): Promise<Prefs>;
+    set(patch: PrefsPatch): Promise<PrefsResult>;
+    onChange(cb: (prefs: Prefs) => void): () => void;
+    resetPetPosition(): Promise<void>;
+  };
+  api: {
+    brief(limit?: number): Promise<ApiResult<BriefData>>;
+    highVotePack(limit?: number): Promise<ApiResult<GamePack>>;
+    usage(): Promise<ApiResult<UsageData>>;
+    plan(req: PlanRequest): Promise<ApiResult<DecisionPlan>>;
+  };
+  tasks: {
+    ask(req: AskRequest): Promise<ApiResult<TaskView>>;
+    decide(req: DecisionRequest): Promise<ApiResult<TaskView>>;
+    deepen(taskId: string): Promise<ApiResult<TaskView>>;
+    /** 仅在用户点击“取消分析 / 停止生成”时调用。 */
+    cancel(taskId: string): Promise<ApiResult<TaskView>>;
+    list(): Promise<TaskView[]>;
+    resync(taskId: string): Promise<void>;
+    onUpdate(cb: (view: TaskView) => void): () => void;
+  };
+  service: {
+    status(): Promise<ServiceStatus>;
+    onStatus(cb: (s: ServiceStatus) => void): () => void;
+  };
+  pet: {
+    layout(): Promise<PetLayout>;
+    onLayout(cb: (l: PetLayout) => void): () => void;
+    setIgnoreMouse(ignore: boolean): void;
+    setExpanded(expanded: boolean): Promise<PetLayout>;
+    /** 菜单 / 预览卡打开时临时可聚焦（INTERACTION_MAP 5.1）。 */
+    setFocusable(focusable: boolean): Promise<void>;
+    dragBy(dx: number, dy: number): void;
+    dragEnd(): void;
+    openPanel(req: PanelOpenRequest): Promise<void>;
+    togglePanel(): Promise<boolean>;
+    contextMenu(): void;
+    onEvent(cb: (e: PetEvent) => void): () => void;
+    reportVisible(visible: boolean): void;
+  };
+  panel: {
+    onOpen(cb: (req: PanelOpenRequest) => void): () => void;
+    ready(): void;
+    close(): void;
+    startJuggle(): Promise<void>;
+  };
+  game: {
+    setIgnoreMouse(ignore: boolean): void;
+    end(result: JuggleResult): void;
+    laterCards(): Promise<LaterCard[]>;
+    saveLater(card: LaterCard): Promise<void>;
+    arena(): Promise<Rect>;
+    onPause(cb: () => void): () => void;
+  };
+  memory: {
+    list(): Promise<MemoryResult<KanshanMemory[]>>;
+    create(draft: MemoryDraft): Promise<MemoryResult<KanshanMemory>>;
+    update(id: string, patch: Partial<MemoryDraft> & { status?: KanshanMemory['status'] }): Promise<MemoryResult<KanshanMemory>>;
+    remove(id: string): Promise<MemoryResult<true>>;
+    clearAll(): Promise<MemoryResult<number>>;
+  };
+}
+
+/** 主进程注册的 invoke 通道（与 DesktopBridge 方法一一对应）。 */
+export const IPC = {
+  appInfo: 'app:info',
+  appQuit: 'app:quit',
+  appOpenExternal: 'app:open-external',
+  appSetMockScenario: 'app:set-mock-scenario',
+  prefsGet: 'prefs:get',
+  prefsSet: 'prefs:set',
+  prefsChanged: 'prefs:changed',
+  prefsResetPet: 'prefs:reset-pet',
+  apiBrief: 'api:brief',
+  apiPack: 'api:pack',
+  apiUsage: 'api:usage',
+  apiPlan: 'api:plan',
+  taskAsk: 'task:ask',
+  taskDecide: 'task:decide',
+  taskDeepen: 'task:deepen',
+  taskCancel: 'task:cancel',
+  taskList: 'task:list',
+  taskResync: 'task:resync',
+  taskUpdate: 'task:update',
+  serviceStatus: 'service:status',
+  serviceChanged: 'service:changed',
+  petLayout: 'pet:layout',
+  petLayoutChanged: 'pet:layout-changed',
+  petIgnoreMouse: 'pet:ignore-mouse',
+  petExpand: 'pet:expand',
+  petFocusable: 'pet:focusable',
+  petDragBy: 'pet:drag-by',
+  petDragEnd: 'pet:drag-end',
+  petOpenPanel: 'pet:open-panel',
+  petTogglePanel: 'pet:toggle-panel',
+  petContextMenu: 'pet:context-menu',
+  petEvent: 'pet:event',
+  petVisible: 'pet:visible',
+  panelOpen: 'panel:open',
+  panelReady: 'panel:ready',
+  panelClose: 'panel:close',
+  panelStartJuggle: 'panel:start-juggle',
+  gameIgnoreMouse: 'game:ignore-mouse',
+  gameEnd: 'game:end',
+  gameLaterCards: 'game:later-cards',
+  gameSaveLater: 'game:save-later',
+  gameArena: 'game:arena',
+  gamePause: 'game:pause',
+  memoryList: 'memory:list',
+  memoryCreate: 'memory:create',
+  memoryUpdate: 'memory:update',
+  memoryRemove: 'memory:remove',
+  memoryClear: 'memory:clear',
+} as const;

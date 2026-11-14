@@ -9,6 +9,8 @@
 - **产品需求与技术基线（给团队阅读）**：[V1.2 Markdown](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.md) · [V1.2 Word 归档版](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.docx)
 - **AI 前端执行任务单（给 Claude / Coding Agent 执行）**：[FRONTEND_EXECUTION_PLAN.md](docs/ai/FRONTEND_EXECUTION_PLAN.md)
 - **F0 设计稿（设计方向已批准）**：[设计稿 PDF（4 页 15 张画板）](docs/design/export/刘看山F0设计稿_全部15张画板.pdf) · [设计规范](docs/design/DESIGN_SPEC.md) · [交互说明](docs/design/INTERACTION_MAP.md) · [状态覆盖矩阵](docs/design/STATE_COVERAGE.md) · [决策记录](docs/design/F0_DECISIONS.md)。画板中的问题、答主、赞同数和摘录均为示意数据
+- **前后端统一接口规范**：[V1.0](docs/api/刘看山_统一接口规范_V1.0.md)
+- **桌面客户端（前端）**：[apps/desktop](apps/desktop/README.md) · [F1–F7 阶段报告](docs/frontend/reports/F1-F7_REPORT.md)
 - 历史版本：[V1.1 Word](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.1.docx) · [V1.0 Word](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.0.docx)
 - API 验证：[M0 验证报告](spike/M0_验证报告.md) · [Spike F 测试代码](spike/spike_f.py)
 
@@ -20,6 +22,7 @@
 
 - [x] M0 API 与风险验证
 - [x] F0 设计与交互蓝图（设计方向已批准；进入 F1 待队长最终确认）
+- [x] 前端 F1–F7（Mock 驱动，待验收；双平台真机与 F8 联调未开始）
 - [ ] M1 桌宠壳与后端骨架
 
 ## 说明

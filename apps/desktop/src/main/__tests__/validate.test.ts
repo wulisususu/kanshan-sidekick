@@ -1,0 +1,28 @@
+import { describe, expect, it } from 'vitest';
+import { decisionRequest, isZhihuUrl, panelOpen, prefsPatch } from '../validate';
+
+describe('IPC 入参校验', () => {
+  it('只允许知乎官方 https 链接', () => {
+    expect(isZhihuUrl('https://www.zhihu.com/question/1')).toBe(true);
+    expect(isZhihuUrl('https://zhuanlan.zhihu.com/p/1')).toBe(true);
+    expect(isZhihuUrl('http://www.zhihu.com/question/1')).toBe(false);
+    expect(isZhihuUrl('javascript:alert(1)')).toBe(false);
+    expect(isZhihuUrl('https://evil.com/?zhihu.com')).toBe(false);
+    expect(isZhihuUrl('https://zhihu.com.evil.com/')).toBe(false);
+  });
+  it('拒绝未知设置键和非法取值', () => {
+    expect(prefsPatch({ animation: 'normal' })).toEqual({ animation: 'normal' });
+    expect(prefsPatch({ petPosition: { displayId: 1 } })).toBeNull();
+    expect(prefsPatch({ animation: 'disco' })).toBeNull();
+  });
+  it('决策请求最多 3 个角度，sourceRef 只接受知乎链接', () => {
+    const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };
+    expect(decisionRequest(base)).not.toBeNull();
+    expect(decisionRequest({ ...base, angles: [1, 2, 3, 4].map((i) => ({ angleId: `${i}`, query: 'x' })) })).toBeNull();
+    expect(decisionRequest({ ...base, sourceRef: { url: 'https://evil.com' } })).toBeNull();
+  });
+  it('面板打开请求过滤未知路由', () => {
+    expect(panelOpen({ route: 'quick-ask' })).toEqual({ route: 'quick-ask' });
+    expect(panelOpen({ route: 'admin' })).toBeNull();
+  });
+});

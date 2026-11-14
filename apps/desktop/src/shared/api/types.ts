@@ -1,0 +1,327 @@
+/**
+ * 前后端契约类型。
+ * 依据：docs/api/刘看山_统一接口规范_V1.0.md（KANS-API-001）。
+ * 规范中未给出完整字段的对象（DecisionReport、SourceCard）按 V1.2 第 6.2、9 章暂定，
+ * 标注了「暂定」；openapi.yaml 到位后以其为准，不在组件内做临时字段兼容。
+ */
+
+export type DataMode = 'live' | 'cache' | 'mock';
+
+export interface ApiMeta {
+  requestId: string;
+  dataMode?: DataMode;
+  servedAt: string;
+}
+
+export interface ApiSuccess<T> {
+  data: T;
+  meta: ApiMeta & { dataMode: DataMode };
+}
+
+export type ApiErrorCode =
+  | 'VALIDATION_ERROR'
+  | 'AUTH_REQUIRED'
+  | 'FEATURE_DISABLED'
+  | 'TASK_NOT_FOUND'
+  | 'EVIDENCE_UNAVAILABLE'
+  | 'EVENT_CURSOR_EXPIRED'
+  | 'QUOTA_EXHAUSTED'
+  | 'RATE_LIMITED'
+  | 'UPSTREAM_UNAVAILABLE'
+  | 'BRIEF_UNAVAILABLE'
+  | 'INTERNAL_ERROR'
+  /** 仅客户端：请求未到达服务器（离线、DNS、连接被拒）。 */
+  | 'NETWORK_ERROR';
+
+export interface ApiErrorBody {
+  code: ApiErrorCode;
+  message: string;
+  retryable: boolean;
+  details?: { field: string; reason: string }[];
+  /** 仅客户端：429 时解析自 Retry-After，单位秒。 */
+  retryAfterSec?: number | null;
+}
+
+/** 统一的调用结果，避免在 IPC 边界上传递异常对象。 */
+export type ApiResult<T> =
+  | { ok: true; data: T; meta: ApiSuccess<T>['meta'] }
+  | { ok: false; error: ApiErrorBody; status: number | null };
+
+// ---------- API-01 / 02 / 03 ----------
+
+export type Platform = 'windows' | 'macos' | 'linux';
+
+export interface SessionRequest {
+  deviceId: string;
+  appVersion: string;
+  platform: Platform;
+  demoMode: boolean;
+}
+
+export interface FeatureFlags {
+  dailyBrief: boolean;
+  highVote: boolean;
+  quickAsk: boolean;
+  decision: boolean;
+  oauth: boolean;
+}
+
+export interface SessionData {
+  sessionToken: string;
+  expiresAt: string;
+  features: FeatureFlags;
+}
+
+export interface HealthData {
+  status: 'ok' | 'degraded';
+  version: string;
+  now: string;
+}
+
+export interface UsageResource {
+  key: string;
+  limit: number | null;
+  used: number | null;
+  remaining: number | null;
+  scope: 'global' | 'device';
+}
+
+export interface UsageData {
+  day: string;
+  timeZone: string;
+  resources: UsageResource[];
+  degraded: boolean;
+}
+
+// ---------- API-04 今日看山报 ----------
+
+export interface HotTopic {
+  rank: number;
+  questionId: string | null;
+  title: string;
+  url: string;
+  thumbnailUrl: string | null;
+  summary: string | null;
+  fetchedAt: string;
+}
+
+export interface BriefData {
+  items: HotTopic[];
+  total: number;
+  stale: boolean;
+  fetchedAt: string | null;
+}
+
+// ---------- API-05 高赞猜猜猜 ----------
+
+export type OptionId = 'A' | 'B';
+
+export interface GameOption {
+  optionId: OptionId;
+  answerId: string;
+  authorName: string | null;
+  authorHeadline: string | null;
+  excerpt: string;
+  sourceUrl: string;
+  voteUpCount: number;
+  createTime: string | null;
+}
+
+export interface GameQuestion {
+  id: string;
+  gameType: 'high-vote';
+  questionId: string;
+  stem: string;
+  options: [GameOption, GameOption];
+  correctOptionId: OptionId;
+  sourceRefs: string[];
+  qualityStatus: 'valid' | string;
+  capturedAt: string;
+}
+
+export interface GamePack {
+  packId: string | null;
+  generatedAt: string | null;
+  capturedAt: string | null;
+  questions: GameQuestion[];
+}
+
+// ---------- API-06 随手问 ----------
+
+export interface AskRequest {
+  question: string;
+  conversationId: string | null;
+  sourceContext: 'pet' | 'panel' | 'handoff';
+}
+
+export interface TaskCreated {
+  taskId: string;
+  conversationId?: string;
+  status: 'submitting';
+  kind?: TaskKind;
+  createdAt: string;
+}
+
+// ---------- API-07 / 08 / 09 决策台 ----------
+
+export type DecisionSourceContext = 'panel' | 'pet' | 'hot-topic' | 'high-vote';
+
+export interface SourceRef {
+  questionId?: string | null;
+  url?: string | null;
+}
+
+export interface PlanRequest {
+  question: string;
+  sourceContext: DecisionSourceContext;
+  sourceRef: SourceRef | null;
+}
+
+export interface SearchAngle {
+  angleId: string;
+  query: string;
+}
+
+export interface DecisionPlan {
+  planId: string;
+  question: string;
+  angles: SearchAngle[];
+  expiresAt: string;
+}
+
+export type DecisionDepth = 'compact' | 'full';
+
+export interface DecisionRequest {
+  question: string;
+  planId: string;
+  angles: SearchAngle[];
+  depth: DecisionDepth;
+  sourceContext: DecisionSourceContext;
+  sourceRef: SourceRef | null;
+  parentTaskId: string | null;
+}
+
+export interface FeaturedComment {
+  authorName: string | null;
+  content: string;
+  likeCount: number | null;
+}
+
+export interface ZhihuEvidence {
+  evidenceId: string;
+  sourceType: 'answer' | 'article' | string;
+  questionId: string | null;
+  answerId: string | null;
+  questionTitle: string | null;
+  url: string;
+  excerpt: string;
+  authorName: string | null;
+  authorHeadline: string | null;
+  authorBadgeText: string | null;
+  voteUpCount: number | null;
+  commentCount: number | null;
+  featuredComments: FeaturedComment[];
+  authorityLevel: string | null;
+  createTime: string | null;
+  editTime: string | null;
+  capturedAt: string;
+}
+
+/** 暂定（V1.2 §6.2）：每条观点绑定 evidenceIds。 */
+export interface Claim {
+  text: string;
+  evidenceIds: string[];
+  confidence: 'high' | 'medium' | 'low' | null;
+}
+
+/** 暂定（V1.2 §6.2 disagreements: topic + sides[]）。 */
+export interface Disagreement {
+  topic: string;
+  sides: { label: string; claim: Claim }[];
+}
+
+/** 暂定（V1.2 §9 DecisionReport）。 */
+export interface DecisionReport {
+  query: string;
+  summary: string;
+  consensus: Claim[];
+  disagreements: Disagreement[];
+  minorityViews: Claim[];
+  risks: Claim[];
+  applicability: Claim[];
+  limitations: string[];
+  depth: DecisionDepth;
+  evidenceRefs: string[];
+  createdAt: string;
+}
+
+/** 暂定：随手问来源卡，字段只来自知乎搜索结果。 */
+export interface SourceCard {
+  title: string;
+  url: string;
+  authorName: string | null;
+  voteUpCount: number | null;
+  excerpt: string | null;
+  capturedAt: string | null;
+}
+
+// ---------- API-10 / 11 / 12 任务 ----------
+
+export type TaskKind = 'ask' | 'decision';
+export type TaskStatus = 'submitting' | 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type AnswerProvider = 'zhihu-direct' | 'general-model' | null;
+export type AnswerStatus = 'running' | 'completed' | 'failed' | 'cancelled' | null;
+export type SourceStatus = 'pending' | 'available' | 'empty' | 'failed' | null;
+
+export interface TaskError {
+  code: ApiErrorCode | string;
+  message: string;
+  retryable: boolean;
+}
+
+export interface TaskSnapshot {
+  taskId: string;
+  kind: TaskKind;
+  status: TaskStatus;
+  stage: string | null;
+  createdAt: string;
+  updatedAt: string;
+  evidence: ZhihuEvidence[];
+  report: DecisionReport | null;
+  answer: string | null;
+  sources: SourceCard[];
+  answerProvider: AnswerProvider;
+  answerStatus: AnswerStatus;
+  sourceStatus: SourceStatus;
+  error: TaskError | null;
+}
+
+export type TaskEventType =
+  | 'task.status'
+  | 'decision.plan'
+  | 'search.progress'
+  | 'decision.evidence'
+  | 'analysis.stage'
+  | 'decision.report'
+  | 'ask.answer.delta'
+  | 'ask.sources'
+  | 'ask.meta'
+  | 'task.done'
+  | 'task.error';
+
+export interface TaskEventEnvelope<T = unknown> {
+  eventId: string;
+  taskId: string;
+  type: TaskEventType;
+  occurredAt: string;
+  data: T;
+}
+
+export interface CancelResult {
+  taskId: string;
+  status: TaskStatus;
+  updatedAt: string;
+}
+
+export const TERMINAL_STATUSES: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
+export const isTerminal = (s: TaskStatus): boolean => TERMINAL_STATUSES.includes(s);
