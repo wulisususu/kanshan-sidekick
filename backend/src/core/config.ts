@@ -81,6 +81,10 @@ export interface AppConfig {
     model: string;
     apiKey: Secret | null;
   };
+  /** 帮我拿主意：语义核对单次调用的超时（毫秒）。 */
+  decision: {
+    verifyTimeoutMs: number;
+  };
   /** 后台任务（只在 live 模式且已配置知乎时运行；测试环境默认关闭）。 */
   jobs: {
     enabled: boolean;
@@ -245,6 +249,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
       baseUrl: upstreamBase(env, 'DEEPSEEK_API_BASE', OFFICIAL_DEEPSEEK_BASE),
       model: str(env, 'DEEPSEEK_MODEL', 'deepseek-flash'),
       apiKey: secret(env, 'DEEPSEEK_API_KEY'),
+    },
+    decision: {
+      verifyTimeoutMs: int(env, 'DECISION_VERIFY_TIMEOUT_MS', 45_000, 1_000, 120_000),
     },
     jobs: {
       enabled: bool(env, 'BACKGROUND_JOBS', nodeEnv !== 'test'),

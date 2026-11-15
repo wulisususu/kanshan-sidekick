@@ -8,6 +8,7 @@
  *   KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
  *   ZHIHU_ACCESS_SECRET=<任意测试值> DEEPSEEK_API_KEY=<任意测试值> 启动后端。
  * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty|quota","hot":"ok|error|empty|quota","deepseekJson":"ok|invalid|error|balance"}
+ *       决策语义核对（系统提示词含“事实核对助手”）一律判为支持，只用于走通协议。
  *       quota = 返回 30001（模拟额度耗尽 / 频率限制；真实额度不应为测试而主动耗尽）
  *       deepseekJson：决策分析的 JSON 调用。invalid = 引用不存在的证据 E99（修复后仍不合格）；balance = 402 余额不足
  *       GET /__stats 查看各接口被调用次数。
@@ -103,6 +104,16 @@ function deepseekJson(messages) {
     return { angles: ['［测试替身］角度 经验', '［测试替身］角度 后悔', '［测试替身］角度 代价'] };
   }
   const user = messages.find((m) => m.role === 'user')?.content ?? '';
+  if (system.includes('事实核对助手')) {
+    // 语义核对：替身把每条观点都判为“支持”，并原样返回它引用的证据（只用于验证协议，不代表真实核对）。
+    let claims = [];
+    try {
+      claims = JSON.parse(user.split('<claims>\n')[1].split('\n</claims>')[0]);
+    } catch {
+      claims = [];
+    }
+    return { results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })) };
+  }
   let ids = [];
   try {
     ids = JSON.parse(user.split('<evidence>\n')[1].split('\n</evidence>')[0]).map((e) => e.id);

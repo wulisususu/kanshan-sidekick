@@ -1,5 +1,8 @@
 # API Contract Changelog
 
+## 2026-11-16 — V1.1（参赛功能完善）
+- 决策报告语义核对：`Claim.verification?: supported | uncertain`；`DecisionReport.verification?: { status: checked | unavailable, removed, uncertain }`。核对判定不支持的观点直接删除；缺失字段表示未核对（旧报告或核对未完成），前端不得显示为已核对。均为可选字段，向后兼容。
+
 ## 2026-11-14 — V1.0.1（队长批准，PR #2 评审）
 - `SessionRequest.platform` 增加 `linux`，仅用于开发与测试环境；桌面端在 Linux 开发机上发送 `linux`。
 - `POST /sessions` 的 `security` 改为可选 bearer：携带上一个会话 token 可续期并继承任务归属。旧 token 在新会话首次使用时才吊销，续期响应丢失可用旧 token 安全重试；无法续期返回 401（`details.reason=renewal_rejected`），不悄悄签发新归属。

@@ -501,6 +501,11 @@ export interface components {
             evidenceIds: string[];
             /** @enum {string|null} */
             confidence: "high" | "medium" | "low" | null;
+            /**
+             * @description V1.1 语义核对结果（可选）。supported = 核对模型确认所引用的回答支持该观点（evidenceIds 只保留支持它的那几条）； uncertain = 无法确认（证据不足、只部分相关，或共识只有不到 2 条支持）。核对判定“不支持”的观点会从报告中删除。 缺失表示没有经过核对（旧报告或核对未完成），不得显示为已核对。
+             * @enum {string}
+             */
+            verification?: "supported" | "uncertain";
         };
         DisagreementSide: {
             label: string;
@@ -523,6 +528,16 @@ export interface components {
             evidenceRefs: string[];
             /** Format: date-time */
             createdAt: string;
+            verification?: components["schemas"]["ReportVerification"];
+        };
+        /** @description V1.1 报告级语义核对状态（可选，缺失 = 未核对的旧报告）。checked：每条观点都对照其引用的回答核对过； unavailable：核对没有完成（模型不可用、额度不足、超时或输出不合格），观点仅按结构校验，不能当作已核对。 摘要是整体归纳，不逐句核对。 */
+        ReportVerification: {
+            /** @enum {string} */
+            status: "checked" | "unavailable";
+            /** @description 因所引用的回答不支持而删除的观点数 */
+            removed: number;
+            /** @description 标为 uncertain 的观点数 */
+            uncertain: number;
         };
         SourceCard: {
             title: string;

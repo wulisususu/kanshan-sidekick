@@ -232,6 +232,15 @@ export interface Claim {
   text: string;
   evidenceIds: string[];
   confidence: 'high' | 'medium' | 'low' | null;
+  /** V1.1 语义核对：supported = 引用的回答确认支持；uncertain = 无法确认。缺失 = 未核对。 */
+  verification?: 'supported' | 'uncertain';
+}
+
+/** V1.1 报告级核对状态；缺失 = 未核对的旧报告。 */
+export interface ReportVerification {
+  status: 'checked' | 'unavailable';
+  removed: number;
+  uncertain: number;
 }
 
 /** 暂定（V1.2 §6.2 disagreements: topic + sides[]）。 */
@@ -253,6 +262,7 @@ export interface DecisionReport {
   depth: DecisionDepth;
   evidenceRefs: string[];
   createdAt: string;
+  verification?: ReportVerification;
 }
 
 /** 暂定：随手问来源卡，字段只来自知乎搜索结果。 */

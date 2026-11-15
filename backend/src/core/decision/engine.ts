@@ -28,6 +28,7 @@ import { CachedZhihuSearch } from '../zhihu/search.js';
 import { EvidenceSet, reusableEvidence, type EvidenceEntry } from './evidence.js';
 import { DecisionPlanner, type PlanInput } from './planner.js';
 import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type ReportBody } from './report.js';
+import { applyVerdicts, collectClaims, parseVerdicts, verifyMessages } from './verify.js';
 
 /** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
 const SEARCH_COUNT = 10;
@@ -38,6 +39,9 @@ const SMALL_SAMPLE = 5;
 
 export const STAGE_COMPARE = '正在比较观点';
 export const STAGE_RISK = '正在整理风险与适用条件';
+export const STAGE_VERIFY = '正在逐条核对引用';
+/** 语义核对单次调用的最长等待（毫秒）；超时按“未完成核对”处理，报告照常返回。 */
+const VERIFY_TIMEOUT_MS = 45_000;
 
 type Logger = { warn(obj: object, msg: string): void };
 
@@ -51,6 +55,16 @@ export interface LiveDecisionOptions {
   log?: Logger;
   /** 搜索遇到 30001 后的重试等待（毫秒，测试可调小）。 */
   rateLimitRetryMs?: number;
+  /** 语义核对超时（毫秒，测试可调小）。 */
+  verifyTimeoutMs?: number;
+}
+
+type Verification = NonNullable<DecisionReport['verification']>;
+interface Verified {
+  body: ReportBody;
+  verification: Verification;
+  /** 核对没完成时的原因（写进局限，不含上游正文）。 */
+  failReason?: string;
 }
 
 interface AnalysisContext {
@@ -161,7 +175,43 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       throw new AppError('UPSTREAM_UNAVAILABLE', { message: '分析结果没有通过引用核对，已找到的回答保留着，可以稍后重新分析', retryable: true });
     }
     if (ctx.signal.aborted) return;
-    ctx.emit('decision.report', { report: this.report(question, depth, result.body, chosen, entries.length, meta) });
+    const verified = await this.verify(ctx, question, depth, result.body, chosen);
+    if (!verified) return; // 核对中被取消
+    ctx.emit('decision.report', { report: this.report(question, depth, verified, chosen, entries.length, meta) });
+  }
+
+  /**
+   * 语义核对（verify.ts）：再调一次模型逐条对照观点与引用的回答。任何失败都不让任务失败，
+   * 只把报告标为“未完成核对”（status=unavailable），观点保持结构校验后的样子。取消时返回 null。
+   */
+  private async verify(ctx: TaskContext<DecisionTaskInput>, question: string, depth: DecisionDepth, body: ReportBody, evidence: ZhihuEvidence[]): Promise<Verified | null> {
+    const refs = collectClaims(body);
+    if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0 } };
+    const unavailable = (reason: string): Verified => {
+      this.o.log?.warn({ taskId: ctx.taskId, reason }, 'decision verification unavailable');
+      return { body, verification: { status: 'unavailable', removed: 0, uncertain: 0 }, failReason: reason };
+    };
+    ctx.emit('analysis.stage', { stage: STAGE_VERIFY });
+    try {
+      this.o.quota.consume({ resource: 'generalModel' });
+    } catch (err) {
+      if (isQuota(err)) return unavailable('分析额度不足');
+      throw err;
+    }
+    const timeout = AbortSignal.timeout(this.o.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
+    let raw: string;
+    try {
+      raw = await this.o.model.chatJson({ messages: verifyMessages(question, refs, evidence, depth) }, AbortSignal.any([ctx.signal, timeout]));
+    } catch (err) {
+      if (ctx.signal.aborted) return null;
+      if (timeout.aborted) return unavailable('核对超时');
+      if (isQuota(err)) return unavailable('分析服务额度不足');
+      return unavailable('核对服务暂时不可用');
+    }
+    const verdicts = parseVerdicts(raw, refs);
+    if (!verdicts) return unavailable('核对结果格式不对');
+    const applied = applyVerdicts(body, refs, verdicts);
+    return { body: applied.body, verification: { status: 'checked', removed: applied.removed, uncertain: applied.uncertain } };
   }
 
   /** 调一次模型（每次扣 1 次 generalModel 额度）。取消时返回 null。 */
@@ -185,9 +235,12 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     }
   }
 
-  private report(question: string, depth: DecisionDepth, body: ReportBody, chosen: ZhihuEvidence[], total: number, meta: AnalysisContext): DecisionReport {
-    // 系统补充的局限只陈述事实（样本量、取样范围、失败的角度），放在模型写的局限之前。
+  private report(question: string, depth: DecisionDepth, verified: Verified, chosen: ZhihuEvidence[], total: number, meta: AnalysisContext): DecisionReport {
+    const { body, verification } = verified;
+    // 系统补充的局限只陈述事实（核对结果、样本量、取样范围、失败的角度），放在模型写的局限之前。
     const notes: string[] = [];
+    if (verification.status === 'unavailable') notes.push(`这次没能完成逐条核对（${verified.failReason ?? '核对未完成'}），观点只检查了引用格式，请对照来源自行判断。`);
+    else if (verification.removed > 0) notes.push(`逐条核对时删掉了 ${verification.removed} 条没有得到所引用回答支持的观点。`);
     if (meta.failedAngles > 0) notes.push(`有 ${meta.failedAngles} 个检索角度搜索失败（共 ${meta.totalAngles} 个），结果可能不全。`);
     if (total < SMALL_SAMPLE) notes.push(`只找到 ${total} 条相关回答，样本有限。`);
     // 只有证据集完整（没有角度失败）才能深入分析：证据不完整时深入分析接口返回 409，不能提示用户去点。
@@ -205,6 +258,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       depth,
       evidenceRefs: chosen.map((e) => e.evidenceId),
       createdAt: iso(this.o.clock.now()),
+      verification,
     };
   }
 }

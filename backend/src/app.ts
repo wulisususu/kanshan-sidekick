@@ -106,6 +106,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
             clock,
             search: new CachedZhihuSearch({ zhihu, quota, clock }, DECISION_SEARCH_TTL_MS),
             log: app.log.child({ module: 'decision' }),
+            verifyTimeoutMs: config.decision.verifyTimeoutMs,
           })
         : undefined),
   };

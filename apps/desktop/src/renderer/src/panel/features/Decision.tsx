@@ -3,7 +3,7 @@
  * 证据先行；关闭面板、隐藏窗口、断线都不取消任务；只有“取消分析”会。
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { Claim, DecisionPlan, DecisionSourceContext, SearchAngle, SourceRef } from '../../../../shared/api/types';
+import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef } from '../../../../shared/api/types';
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
 import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
@@ -222,7 +222,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
 function steps(t: TaskView, now: number): TimelineStep[] {
   const searching = t.searchProgress;
   const analyzingStarted = t.analyzingSince !== null || !!t.report;
-  const riskStage = !!t.stage && /风险|适用/.test(t.stage);
+  const verifyStage = !!t.stage && /核对/.test(t.stage);
+  const riskStage = !!t.stage && (/风险|适用/.test(t.stage) || verifyStage);
   const done = t.status === 'succeeded';
   const elapsed = t.analyzingSince ? `${Math.max(0, Math.round((now - t.analyzingSince) / 1000))} 秒` : undefined;
   return [
@@ -233,8 +234,21 @@ function steps(t: TaskView, now: number): TimelineStep[] {
       state: searching && searching.completed >= searching.total ? 'done' : searching || t.angles.length ? 'active' : 'todo',
     },
     { key: 'compare', label: '正在比较观点', state: done || riskStage ? 'done' : analyzingStarted ? 'active' : 'todo', note: !riskStage && !done ? elapsed : undefined },
-    { key: 'risk', label: '正在整理风险与适用条件', state: done ? 'done' : riskStage ? 'active' : 'todo', note: riskStage && !done ? elapsed : undefined },
+    { key: 'risk', label: '正在整理风险与适用条件', state: done || verifyStage ? 'done' : riskStage ? 'active' : 'todo', note: riskStage && !verifyStage && !done ? elapsed : undefined },
+    { key: 'verify', label: '逐条核对观点和引用的回答', state: done ? 'done' : verifyStage ? 'active' : 'todo', note: verifyStage && !done ? elapsed : undefined },
   ];
+}
+
+/** 报告级核对状态。缺失（旧报告）时不显示任何“已核对”字样。 */
+function VerificationNote({ v }: { v: DecisionReport['verification'] }) {
+  if (!v) return null;
+  if (v.status === 'unavailable') {
+    return <Banner tone="warn">这次没能完成逐条核对，下面的观点只检查了引用格式，请点证据编号对照原文判断。</Banner>;
+  }
+  const parts = ['每条观点都对照它引用的回答核对过（摘要是整体归纳，没有逐句核对）'];
+  if (v.removed > 0) parts.push(`删掉了 ${v.removed} 条没有得到支持的观点`);
+  if (v.uncertain > 0) parts.push(`${v.uncertain} 条标为“未能确认”`);
+  return <p className="t-meta">{parts.join('；')}。</p>;
 }
 
 function ClaimRow({ c, valid, onOpen }: { c: Claim; valid: (id: string) => boolean; onOpen: (id: string) => void }) {
@@ -246,6 +260,8 @@ function ClaimRow({ c, valid, onOpen }: { c: Claim; valid: (id: string) => boole
           <EvidenceRef key={id} id={id} valid={valid(id)} onOpen={onOpen} />
         ))}
         {c.confidence && <span className="t-meta">把握：{c.confidence === 'high' ? '较高' : c.confidence === 'medium' ? '中等' : '较低'}</span>}
+        {c.verification === 'supported' && <span className="verify verify--ok" title="核对模型确认所引用的回答支持这条观点">已核对</span>}
+        {c.verification === 'uncertain' && <span className="verify verify--warn" title="核对时没能确认引用的回答支持这条观点">未能确认</span>}
       </div>
     </div>
   );
@@ -431,6 +447,7 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
           <div className="card" style={{ background: 'var(--accent-soft)', borderColor: 'transparent' }}>
             <p style={{ margin: 0, fontSize: 14, lineHeight: '23px' }}>{t.report.summary}</p>
           </div>
+          <VerificationNote v={t.report.verification} />
           <Section title="大家基本同意" items={t.report.consensus} valid={valid} onOpen={setDrawer} />
           {t.report.disagreements.map((d, i) => (
             <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
