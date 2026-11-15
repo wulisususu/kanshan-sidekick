@@ -238,11 +238,11 @@ export function loadConfig(env: Env = process.env): AppConfig {
       },
     },
     zhihu: {
-      baseUrl: upstreamBase(env, 'ZHIHU_API_BASE', 'https://developer.zhihu.com'),
+      baseUrl: upstreamBase(env, 'ZHIHU_API_BASE', OFFICIAL_ZHIHU_BASE),
       accessSecret: secret(env, 'ZHIHU_ACCESS_SECRET'),
     },
     deepseek: {
-      baseUrl: upstreamBase(env, 'DEEPSEEK_API_BASE', 'https://api.deepseek.com'),
+      baseUrl: upstreamBase(env, 'DEEPSEEK_API_BASE', OFFICIAL_DEEPSEEK_BASE),
       model: str(env, 'DEEPSEEK_MODEL', 'deepseek-flash'),
       apiKey: secret(env, 'DEEPSEEK_API_KEY'),
     },
@@ -257,7 +257,32 @@ export function loadConfig(env: Env = process.env): AppConfig {
   if (config.env === 'production' && config.mode === 'mock') {
     throw new ConfigError('生产环境不能以 KANSHAN_MODE=mock 启动：演示数据不能伪装成真实服务');
   }
+  if (config.env === 'production') {
+    // 本机 http 只给测试替身用；替身数据一旦进了生产库，就会以 live / cache 的名义返回给用户。
+    for (const [key, base] of [['ZHIHU_API_BASE', config.zhihu.baseUrl], ['DEEPSEEK_API_BASE', config.deepseek.baseUrl]] as const) {
+      if (!base.startsWith('https://')) throw new ConfigError(`生产环境的 ${key} 必须使用 https：本机 http 地址只用于开发和测试替身`);
+    }
+  }
   return config;
+}
+
+export const OFFICIAL_ZHIHU_BASE = 'https://developer.zhihu.com';
+export const OFFICIAL_DEEPSEEK_BASE = 'https://api.deepseek.com';
+
+/**
+ * live 模式下能力不完整时的启动提示（只说缺什么、影响什么，不含密钥值）。mock 模式返回空数组。
+ */
+export function liveWarnings(c: AppConfig): string[] {
+  if (c.mode !== 'live') return [];
+  const out: string[] = [];
+  if (!c.zhihu.accessSecret) {
+    out.push('未配置 ZHIHU_ACCESS_SECRET：今日看山报只能返回 24 小时内的旧缓存，高赞题包不会刷新，随手问关闭（FEATURE_DISABLED）');
+  }
+  if (!c.deepseek.apiKey) out.push('未配置 DEEPSEEK_API_KEY：随手问在知乎直答不可用时没有降级回答（只展示来源卡）');
+  if (c.zhihu.baseUrl !== OFFICIAL_ZHIHU_BASE) out.push('ZHIHU_API_BASE 不是知乎开放平台官方地址：返回的数据只能用于开发联调');
+  if (c.deepseek.baseUrl !== OFFICIAL_DEEPSEEK_BASE) out.push('DEEPSEEK_API_BASE 不是 DeepSeek 官方地址：只能用于开发联调');
+  if (!c.jobs.enabled) out.push('BACKGROUND_JOBS 已关闭：高赞题包不会自动刷新，额度不会与官方校准');
+  return out;
 }
 
 /** 启动时加载 backend/.env（存在才加载，已有环境变量优先）。 */

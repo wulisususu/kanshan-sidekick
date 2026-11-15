@@ -1,5 +1,5 @@
 /** 生产 / 开发入口：检查 Node 版本 → 读取配置 → 组装应用 → 监听端口；收到 SIGINT/SIGTERM 时优雅关闭。 */
-import { assertNodeVersion, ConfigError, describeConfig, loadConfig, loadDotEnv } from './core/config.js';
+import { assertNodeVersion, ConfigError, describeConfig, liveWarnings, loadConfig, loadDotEnv } from './core/config.js';
 
 async function main(): Promise<void> {
   let config;
@@ -19,6 +19,7 @@ async function main(): Promise<void> {
   const app = await buildApp({ config });
   app.log.info(describeConfig(config), 'config loaded');
   if (config.mode === 'mock') app.log.warn('KANSHAN_MODE=mock：所有业务数据均为演示数据（dataMode=mock）');
+  for (const warning of liveWarnings(config)) app.log.warn(warning);
 
   const shutdown = async (signal: string) => {
     app.log.info({ signal }, 'shutting down');
