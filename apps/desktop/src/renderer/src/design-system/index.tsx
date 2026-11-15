@@ -233,11 +233,11 @@ export function ProgressTimeline({ steps }: { steps: TimelineStep[] }) {
  * 面板页面骨架：标题栏 56 高（返回 · 标题 · 数据标签 · 关闭）+ 滚动内容 + 可选底栏。
  * enter：页面进入方向（前进从右、返回从左）；切换同一功能内的子视图时，调用方给 PanelPage 换 key 并传方向。
  */
-export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef, enter }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement>; enter?: 'forward' | 'back' }) {
+export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef, enter }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement>; enter?: PageEnter }) {
   const routeDir = usePageDirection();
   const dir = enter ?? routeDir;
   return (
-    <section className={dir === 'back' ? 'page page--back' : 'page'} aria-label={title}>
+    <section className={`page page--${dir}`} aria-label={title}>
       <header className="page__header">
         <HeaderSnow />
         {onBack && (
@@ -258,5 +258,7 @@ export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyR
 }
 
 /** 面板路由的进入方向：PanelApp 根据导航历史判断是前进还是返回。 */
-export const PageDirection = createContext<'forward' | 'back'>('forward');
+/** forward / back：面板内前进、返回；from-left / from-right：面板刚出现，从桌宠所在一侧长出来。 */
+export type PageEnter = 'forward' | 'back' | 'from-left' | 'from-right';
+export const PageDirection = createContext<PageEnter>('forward');
 export const usePageDirection = () => useContext(PageDirection);

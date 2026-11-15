@@ -2,9 +2,7 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 .page {
   position: relative; height: 100%; display: flex; flex-direction: column; background: var(--surface-page);
   border-radius: var(--r-panel); border: 1px solid var(--line); overflow: hidden;
-  animation: panel-in var(--t-panel);
 }
-@keyframes panel-in { from { opacity: 0; transform: translateX(12px); } to { opacity: 1; transform: none; } }
 .page__header {
   position: relative; display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 12px 0 16px; border-bottom: 1px solid var(--header-line);
   flex-shrink: 0; -webkit-app-region: drag; background: var(--surface-header); color: var(--header-ink); overflow: hidden;
