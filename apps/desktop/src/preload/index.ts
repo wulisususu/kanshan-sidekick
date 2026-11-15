@@ -39,6 +39,7 @@ const bridge: DesktopBridge = {
     cancel: (taskId) => invoke(IPC.taskCancel, taskId),
     list: () => invoke(IPC.taskList),
     resync: (taskId) => invoke(IPC.taskResync, taskId),
+    forgetLocal: () => invoke(IPC.taskForgetLocal),
     onUpdate: (cb) => listen(IPC.taskUpdate, cb),
   },
   service: {

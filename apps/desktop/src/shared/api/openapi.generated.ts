@@ -563,6 +563,8 @@ export interface components {
             retryable: boolean;
         };
         TaskSnapshot: {
+            /** @description V1.1：这份快照已经包含到哪个事件（格式同 SSE 的 id，taskId:seq；还没有事件时为 null）。 客户端用快照恢复状态后应以它作为 Last-Event-ID 续订，避免重复追加已在快照里的回答正文。缺失表示旧服务。 */
+            lastEventId?: string | null;
             /** @description V1.1，只有决策任务有：每个检索角度都搜索成功（空结果也算）时为 true，有角度失败或检索中途停止为 false。 缺失表示未知（旧服务或非决策任务），不能当作 true。深入分析能否复用仍以服务端 409 为准。 */
             evidenceComplete?: boolean;
             taskId: string;

@@ -247,7 +247,8 @@ function Shortcuts({ prefs, apply, error, onBack, close, selectionSupported }: {
 function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: (p: Partial<Prefs>) => Promise<boolean>; onBack: () => void; close: () => void; toast: PageProps['toast'] }) {
   const [drawer, setDrawer] = useState(false);
   const [memCount, setMemCount] = useState<number | null>(null);
-  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false });
+  const info = usePanel((s) => s.info);
+  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false, resume: false });
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     void bridge.memory.list().then((r) => setMemCount(r.ok ? r.data.length : null));
@@ -265,6 +266,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
     if (sel.topics) patch.topics = { followed: [], customKeywords: [] };
     if (sel.later) patch.laterCards = [];
     if (Object.keys(patch).length) await apply(patch);
+    if (sel.resume) await bridge.tasks.forgetLocal();
     if (sel.games) {
       try {
         localStorage.removeItem('kanshan.highvote.pack');
@@ -273,7 +275,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       }
     }
     setDrawer(false);
-    setSel({ memory: false, games: false, topics: false, later: false });
+    setSel({ memory: false, games: false, topics: false, later: false, resume: false });
     toast(`已清除 ${n} 项`);
   };
 
@@ -286,7 +288,10 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       <p className="set-row__title" style={{ fontWeight: 700 }}>会发送到看山服务器的</p>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>只留在这台电脑上的</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、游戏记录、关注主题、窗口位置和设置。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
+      {info?.safeStorageAvailable === false && (
+        <Banner tone="warn">系统安全存储不可用：看山记得不能使用，关闭应用后进行中的任务也无法在下次启动时恢复。看山不会改用明文保存这些内容。</Banner>
+      )}
       <div>
         <Button onClick={() => setDrawer(true)}>清除本地记录…</Button>
       </div>
@@ -302,6 +307,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
                   ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”'],
                   ['topics', '关注主题和看山报偏好', ''],
                   ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
+                  ['resume', '重启后恢复任务用的记录', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务，不影响服务端'],
                 ] as [keyof typeof sel, string, string][]
               ).map(([k, label, hint]) => (
                 <label key={k} className="ck">

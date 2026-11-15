@@ -16,6 +16,7 @@ import { HttpApiClient } from './api/http-client';
 import { MockApiClient } from './api/mock-client';
 import { ServiceMonitor } from './api/service-monitor';
 import { TaskRuntime } from './api/task-runtime';
+import { SessionStore, type SessionState } from './store/session-store';
 import { MemoryStore } from './store/memory';
 import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
@@ -38,6 +39,23 @@ let prefs: PrefsStore;
 let windows: WindowManager;
 let memory: MemoryStore;
 let runtime: TaskRuntime;
+/** 跨重启恢复：加密保存会话 token 与进行中任务（只在连接真实后端时使用）。 */
+let sessionStore: SessionStore | null = null;
+let sessionState: SessionState = { token: null, tasks: [] };
+let persistTimer: NodeJS.Timeout | null = null;
+
+/** 保存会话与进行中任务（防抖；退出时立即保存）。安全存储不可用时 SessionStore 什么都不写。 */
+function persistSession(immediate = false): void {
+  if (!sessionStore || !runtime) return;
+  const write = () => {
+    persistTimer = null;
+    sessionState = { ...sessionState, tasks: runtime.persistable() };
+    sessionStore?.save(sessionState);
+  };
+  if (persistTimer) clearTimeout(persistTimer);
+  if (immediate) write();
+  else persistTimer = setTimeout(write, 800);
+}
 let service: ServiceMonitor;
 let tray: Tray | null = null;
 let httpClient: ApiClient | null = null;
@@ -232,6 +250,11 @@ function registerIpc(): void {
     return service.observe(await runtime.cancel(taskId));
   });
   h(IPC.taskList, () => runtime.list());
+  h(IPC.taskForgetLocal, () => {
+    // 用户清除本地记录：删掉加密保存的会话凭证与进行中任务记录；当前运行中的订阅不受影响，之后也不再保存旧 token。
+    sessionState = { token: null, tasks: [] };
+    sessionStore?.clear();
+  });
   h(IPC.taskResync, (_e, taskId: unknown) => (v.isTaskId(taskId) ? runtime.resync(taskId) : undefined));
 
   h(IPC.serviceStatus, () => service.current);
@@ -326,10 +349,23 @@ app.whenReady().then(() => {
   });
   mockClient = new MockApiClient({ scenario: () => mockScenario });
   if (envMode === 'http' && API_BASE) {
+    sessionStore = new SessionStore(userData, {
+      available: cipherAvailable,
+      encrypt: (s) => safeStorage.encryptString(s),
+      decrypt: (b) => safeStorage.decryptString(b),
+    });
+    const loaded = sessionStore.load();
+    if (loaded.ok) sessionState = loaded.state;
+    else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
     httpClient = new HttpApiClient({
       baseUrl: API_BASE,
       fetch: (input, init) => net.fetch(input, init),
       sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false }),
+      initialToken: sessionState.token,
+      onToken: (token) => {
+        sessionState = { ...sessionState, token };
+        persistSession(true);
+      },
     });
   }
 
@@ -354,9 +390,14 @@ app.whenReady().then(() => {
   service = new ServiceMonitor((s: ServiceStatus) => windows.broadcast(IPC.serviceChanged, s));
   runtime = new TaskRuntime({
     client,
-    onUpdate: (view) => windows.broadcast(IPC.taskUpdate, view),
+    onUpdate: (view) => {
+      windows.broadcast(IPC.taskUpdate, view);
+      persistSession();
+    },
     onFinished: onTaskFinished,
   });
+  // 恢复上次退出时还在进行的真实任务（演示模式不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
+  if (httpClient && !prefs.get().demoMode && sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
   prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
   registerIpc();
@@ -401,5 +442,6 @@ app.on('window-all-closed', () => {
 });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  persistSession(true);
   runtime?.dispose();
 });

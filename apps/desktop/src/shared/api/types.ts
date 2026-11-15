@@ -308,6 +308,8 @@ export interface TaskSnapshot {
   error: TaskError | null;
   /** V1.1 决策任务：证据集是否完整；缺失 = 未知（不能当 true）。 */
   evidenceComplete?: boolean;
+  /** V1.1 快照已包含到哪个事件（taskId:seq）；用它续订 SSE 不会重复。缺失 = 旧服务。 */
+  lastEventId?: string | null;
 }
 
 export type TaskEventType =

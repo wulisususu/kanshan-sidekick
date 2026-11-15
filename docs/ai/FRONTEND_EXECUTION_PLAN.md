@@ -611,6 +611,7 @@ P2/P3 暂不实现：创作者伙伴、语音、知识库、复杂专注系统�
 - 系统安全存储不可用（含 Linux `basic_text`）时**不得写明文**，也不静默降级：明确告诉用户“这台设备无法在重启后恢复进行中的任务”，任务只在本次运行期间有效。
 - 任务超过服务端保留期（`404 TASK_NOT_FOUND` 或游标过期且快照也取不到）时，准确显示“结果未知”，不能显示为失败或成功，也不能自动重新提交扣额度。
 - 测试至少覆盖：正常重启恢复、续期被拒、安全存储不可用、超过保留期四种情况。
+- **实现状态（2026-11-16，`codex/competition-development-plan`）**：`main/store/session-store.ts`（safeStorage 加密、原子写入、损坏即丢弃、不可用时不写）+ `HttpApiClient` 的 `initialToken` / `onToken` + `TaskRuntime.restore()`（先快照，再从快照的 `lastEventId` 续订，契约 V1.1）。只保存未结束的真实任务；404 → 结果未知；网络不通 → 连接已断、可重试；从不自动重新提交。设置 › 隐私可清除这份记录，安全存储不可用时页面给出提示。测试：`src/main/__tests__/task-restore.test.ts`（9 条）。Linux / Xvfb 上 safeStorage 为 `basic_text`，实测不写文件、重启后不恢复；**Windows 上真实重启恢复尚待真机验证**。
 
 ## 双平台验收
 

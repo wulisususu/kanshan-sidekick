@@ -159,6 +159,8 @@ export interface DesktopBridge {
     cancel(taskId: string): Promise<ApiResult<TaskView>>;
     list(): Promise<TaskView[]>;
     resync(taskId: string): Promise<void>;
+    /** 清除跨重启恢复用的本机记录（加密保存的会话凭证与进行中任务），不影响服务端任务。 */
+    forgetLocal(): Promise<void>;
     onUpdate(cb: (view: TaskView) => void): () => void;
   };
   service: {
@@ -227,6 +229,7 @@ export const IPC = {
   taskCancel: 'task:cancel',
   taskList: 'task:list',
   taskResync: 'task:resync',
+  taskForgetLocal: 'task:forget-local',
   taskUpdate: 'task:update',
   serviceStatus: 'service:status',
   serviceChanged: 'service:changed',

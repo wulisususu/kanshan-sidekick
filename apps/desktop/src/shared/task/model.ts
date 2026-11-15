@@ -235,6 +235,8 @@ export function applySnapshot(view: TaskView, snap: TaskSnapshot, now: number): 
     sourceStatus: snap.sourceStatus ?? view.sourceStatus,
     error: snap.error ?? null,
     evidenceComplete: typeof snap.evidenceComplete === 'boolean' ? snap.evidenceComplete : view.evidenceComplete,
+    // 快照已包含到这个事件：之后从这里续订，不会把快照里已有的回答正文再追加一遍。
+    lastEventId: typeof snap.lastEventId === 'string' ? snap.lastEventId : view.lastEventId,
     notFound: false,
     lastDataAt: now,
   };

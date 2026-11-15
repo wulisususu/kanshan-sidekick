@@ -32,6 +32,10 @@ export interface HttpClientOptions {
   baseUrl: string;
   fetch: FetchLike;
   sessionRequest: () => SessionRequest;
+  /** 上次运行保存的会话 token（加密存储读出）：首次领取会话时用它续期，继承重启前任务的归属。 */
+  initialToken?: string | null;
+  /** 会话 token 变化时通知（领到新 token / 续期被拒后清空），由主进程加密保存；token 不经 IPC。 */
+  onToken?: (token: string | null) => void;
 }
 
 export class HttpApiClient implements ApiClient {
@@ -41,7 +45,9 @@ export class HttpApiClient implements ApiClient {
   private lastToken: string | null = null;
   private pendingSession: Promise<ApiResult<SessionData>> | null = null;
 
-  constructor(private readonly opts: HttpClientOptions) {}
+  constructor(private readonly opts: HttpClientOptions) {
+    this.lastToken = opts.initialToken ?? null;
+  }
 
   private url(path: string): string {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}/api/v1${path}`;
@@ -59,7 +65,10 @@ export class HttpApiClient implements ApiClient {
     const r = await this.pendingSession;
     if (r.ok) {
       this.session = r.data;
-      this.lastToken = r.data.sessionToken;
+      if (this.lastToken !== r.data.sessionToken) {
+        this.lastToken = r.data.sessionToken;
+        this.opts.onToken?.(r.data.sessionToken);
+      }
     }
     return r;
   }
@@ -74,6 +83,7 @@ export class HttpApiClient implements ApiClient {
     const r = await this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false, false, previous);
     if (!r.ok && previous && r.error.code === 'AUTH_REQUIRED') {
       this.lastToken = null;
+      this.opts.onToken?.(null);
       return this.raw<SessionData>('POST', '/sessions', this.opts.sessionRequest(), false);
     }
     return r;

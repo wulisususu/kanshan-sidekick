@@ -222,7 +222,9 @@ export class TaskRuntime {
   snapshot(taskId: string, ownerKey: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
     const row = this.owned(taskId, ownerKey);
     const snap = JSON.parse(row.snapshot_json) as TaskSnapshot;
-    return { snapshot: row.kind === 'decision' ? { ...snap, evidenceComplete: row.evidence_complete === 1 } : snap, dataMode: row.data_mode };
+    // 快照与 last_seq 在同一事务里更新：lastEventId 指出这份快照已包含到哪个事件，客户端从这里续订不会重复。
+    const withCursor = { ...snap, lastEventId: row.last_seq > 0 ? `${row.task_id}:${row.last_seq}` : null };
+    return { snapshot: row.kind === 'decision' ? { ...withCursor, evidenceComplete: row.evidence_complete === 1 } : withCursor, dataMode: row.data_mode };
   }
 
   /** 用户主动取消（API-12）：幂等；已结束的任务保持原状态。 */

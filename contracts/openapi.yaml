@@ -1174,6 +1174,11 @@ components:
       type: object
       required: [taskId, kind, status, stage, createdAt, updatedAt, evidence, report, answer, sources, answerProvider, answerStatus, sourceStatus, error]
       properties:
+        lastEventId:
+          type: [string, 'null']
+          description: >-
+            V1.1：这份快照已经包含到哪个事件（格式同 SSE 的 id，taskId:seq；还没有事件时为 null）。
+            客户端用快照恢复状态后应以它作为 Last-Event-ID 续订，避免重复追加已在快照里的回答正文。缺失表示旧服务。
         evidenceComplete:
           type: boolean
           description: >-
