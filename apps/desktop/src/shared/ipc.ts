@@ -94,6 +94,8 @@ export interface PanelOpenRequest {
   memoryId?: string;
   /** 从看山报或高赞题带入决策台。 */
   handoff?: { question: string; sourceContext: 'hot-topic' | 'high-vote'; questionId: string | null; url: string | null };
+  /** 只由主进程填写：面板刚出现时桌宠在面板的哪一侧，页面从这一侧“长出来”。渲染进程发来的值会被校验丢弃。 */
+  enterFrom?: 'left' | 'right';
 }
 
 export type PetEvent =
@@ -106,6 +108,12 @@ export type PetEvent =
   | { type: 'celebrate' }
   | { type: 'greet' }
   | { type: 'memory-due'; memory: KanshanMemory };
+
+/**
+ * 桌宠窗口坐标系里的光标位置。inside=false 表示光标离开了桌宠窗口。
+ * reset=true：颠球结束等场景下主进程已把窗口重置为鼠标穿透，渲染进程据此同步自己的状态再重新判断热区。
+ */
+export type PetPointer = { inside: true; x: number; y: number; reset?: boolean } | { inside: false; reset?: boolean };
 
 export interface JuggleResult {
   best: number;
@@ -162,8 +170,12 @@ export interface DesktopBridge {
     dragEnd(): void;
     openPanel(req: PanelOpenRequest): Promise<void>;
     togglePanel(): Promise<boolean>;
+    /** 菜单打开时预先在后台创建面板窗口（不显示），选中菜单项后立即出现；没选就自动销毁。 */
+    prewarmPanel(): void;
     contextMenu(): void;
     onEvent(cb: (e: PetEvent) => void): () => void;
+    /** 主进程按光标位置推送的指针状态（不依赖系统转发的鼠标移动，见 main/pet-pointer.ts）。 */
+    onPointer(cb: (p: PetPointer) => void): () => void;
     reportVisible(visible: boolean): void;
   };
   panel: {
@@ -215,6 +227,8 @@ export const IPC = {
   petLayout: 'pet:layout',
   petLayoutChanged: 'pet:layout-changed',
   petIgnoreMouse: 'pet:ignore-mouse',
+  petPointer: 'pet:pointer',
+  petPrewarmPanel: 'pet:prewarm-panel',
   petExpand: 'pet:expand',
   petFocusable: 'pet:focusable',
   petDragBy: 'pet:drag-by',

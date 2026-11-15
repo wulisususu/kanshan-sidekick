@@ -244,6 +244,7 @@ function registerIpc(): void {
     if (req) windows.openPanel(req);
   });
   h(IPC.petTogglePanel, () => windows.togglePanel());
+  ipcMain.on(IPC.petPrewarmPanel, () => windows.prewarmPanel());
   ipcMain.on(IPC.petIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));
   ipcMain.on(IPC.petDragBy, (_e, dx: unknown, dy: unknown) => windows.dragBy(Number(dx), Number(dy)));
   ipcMain.on(IPC.petDragEnd, () => windows.dragEnd());

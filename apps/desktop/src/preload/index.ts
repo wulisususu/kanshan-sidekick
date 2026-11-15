@@ -55,8 +55,10 @@ const bridge: DesktopBridge = {
     dragEnd: () => ipcRenderer.send(IPC.petDragEnd),
     openPanel: (req) => invoke(IPC.petOpenPanel, req),
     togglePanel: () => invoke(IPC.petTogglePanel),
+    prewarmPanel: () => ipcRenderer.send(IPC.petPrewarmPanel),
     contextMenu: () => ipcRenderer.send(IPC.petContextMenu),
     onEvent: (cb) => listen(IPC.petEvent, cb),
+    onPointer: (cb) => listen(IPC.petPointer, cb),
     reportVisible: (visible) => ipcRenderer.send(IPC.petVisible, visible),
   },
   panel: {

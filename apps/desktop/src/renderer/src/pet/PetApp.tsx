@@ -150,6 +150,10 @@ export function PetApp() {
         break;
       case 'game':
         setGameActive(e.active);
+        // 颠球开始 / 结束都清掉进行中的按下和热区计时器，避免旧状态把桌宠卡在穿透或拖动里。
+        // cancelDrag / clearPointerTimers 只读写 ref，首帧闭包里的版本一直有效。
+        cancelDrag();
+        clearPointerTimers();
         break;
       case 'panel':
         setPanelOpen(e.open);
@@ -255,11 +259,30 @@ export function PetApp() {
     [bodyHit],
   );
 
+  /** 中断进行中的按下 / 拖动（指针被取消、捕获丢失、颠球开始或结束）：拖过就按松手吸附处理，没拖过不算单击。 */
+  const cancelDrag = useCallback(() => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.moved) {
+      setDragging(false);
+      bridge.pet.dragEnd();
+    }
+  }, []);
+
+  const clearPointerTimers = useCallback(() => {
+    if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
+    leaveTimer.current = null;
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }, []);
+
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
+    const onMove = (e: MouseEvent) => evaluate(e.clientX, e.clientY);
+    // 热区判断：系统转发的 mousemove 和主进程推送的光标位置（bridge.pet.onPointer）都走这里。
+    const evaluate = (clientX: number, clientY: number) => {
       lastMove.current = Date.now();
       if (drag.current) return;
-      const over = overInteractive(e.clientX, e.clientY);
+      const over = overInteractive(clientX, clientY);
       if (over) {
         if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
         leaveTimer.current = null;
@@ -270,7 +293,7 @@ export function PetApp() {
           setIgnore(true);
         }, LEAVE_DELAY_MS);
       }
-      const onBody = bodyHit(e.clientX, e.clientY);
+      const onBody = bodyHit(clientX, clientY);
       document.body.style.cursor = onBody ? 'pointer' : 'default';
       if (onBody && !hoverTimer.current) {
         hoverTimer.current = window.setTimeout(() => {
@@ -284,6 +307,20 @@ export function PetApp() {
       }
     };
     const onLeave = () => setIgnore(true);
+    const offPointer = bridge.pet.onPointer((p) => {
+      if (p.reset) {
+        // 主进程刚把窗口重置为穿透：同步本地状态，丢掉覆盖窗口出现前留下的按下 / 计时器，再按当前光标重新判断。
+        ignoring.current = true;
+        cancelDrag();
+        clearPointerTimers();
+      }
+      if (p.inside) evaluate(p.x, p.y);
+      else if (!drag.current) {
+        if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
+        leaveTimer.current = null;
+        setIgnore(true);
+      }
+    });
     // 兜底：任何情况下都不能让鼠标被透明窗口卡住
     const fallback = window.setInterval(() => {
       if (!ignoring.current && !drag.current && !menuOpen && !preview && Date.now() - lastMove.current > FALLBACK_MS) setIgnore(true);
@@ -294,12 +331,15 @@ export function PetApp() {
       window.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseleave', onLeave);
       window.clearInterval(fallback);
+      offPointer();
     };
-  }, [overInteractive, bodyHit, setIgnore, anim.action, service, menuOpen, preview]);
+  }, [overInteractive, bodyHit, setIgnore, anim.action, service, menuOpen, preview, cancelDrag, clearPointerTimers]);
 
   // ---------- 菜单 ----------
   const openMenu = useCallback(async () => {
     setLastInteraction(Date.now());
+    // 用户多半马上会选一项：先在后台把面板窗口建好，选中后立即出现（菜单到面板不再等窗口创建）。
+    bridge.pet.prewarmPanel();
     await bridge.pet.setExpanded(true);
     await bridge.pet.setFocusable(true);
     setMenuOpen(true);
@@ -343,6 +383,7 @@ export function PetApp() {
   // ---------- 预览卡 ----------
   const openPreview = useCallback(async (text: PreparedText) => {
     setLastInteraction(Date.now());
+    bridge.pet.prewarmPanel();
     await bridge.pet.setExpanded(true);
     await bridge.pet.setFocusable(true);
     setPreview(text);
@@ -404,9 +445,9 @@ export function PetApp() {
       bridge.pet.dragEnd();
       return;
     }
-    // 单击：菜单已开则关闭；面板已开则收起面板；否则打开菜单
+    // 单击：菜单已开则关闭；面板可见则收起面板；否则打开菜单（面板被颠球临时隐藏时 togglePanel 返回 false）
     if (menuOpen) await closeMenu();
-    else if (panelOpen) await bridge.pet.togglePanel();
+    else if (panelOpen && (await bridge.pet.togglePanel())) return;
     else await openMenu();
   };
 
@@ -480,6 +521,8 @@ export function PetApp() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
         onContextMenu={onContextMenu}
         role="img"
         aria-label={`刘看山（${anim.action}）`}
