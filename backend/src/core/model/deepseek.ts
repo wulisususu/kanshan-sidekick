@@ -6,7 +6,7 @@
  */
 import type { Secret } from '../config.js';
 import { UpstreamError } from '../errors.js';
-import { assertUpstreamBase, httpStatusKind, sseData, upstreamFetch, type FetchLike } from '../upstream.js';
+import { assertUpstreamBase, httpStatusKind, SSE_DONE, sseData, upstreamFetch, type FetchLike } from '../upstream.js';
 import type { ModelMessage, ModelPort } from './port.js';
 
 export interface DeepSeekOptions {
@@ -89,8 +89,15 @@ export class DeepSeekModel implements ModelPort {
         await res.body?.cancel().catch(() => undefined);
         throw new UpstreamError('deepseek', kindOf(res.status), res.status, `通用模型 HTTP ${res.status}`);
       }
+      // 正常结束 = 收到 finish_reason=stop 或 [DONE]。连接在半句话处直接断开时迭代也会结束，
+      // 这里必须报错，否则调用方会把半句话当成完整回答（并存进追问上下文）。
+      let finished = false;
       try {
         for await (const payload of sseData(res.body)) {
+          if (payload === SSE_DONE) {
+            finished = true;
+            break;
+          }
           let json: unknown;
           try {
             json = JSON.parse(payload);
@@ -102,11 +109,18 @@ export class DeepSeekModel implements ModelPort {
           const delta = isObj(choice) && isObj(choice.delta) ? choice.delta : undefined;
           // 只要正文；reasoning_content 不产出、不记录。
           if (delta && typeof delta.content === 'string' && delta.content) yield delta.content;
+          const reason = isObj(choice) ? choice.finish_reason : undefined;
+          if (typeof reason === 'string' && reason) {
+            // length（达到 max_tokens 被截断）、content_filter 等都不是完整回答。
+            if (reason !== 'stop') throw new UpstreamError('deepseek', 'invalid_response', null, '通用模型没有正常结束');
+            finished = true;
+          }
         }
       } catch (err) {
         if (signal?.aborted || err instanceof UpstreamError) throw err;
         throw new UpstreamError('deepseek', timedOut() ? 'timeout' : 'unavailable', null, '通用模型流中断');
       }
+      if (!finished && !signal?.aborted) throw new UpstreamError('deepseek', 'unavailable', null, '通用模型流提前结束');
     } finally {
       done();
     }

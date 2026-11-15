@@ -141,9 +141,29 @@ describe('追问归属与上下文（队友 C）', () => {
     await waitForTask(app, s, first.taskId, finished);
     await waitForTask(app, s, (await ask(s, '那什么时候应该两者结合？', first.conversationId)).json().data.taskId, finished);
     expect(zhihu.searchQueries).toEqual(['RAG 和微调有什么区别？', 'RAG 和微调有什么区别？ 那什么时候应该两者结合？']);
-    const long = '很长的上一轮问题'.repeat(20);
-    expect(LiveQuickAskEngine.sourceQuery('当前问题', [{ question: long, answer: 'a' }])).toMatch(/^很长的上一轮问题.{0,60} 当前问题$/);
     expect(LiveQuickAskEngine.sourceQuery('当前问题', [])).toBe('当前问题');
+  });
+
+  it('较长的追问：优先完整保留当前问题（含末尾限定条件），剩余空间才给上一轮问题；总长不超过 100 字', async () => {
+    const prev = '上一轮问题'.repeat(12); // 60 字
+    const current = `${'当前问题的前半段描述'.repeat(7)}，限定条件：只看 2026 年以后的经验`; // 约 90 字
+    const q = LiveQuickAskEngine.sourceQuery(current, [{ question: prev, answer: 'a' }]);
+    expect(q.endsWith(current)).toBe(true);
+    expect(Array.from(q).length).toBeLessThanOrEqual(100);
+    expect(q.startsWith('上一轮问题')).toBe(true);
+    // 剩余空间不足 8 字时不带上下文
+    const almostFull = '长'.repeat(95);
+    expect(LiveQuickAskEngine.sourceQuery(almostFull, [{ question: prev, answer: 'a' }])).toBe(almostFull);
+    // 短追问：上一轮问题完整带上
+    expect(LiveQuickAskEngine.sourceQuery('那第二种呢？', [{ question: '甲和乙哪个好？', answer: 'a' }])).toBe('甲和乙哪个好？ 那第二种呢？');
+
+    // 端到端：直答收到完整问题，知乎搜索也收到末尾的限定条件
+    const { zhihu, s } = await setup();
+    const first = (await ask(s, prev, null)).json().data;
+    await waitForTask(app, s, first.taskId, finished);
+    await waitForTask(app, s, (await ask(s, current, first.conversationId)).json().data.taskId, finished);
+    expect(zhihu.directMessages.at(-1)!.at(-1)!.content).toBe(current);
+    expect(zhihu.searchQueries.at(-1)!.endsWith('只看 2026 年以后的经验')).toBe(true);
   });
 
   it('失败或只有来源的回答不进入追问上下文', async () => {

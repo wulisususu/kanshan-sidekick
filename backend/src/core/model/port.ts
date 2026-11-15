@@ -13,7 +13,7 @@ export interface ModelMessage {
 export interface ModelPort {
   /** response_format=json_object 的一次性调用，返回原始 JSON 字符串。 */
   chatJson(opts: { messages: ModelMessage[]; maxTokens?: number }, signal?: AbortSignal): Promise<string>;
-  /** 流式文本（随手问降级）；只产出回答正文。 */
+  /** 流式文本（随手问降级）；只产出回答正文。只有上游正常结束时迭代才正常完成，提前断流 / 被截断必须抛错。 */
   streamText(opts: { messages: ModelMessage[]; maxTokens?: number }, signal?: AbortSignal): AsyncIterable<string>;
 }
 

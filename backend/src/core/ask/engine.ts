@@ -19,13 +19,16 @@ import type { ModelMessage, ModelPort } from '../model/port.js';
 import { modelConfigured } from '../model/port.js';
 import type { QuotaManager } from '../quota.js';
 import type { TaskContext } from '../tasks/types.js';
-import { plainText, truncate } from '../text.js';
+import { charLength, plainText, truncate } from '../text.js';
 import type { AnswerProvider, SourceCard } from '../types.js';
 import type { AskTaskInput, AskTurn, QuickAskEnginePort, QuickAskHooks } from '../engines.js';
 import type { ZhihuDirectModel, ZhihuPort, ZhihuSearchItem } from '../zhihu/port.js';
-import { CachedZhihuSearch } from '../zhihu/search.js';
+import { CachedZhihuSearch, SEARCH_QUERY_MAX } from '../zhihu/search.js';
 import { zhihuConfigured } from '../zhihu/unconfigured.js';
 import { sanitizeZhihuUrl, stripZhihuTitleSuffix } from '../zhihu/url.js';
+
+/** 搜索词里给上一轮问题留的最小空间；更少时上下文没有意义，干脆不带。 */
+const MIN_CONTEXT_CHARS = 8;
 
 export interface LiveAskOptions {
   zhihu: ZhihuPort;
@@ -128,12 +131,18 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
   // ---- 来源链路 ----
 
   /**
-   * 来源搜索词：追问（如“那什么时候应该两者结合？”）单独搜索会得到无关结果（联调实测），
-   * 所以有上下文时在前面带上上一轮问题（截断到 60 字），保证当前问题仍在 100 字搜索词上限之内。
+   * 来源搜索词（总长不超过 SEARCH_QUERY_MAX = 100 字）：
+   * - 当前问题优先：先完整放入当前问题（它的末尾常是关键限定条件）；
+   * - 追问（如“那什么时候应该两者结合？”）单独搜索会得到无关结果（联调实测），所以剩余空间再放上一轮问题的开头；
+   * - 剩余空间不足 MIN_CONTEXT_CHARS 时不带上下文；当前问题本身超过上限时只能由搜索层截断它。
    */
   static sourceQuery(question: string, history: AskTurn[]): string {
-    const prev = history.at(-1)?.question;
-    return prev ? `${truncate(prev.replace(/\s+/g, ' ').trim(), 60).replace(/…$/, '')} ${question}` : question;
+    const q = question.replace(/\s+/g, ' ').trim();
+    const prev = history.at(-1)?.question.replace(/\s+/g, ' ').trim();
+    const room = SEARCH_QUERY_MAX - charLength(q) - 1;
+    if (!prev || room < MIN_CONTEXT_CHARS) return q;
+    const context = Array.from(prev).slice(0, room).join('').trim();
+    return `${context} ${q}`;
   }
 
   private async loadSources(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks, history: AskTurn[]): Promise<SourceOutcome> {
@@ -225,7 +234,7 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
     if (!modelConfigured(this.o.model)) return fail(directQuota);
     const sources = await sourcesP;
     if (ctx.signal.aborted) return fail(false);
-    const grounding = this.grounding(sources.status === 'available' ? sources.items : []);
+    const grounding = sources.status === 'available' ? LiveQuickAskEngine.grounding(sources.cards, sources.items) : [];
     if (!grounding.length) return fail(directQuota);
     try {
       this.o.quota.consume({ resource: 'generalModel' });
@@ -254,15 +263,22 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
     }
   }
 
-  /** 降级回答的依据：可信知乎链接的搜索摘录（纯文本、截断），最多 5 条。 */
-  private grounding(items: ZhihuSearchItem[]): { title: string; excerpt: string }[] {
-    const out: { title: string; excerpt: string }[] = [];
+  /**
+   * 降级回答的依据 = **用户看得到的来源卡**，一一对应、顺序相同（[来源1] 就是第 1 张卡）。
+   * 模型不能用界面上没有展示的搜索结果，否则用户无法从来源卡核对回答。
+   * 每张卡用对应搜索结果的较长摘录（纯文本，最多 500 字）；找不到原始条目时退回卡片自己的短摘录。
+   */
+  static grounding(cards: SourceCard[], items: ZhihuSearchItem[]): { title: string; excerpt: string }[] {
+    const byUrl = new Map<string, ZhihuSearchItem>();
     for (const it of items) {
-      if (!sanitizeZhihuUrl(it.url)) continue;
-      const excerpt = plainText(it.contentText);
+      const url = sanitizeZhihuUrl(it.url);
+      if (url && !byUrl.has(url)) byUrl.set(url, it);
+    }
+    const out: { title: string; excerpt: string }[] = [];
+    for (const card of cards) {
+      const excerpt = plainText(byUrl.get(card.url)?.contentText) ?? card.excerpt;
       if (!excerpt) continue;
-      out.push({ title: truncate(stripZhihuTitleSuffix(plainText(it.title) ?? ''), 80), excerpt: truncate(excerpt, 500) });
-      if (out.length >= 5) break;
+      out.push({ title: truncate(stripZhihuTitleSuffix(card.title), 80), excerpt: truncate(excerpt, 500) });
     }
     return out;
   }

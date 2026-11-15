@@ -163,6 +163,25 @@ describe.skipIf(!hasRaw)('（仅本地）spike/raw 真实响应解析', () => {
     expect(pairs).toBe(10);
   });
 
+  it('真实直答 SSE 回放：经 HttpZhihuAdapter 完整走完（真实流都有 stop / [DONE]，新的提前断流判定不会误判）', async () => {
+    const { HttpZhihuAdapter } = await import('../../src/core/zhihu/http.js');
+    const { Secret } = await import('../../src/core/config.js');
+    const { fakeFetch, sse } = await import('../fakes.js');
+    const { readdirSync } = await import('node:fs');
+    const files = [
+      ...['zhida-fast-1p5', 'zhida-thinking-1p5', 'zhida-agent'].map((m) => resolve(RAW, `zhida_${m}.sse`)),
+      ...(existsSync(resolve(RAW, 'relay')) ? readdirSync(resolve(RAW, 'relay')).filter((f) => f.endsWith('.sse')).map((f) => resolve(RAW, 'relay', f)) : []),
+    ];
+    for (const file of files) {
+      const body = readFileSync(file, 'utf8').split('\n').map((l) => l.replace(/^[\d.]+\t/, '')).join('\n');
+      const a = new HttpZhihuAdapter({ baseUrl: 'https://developer.zhihu.com', accessSecret: new Secret('placeholder-for-replay'), fetch: fakeFetch(() => sse([body])).fn });
+      const chunks: ZhihuChatChunk[] = [];
+      for await (const c of a.directChat({ model: 'zhida-fast-1p5', messages: [{ role: 'user', content: 'q' }] })) chunks.push(c);
+      expect(chunks.at(-1), file).toEqual({ type: 'done' });
+      expect(chunks.filter((c) => c.type === 'done')).toHaveLength(1);
+    }
+  });
+
   it('直答三档 SSE：能解析出正文；思考档的 reasoning 只产出标记，不含原文', () => {
     for (const model of ['zhida-fast-1p5', 'zhida-thinking-1p5', 'zhida-agent']) {
       const lines = readFileSync(resolve(RAW, `zhida_${model}.sse`), 'utf8').split('\n');

@@ -172,6 +172,26 @@ describe('HttpZhihuAdapter', () => {
     expect(await collect(split.a.directChat({ model: 'zhida-fast-1p5', messages: [] }))).toEqual([{ type: 'answer', text: '拼' }, { type: 'done' }]);
   });
 
+  it('直答：只有收到 finish_reason=stop 或 [DONE] 才算完成；半句话后直接断开 → 报错（不补“完成”），length 截断 → 报错', async () => {
+    const piece = (content: string, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ index: 0, delta: { content }, finish_reason: finish }] })}\n\n`;
+    const cut = adapter(() => sse([piece('写到一半')]));
+    const got: unknown[] = [];
+    await expect(
+      (async () => {
+        for await (const c of cut.a.directChat({ model: 'zhida-fast-1p5', messages: [] })) got.push(c);
+      })(),
+    ).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(got).toEqual([{ type: 'answer', text: '写到一半' }]);
+
+    const truncated = adapter(() => sse([piece('被截断', 'length'), 'data: [DONE]\n\n']));
+    await expect(collect(truncated.a.directChat({ model: 'zhida-fast-1p5', messages: [] }))).rejects.toMatchObject({ kind: 'invalid_response' });
+
+    const doneOnly = adapter(() => sse([piece('完整'), 'data: [DONE]\n\n']));
+    expect(await collect(doneOnly.a.directChat({ model: 'zhida-fast-1p5', messages: [] }))).toEqual([{ type: 'answer', text: '完整' }, { type: 'done' }]);
+    const stopOnly = adapter(() => sse([piece('完整'), piece('', 'stop')]));
+    expect(await collect(stopOnly.a.directChat({ model: 'zhida-fast-1p5', messages: [] }))).toEqual([{ type: 'answer', text: '完整' }, { type: 'done' }]);
+  });
+
   it('quota：解析 TotalUsed；缺少对应 APIID → invalid_response', async () => {
     const { a, requests } = adapter(() => json({ Code: 0, Data: [{ APIID: 'hot_list', APIName: '热榜', TotalQuota: 100, TotalUsed: 3, RemainingQuota: 97 }] }));
     expect(await a.quota('hot_list')).toEqual({ apiId: 'hot_list', totalQuota: 100, totalUsed: 3, remainingQuota: 97 });
@@ -220,6 +240,21 @@ describe('DeepSeekModel', () => {
     const body = JSON.parse(String(requests[0]!.init.body));
     expect(body).toMatchObject({ model: 'deepseek-flash', stream: true });
     expect((requests[0]!.init.headers as Record<string, string>).Authorization).toBe(`Bearer ${KEY}`);
+  });
+
+  it('streamText：半句话后连接直接断开 → 先产出已有正文再报 unavailable；只有 stop 或 [DONE] 才算正常结束；length 截断报错', async () => {
+    const piece = (content: string, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`;
+    const cut = mk(() => sse([piece('半句')]));
+    const got: string[] = [];
+    await expect(
+      (async () => {
+        for await (const p of cut.m.streamText({ messages: [] })) got.push(p);
+      })(),
+    ).rejects.toMatchObject({ kind: 'unavailable' });
+    expect(got).toEqual(['半句']);
+    expect(await collect(mk(() => sse([piece('完整', 'stop')])).m.streamText({ messages: [] }))).toEqual(['完整']);
+    expect(await collect(mk(() => sse([piece('完整'), 'data: [DONE]\n\n'])).m.streamText({ messages: [] }))).toEqual(['完整']);
+    await expect(collect(mk(() => sse([piece('太长', 'length')])).m.streamText({ messages: [] }))).rejects.toMatchObject({ kind: 'invalid_response' });
   });
 
   it('chatJson 使用 response_format=json_object；401 → auth、402 余额不足 → rate_limit、空内容 → invalid_response', async () => {

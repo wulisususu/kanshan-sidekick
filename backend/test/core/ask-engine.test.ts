@@ -9,6 +9,9 @@ import { CachedZhihuSearch } from '../../src/core/zhihu/search.js';
 import { FakeModel, FakeZhihu, searchItem, zhihuError } from '../fakes.js';
 import { FakeClock, makeApp, newSession, sleep, waitForTask, type TestSession } from '../helpers.js';
 import { UpstreamError } from '../../src/core/errors.js';
+import { Secret } from '../../src/core/config.js';
+import { DeepSeekModel } from '../../src/core/model/deepseek.js';
+import { fakeFetch, sse } from '../fakes.js';
 import type { ZhihuSearchItem } from '../../src/core/zhihu/port.js';
 
 let app: FastifyInstance;
@@ -218,5 +221,60 @@ describe('LiveQuickAskEngine', () => {
     expect(zhihu.calls.search).toBe(1);
     expect(Array.from(zhihu.searchQueries[0]!).length).toBeLessThanOrEqual(100);
     expect(new LiveQuickAskEngine({ zhihu, model: new FakeModel(), quota: app.quota, clock: app.clock, search }).directPaused()).toBe(false);
+  });
+});
+
+describe('评审回归：提前断流与降级来源', () => {
+  function deepseekVia(lines: string[]) {
+    const f = fakeFetch(() => sse(lines));
+    return { model: new DeepSeekModel({ baseUrl: 'https://api.deepseek.com', apiKey: new Secret('sk-test-placeholder-value'), model: 'deepseek-flash', fetch: f.fn }), requests: f.requests };
+  }
+  const frame = (content: string, finish: string | null = null) => `data: ${JSON.stringify({ choices: [{ delta: { content }, finish_reason: finish }] })}\n\n`;
+
+  it('DeepSeek 输出半句话后直接断开：保留已输出内容但 answerStatus=failed，不写入追问上下文', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = SOURCES;
+    const { model } = deepseekVia([frame('［测试替身］这是只说了一半的回答，后面'), frame('还没说完')]);
+    app = await makeApp({ KANSHAN_MODE: 'live', QUOTA_ZHIHU_DIRECT_PER_DEVICE: '0' }, { zhihu, model, clock: new FakeClock() });
+    const s = await newSession(app);
+    const { taskId, conversationId } = await ask(s, '会被中途断开的问题');
+    const snap = await waitForTask(app, s, taskId, finished);
+    expect(snap).toMatchObject({ status: 'succeeded', answerProvider: 'general-model', answerStatus: 'failed', sourceStatus: 'available' });
+    expect(snap.answer).toBe('［测试替身］这是只说了一半的回答，后面还没说完');
+    expect(app.db.prepare('SELECT COUNT(*) AS n FROM conversation_turns WHERE conversation_id = ?').get(conversationId)).toEqual({ n: 0 });
+  });
+
+  it('DeepSeek 正常结束（stop）→ completed，并写入追问上下文', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = SOURCES;
+    const { model } = deepseekVia([frame('［测试替身］完整回答。'), frame('', 'stop'), 'data: [DONE]\n\n']);
+    app = await makeApp({ KANSHAN_MODE: 'live', QUOTA_ZHIHU_DIRECT_PER_DEVICE: '0' }, { zhihu, model, clock: new FakeClock() });
+    const s = await newSession(app);
+    const { taskId, conversationId } = await ask(s, '会正常结束的问题');
+    expect(await waitForTask(app, s, taskId, finished)).toMatchObject({ answerStatus: 'completed', answer: '［测试替身］完整回答。' });
+    expect(app.db.prepare('SELECT COUNT(*) AS n FROM conversation_turns WHERE conversation_id = ?').get(conversationId)).toEqual({ n: 1 });
+  });
+
+  it('降级回答只依据展示给用户的来源卡（顺序一致），第 4、5 条搜索结果不进入提示词', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [1, 2, 3, 4, 5].map((i) =>
+      searchItem({ title: `来源${i}标题 - 知乎`, url: `https://www.zhihu.com/question/${i}/answer/${i}0`, contentText: `［测试替身］第${i}条来源的独有内容${'x'.repeat(10)}` }),
+    );
+    const { model, requests } = deepseekVia([frame('回答'), frame('', 'stop')]);
+    app = await makeApp({ KANSHAN_MODE: 'live', QUOTA_ZHIHU_DIRECT_PER_DEVICE: '0' }, { zhihu, model, clock: new FakeClock() });
+    const s = await newSession(app);
+    const snap = await waitForTask(app, s, (await ask(s, '降级回答用哪些来源？')).taskId, finished);
+    expect(snap.sources.map((c: { title: string }) => c.title)).toEqual(['来源1标题', '来源2标题', '来源3标题']);
+    const prompt = JSON.parse(String(requests[0]!.init.body)).messages.at(-1).content as string;
+    for (const i of [1, 2, 3]) expect(prompt).toContain(`[来源${i}] 标题：来源${i}标题`);
+    for (const i of [4, 5]) expect(prompt).not.toContain(`第${i}条来源`);
+  });
+
+  it('grounding：卡片找不到原始条目时用卡片自己的摘录；没有摘录的卡跳过', () => {
+    const cards = [
+      { title: 'A', url: 'https://www.zhihu.com/question/1', authorName: null, voteUpCount: null, excerpt: '卡片摘录', capturedAt: null },
+      { title: 'B', url: 'https://www.zhihu.com/question/2', authorName: null, voteUpCount: null, excerpt: null, capturedAt: null },
+    ];
+    expect(LiveQuickAskEngine.grounding(cards, [])).toEqual([{ title: 'A', excerpt: '卡片摘录' }]);
   });
 });

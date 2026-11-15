@@ -9,7 +9,7 @@
  */
 import type { Secret } from '../config.js';
 import { UpstreamError, zhihuErrorKind } from '../errors.js';
-import { assertUpstreamBase, httpStatusKind, sseData, upstreamFetch, type FetchLike } from '../upstream.js';
+import { assertUpstreamBase, httpStatusKind, SSE_DONE, sseData, upstreamFetch, type FetchLike } from '../upstream.js';
 import type {
   ZhihuChatChunk,
   ZhihuChatMessage,
@@ -129,7 +129,11 @@ export function parseChatChunk(payload: string): ZhihuChatChunk[] {
   const delta = isObj(choice.delta) ? choice.delta : {};
   if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) out.push({ type: 'reasoning' });
   if (typeof delta.content === 'string' && delta.content) out.push({ type: 'answer', text: delta.content });
-  if (typeof choice.finish_reason === 'string' && choice.finish_reason) out.push({ type: 'done' });
+  // 只有 stop 是正常结束；length（被截断）、content_filter 等都不能当成完整回答。
+  if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
+    if (choice.finish_reason !== 'stop') throw new UpstreamError('zhihu', 'invalid_response', null, '直答没有正常结束');
+    out.push({ type: 'done' });
+  }
   return out;
 }
 
@@ -222,11 +226,21 @@ export class HttpZhihuAdapter implements ZhihuPort {
         await res.body?.cancel().catch(() => undefined);
         throw new UpstreamError('zhihu', httpStatusKind(res.status), res.status, `直答 HTTP ${res.status}`);
       }
+      // 正常结束 = 收到 finish_reason=stop 或 [DONE]；连接直接断开时不能补一个“完成”（会把半句话当成完整回答）。
       let finished = false;
+      let doneYielded = false;
       try {
         for await (const payload of sseData(res.body)) {
+          if (payload === SSE_DONE) {
+            finished = true;
+            break;
+          }
           for (const chunk of parseChatChunk(payload)) {
-            if (chunk.type === 'done') finished = true;
+            if (chunk.type === 'done') {
+              finished = true;
+              if (doneYielded) continue;
+              doneYielded = true;
+            }
             yield chunk;
           }
         }
@@ -236,7 +250,9 @@ export class HttpZhihuAdapter implements ZhihuPort {
         if (timedOut() || merged.aborted) throw new UpstreamError('zhihu', 'timeout', null, '直答超时');
         throw new UpstreamError('zhihu', 'unavailable', null, '直答流中断');
       }
-      if (!finished) yield { type: 'done' };
+      if (signal?.aborted) return;
+      if (!finished) throw new UpstreamError('zhihu', 'unavailable', null, '直答流提前结束');
+      if (!doneYielded) yield { type: 'done' };
     } finally {
       done();
     }

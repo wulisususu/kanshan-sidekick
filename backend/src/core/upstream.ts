@@ -65,8 +65,11 @@ export async function upstreamFetch(
 
 /**
  * 逐条产出 SSE `data:` 负载（不含前缀）。注释行（`: keep-alive`）、event/id 行、空行跳过；
- * 多行 data 按 SSE 规范用 \n 拼接。遇到 `[DONE]` 结束。
+ * 多行 data 按 SSE 规范用 \n 拼接。遇到 `[DONE]` 时产出 SSE_DONE 后结束，
+ * 让调用方能区分“上游正常结束”和“连接提前断开”（后者只是迭代结束，不会产出 SSE_DONE）。
  */
+export const SSE_DONE = '[DONE]';
+
 export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator<string> {
   const decoder = new TextDecoder();
   const reader = body.getReader();
@@ -89,7 +92,10 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
         buf = buf.slice(buf[idx] === '\r' ? idx + 2 : idx + 1);
         if (line === '') {
           for (const p of flush()) {
-            if (p.trim() === '[DONE]') return;
+            if (p.trim() === SSE_DONE) {
+              yield SSE_DONE;
+              return;
+            }
             yield p;
           }
           continue;
@@ -101,7 +107,10 @@ export async function* sseData(body: ReadableStream<Uint8Array>): AsyncGenerator
     }
     if (buf.startsWith('data:')) data.push(buf.slice(5).replace(/^ /, ''));
     for (const p of flush()) {
-      if (p.trim() === '[DONE]') return;
+      if (p.trim() === SSE_DONE) {
+        yield SSE_DONE;
+        return;
+      }
       yield p;
     }
   } finally {
