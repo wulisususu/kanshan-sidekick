@@ -66,12 +66,12 @@
 | 项目 | 结果 |
 |---|---|
 | 后端 `npm run typecheck` / `npm run build` | 通过 |
-| 后端 `npm test` | 14 个文件、188 个测试全部通过（2026-11-15 评审修复后的 Linux 结果；样品最初为 178 个，骨架阶段为 88 个 + 14 todo）。其中 4 个测试依赖仓库外的本地 `spike/raw` 真实响应，没有这些文件时自动跳过 |
+| 后端 `npm test` | 15 个文件、199 个测试全部通过（2026-11-15 正式分支 Linux 结果；参考分支评审修复后为 188 个，样品最初为 178 个，骨架阶段为 88 个 + 14 todo）。其中 4 个测试依赖仓库外的本地 `spike/raw` 真实响应，没有这些文件时自动跳过 |
 | 桌面端 `npx vitest run`、共享 Mock 校验 | 59 个测试通过；`contracts/mock/validate.mjs` 通过 |
 | `npm run check:secrets` | 通过 |
-| 端到端（Linux）：测试替身上游 → live 后端（`dist/`）→ 桌面端 `HttpApiClient` | 20/20 项通过：A 实时 / 缓存、B 只读快照且 GET 不触发搜索、C 流式 + 来源 + 追问 + 取消 + 直答 429 降级 + 搜索失败；每个响应和 SSE 事件按 OpenAPI 校验；日志中没有密钥和用户问题 |
+| 端到端（Linux）：测试替身上游 → live 后端（`dist/`）→ 桌面端 `HttpApiClient` | 正式分支 22/22 项通过（参考分支最初 20/20）：A 实时 / 缓存、B 只读快照且 GET 不触发搜索、C 流式 + 来源 + 追问 + 取消 + 直答 429 降级 + 搜索失败；每个响应和 SSE 事件按 OpenAPI 校验；日志中没有密钥和用户问题 |
 | 真实 DeepSeek（`DeepSeekModel`） | `streamText` 与 `chatJson` 各 1 次最小调用成功 |
-| **真实知乎上游**（2026-11-15） | 第一轮经本机中继 `scripts/zhihu-cli-relay.mjs`：A 9/9、B 两轮各 5/5、C 16/16。第二轮用 `scripts/with-keyring-secret.py` 从系统凭证库临时注入密钥，**后端直连知乎**：鉴权、A、B、C（E2E 16/16）与直答多轮上下文全部通过。两轮合计真实调用 hot_list 2、搜索 22、直答 4、DeepSeek 2。详见 [真实知乎联调记录](真实知乎联调记录_2026-11-15.md) |
+| **真实知乎上游**（2026-11-15） | 第一轮经本机中继 `scripts/zhihu-cli-relay.mjs`：A 9/9、B 两轮各 5/5、C 16/16。第二轮用 `scripts/with-keyring-secret.py` 从系统凭证库临时注入密钥，**后端直连知乎**：鉴权、A、B、C（E2E 16/16）与直答多轮上下文全部通过。两轮合计真实调用 hot_list 2、搜索 22、直答 4、DeepSeek 2。正式分支第三轮复验：B 3/3、E2E 16/16、真实 DeepSeek 降级 2/2，调用 hot_list 1、搜索 7、直答 2、DeepSeek 2。详见 [真实知乎联调记录](真实知乎联调记录_2026-11-15.md) |
 
 复现端到端：
 
@@ -92,3 +92,21 @@ E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scrip
 - 决策引擎（`DecisionEnginePort` 真实实现）：live 模式下仍 `403 FEATURE_DISABLED`。
 - OAuth / 个人数据、部署、桌面端会话 token 持久化。
 - 契约变更：无。
+
+## 6. 转为正式实现（`codex/live-abc-implementation`）
+
+### 6.1 独立复核三项（每项都有修复前失败、修复后通过的回归测试：`test/core/stream-review-regressions.test.ts`，9 条中 7 条在旧代码上失败，2 条为守护用例）
+1. **stop 后仍等后续数据**：DeepSeek 与知乎直答收到 `finish_reason=stop` 后立即停止读取。之前上游发完 stop 不关连接时，会一直等到超时并被判为失败。没有 stop / `[DONE]` 的悬挂连接仍按超时处理。
+2. **同帧正文 + `length` 被丢弃**：直答解析改为 `parseChatFrame()`，先产出本帧正文、再处理结束原因；回答保留全部已收到文字，标 `answerStatus=failed`，不进入追问上下文，也不换模型重答。
+3. **降级依据与来源卡错位**：钩子由 `mapSources` 改为 `selectSources`，返回“卡片 + 生成它的那一条原始结果”，引擎不再按 URL 回查（之前可能取到被来源卡过滤掉的同 URL 重复条目）；没有摘录的卡保留编号并注明“没有可用摘录”（之前直接跳过，后面的 [来源N] 与界面错位）；所有卡都没有正文时不降级。
+
+### 6.2 上线检查
+- 生产环境（`NODE_ENV=production`）拒绝 mock 模式（原有）和指向本机 http 的上游地址（新增）：测试替身的数据不能以 `live` / `cache` 的名义进入生产库。
+- live 模式启动时，缺知乎或 DeepSeek 密钥、上游不是官方地址、关闭后台任务都会写 warn 日志，说明哪些功能受影响；`/health` 在缺密钥时为 `degraded`（原有）。
+- 数据标识复查：看山报 `live` / `cache`（+`stale`），题包固定 `cache`，演示会话与 mock 服务 `mock`；未接入知乎时随手问 `403 FEATURE_DISABLED`、看山报只用旧缓存或 `503`，不会返回演示数据。
+- 文档与注释去掉“样品 / 队友待实现”的说法；`teammate-todo.test.ts` 更名为 `abc-acceptance.test.ts`。
+
+### 6.3 仍未完成
+- **决策引擎**（帮我拿主意、看山报「30 秒看懂」、高赞题跳转）：live 模式下 `403 FEATURE_DISABLED`。后端整体不能称为已完成。
+- 部署（HTTPS 反向代理关闭 SSE 缓冲、单实例）、OAuth、桌面端会话 token 持久化、双平台真机联调。
+
