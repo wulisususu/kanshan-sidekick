@@ -205,7 +205,8 @@
     "data": {
       "code": "UPSTREAM_UNAVAILABLE",
       "message": "分析服务暂时不可用，已找到的回答保留着",
-      "retryable": true
+      "retryable": true,
+      "evidenceComplete": true
     }
   }
 ]

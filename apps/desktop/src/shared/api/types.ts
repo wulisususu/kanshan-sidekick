@@ -306,6 +306,8 @@ export interface TaskSnapshot {
   answerStatus: AnswerStatus;
   sourceStatus: SourceStatus;
   error: TaskError | null;
+  /** V1.1 决策任务：证据集是否完整；缺失 = 未知（不能当 true）。 */
+  evidenceComplete?: boolean;
 }
 
 export type TaskEventType =

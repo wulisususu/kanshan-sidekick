@@ -3,6 +3,7 @@
 ## 2026-11-16 — V1.1（参赛功能完善）
 - 决策报告语义核对：`Claim.verification?: supported | uncertain`；`DecisionReport.verification?: { status: checked | unavailable, removed, uncertain }`。核对判定不支持的观点直接删除；缺失字段表示未核对（旧报告或核对未完成），前端不得显示为已核对。均为可选字段，向后兼容。
 - `DecisionReport.evidenceGroups?: string[][]`：内容几乎相同（转载、搬运后小改）的证据组；组内每条仍保留自己的 ID 和链接，但只算一条独立来源，共识至少来自 2 个不同来源。缺失表示没有这样的组。
+- 证据完整状态：决策任务的 `TaskSnapshot.evidenceComplete?: boolean` 以及终态事件 `task.done` / `task.error` 的 `evidenceComplete?: boolean`。每个检索角度都搜索成功（空结果也算）为 true；有角度失败或检索中途停止为 false；缺失表示未知（旧服务 / 非决策任务），不能当 true。服务端深入分析的 409 仍是最终依据。
 
 ## 2026-11-14 — V1.0.1（队长批准，PR #2 评审）
 - `SessionRequest.platform` 增加 `linux`，仅用于开发与测试环境；桌面端在 Linux 开发机上发送 `linux`。

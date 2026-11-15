@@ -53,6 +53,8 @@ export interface TaskView {
   answerStatus: AnswerStatus;
   sourceStatus: SourceStatus;
   error: TaskError | null;
+  /** 决策任务的证据集是否完整（契约 V1.1）：true / false；null = 未知（旧服务没给），不等于 true。 */
+  evidenceComplete: boolean | null;
   /** 最近一次快照查询返回 404，最新进度无法确认。 */
   notFound: boolean;
 }
@@ -100,6 +102,7 @@ export function createTaskView(input: NewTaskInput): TaskView {
     answerStatus: input.kind === 'ask' ? 'running' : null,
     sourceStatus: input.kind === 'ask' ? 'pending' : null,
     error: null,
+    evidenceComplete: null,
     notFound: false,
   };
 }
@@ -190,6 +193,7 @@ export function applyEvent(view: TaskView, env: TaskEventEnvelope, now: number):
     }
     case 'task.done': {
       next.status = isStatus(d.status) ? d.status : 'succeeded';
+      if (typeof d.evidenceComplete === 'boolean') next.evidenceComplete = d.evidenceComplete;
       if (typeof d.finishedAt === 'string') next.updatedAt = d.finishedAt;
       if (next.kind === 'ask' && next.answerStatus === 'running') {
         next.answerStatus = next.status === 'succeeded' ? 'completed' : next.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -198,6 +202,7 @@ export function applyEvent(view: TaskView, env: TaskEventEnvelope, now: number):
     }
     case 'task.error': {
       next.status = 'failed';
+      if (typeof d.evidenceComplete === 'boolean') next.evidenceComplete = d.evidenceComplete;
       next.error = {
         code: typeof d.code === 'string' ? d.code : 'INTERNAL_ERROR',
         message: typeof d.message === 'string' ? d.message : '出错了',
@@ -229,6 +234,7 @@ export function applySnapshot(view: TaskView, snap: TaskSnapshot, now: number): 
     answerStatus: snap.answerStatus ?? view.answerStatus,
     sourceStatus: snap.sourceStatus ?? view.sourceStatus,
     error: snap.error ?? null,
+    evidenceComplete: typeof snap.evidenceComplete === 'boolean' ? snap.evidenceComplete : view.evidenceComplete,
     notFound: false,
     lastDataAt: now,
   };

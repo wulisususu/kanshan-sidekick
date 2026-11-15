@@ -1174,6 +1174,11 @@ components:
       type: object
       required: [taskId, kind, status, stage, createdAt, updatedAt, evidence, report, answer, sources, answerProvider, answerStatus, sourceStatus, error]
       properties:
+        evidenceComplete:
+          type: boolean
+          description: >-
+            V1.1，只有决策任务有：每个检索角度都搜索成功（空结果也算）时为 true，有角度失败或检索中途停止为 false。
+            缺失表示未知（旧服务或非决策任务），不能当作 true。深入分析能否复用仍以服务端 409 为准。
         taskId:
           type: string
         kind:
@@ -1317,10 +1322,16 @@ components:
         finishedAt:
           type: [string, 'null']
           format: date-time
+        evidenceComplete:
+          type: boolean
+          description: V1.1，决策任务结束时附带证据集是否完整（同 TaskSnapshot.evidenceComplete）；缺失表示未知。
     TaskErrorEvent:
       type: object
       required: [code, message, retryable]
       properties:
+        evidenceComplete:
+          type: boolean
+          description: V1.1，决策任务失败时附带证据集是否完整（例如检索完整但分析失败时为 true，仍可深入分析）；缺失表示未知。
         code:
           type: string
         message:

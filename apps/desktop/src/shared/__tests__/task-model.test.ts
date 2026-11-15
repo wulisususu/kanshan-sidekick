@@ -101,3 +101,20 @@ describe('决策任务数据来源标签（评审回归：缓存证据不能标�
     expect(evidenceDataTag(view(['2026-11-14T06:00:02.000Z'], { dataMode: 'mock' }))).toEqual({ mode: 'mock', at: null });
   });
 });
+
+describe('evidenceComplete（契约 V1.1，计划任务 5）', () => {
+  it('终态事件带 true / false 时记录；没带时保持未知（null），不当作 true', () => {
+    const v0 = base();
+    expect(v0.evidenceComplete).toBeNull();
+    expect(applyEvent(v0, ev(1, 'task.done', { status: 'succeeded', finishedAt: '2026-11-14T06:00:02Z' }), 1).evidenceComplete).toBeNull();
+    expect(applyEvent(v0, ev(1, 'task.done', { status: 'succeeded', finishedAt: null, evidenceComplete: false }), 1).evidenceComplete).toBe(false);
+    expect(applyEvent(v0, ev(1, 'task.error', { code: 'UPSTREAM_UNAVAILABLE', message: 'x', retryable: true, evidenceComplete: true }), 1).evidenceComplete).toBe(true);
+  });
+
+  it('快照（重连 / 重启后查询）带字段时覆盖，旧服务不带时保留已知值', () => {
+    const v = applyEvent(base(), ev(1, 'task.done', { status: 'succeeded', finishedAt: null, evidenceComplete: true }), 1);
+    const snap = { taskId: 't1', kind: 'decision', status: 'succeeded', stage: null, createdAt: '2026-11-14T06:00:00Z', updatedAt: '2026-11-14T06:00:03Z', evidence: [], report: null, answer: null, sources: [], answerProvider: null, answerStatus: null, sourceStatus: null, error: null } as unknown as TaskSnapshot;
+    expect(applySnapshot(v, snap, 2).evidenceComplete).toBe(true);
+    expect(applySnapshot(v, { ...snap, evidenceComplete: false }, 2).evidenceComplete).toBe(false);
+  });
+});

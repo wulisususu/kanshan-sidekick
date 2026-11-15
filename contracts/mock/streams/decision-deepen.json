@@ -342,7 +342,8 @@
     "type": "task.done",
     "data": {
       "status": "succeeded",
-      "finishedAt": "2026-11-14T06:00:20Z"
+      "finishedAt": "2026-11-14T06:00:20Z",
+      "evidenceComplete": true
     }
   }
 ]

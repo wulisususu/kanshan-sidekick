@@ -163,7 +163,9 @@ export class TaskRuntime {
       const row = this.row(taskId);
       if (!row || row.finished_at !== null) return null;
       const seq = row.last_seq + 1;
-      const event: StoredEvent = { seq, type, occurredAt, data };
+      // 决策任务的终态事件附带证据集是否完整（契约 V1.1），客户端据此决定是否提供“深入分析”。
+      const payload = TERMINAL_EVENTS.has(type) && row.kind === 'decision' ? { ...data, evidenceComplete: row.evidence_complete === 1 } : data;
+      const event: StoredEvent = { seq, type, occurredAt, data: payload };
       if (this.opts.validateEvent) {
         const problem = this.opts.validateEvent(this.envelope(taskId, event));
         if (problem) throw new Error(`事件 ${type} 不符合契约：${problem}`);
@@ -171,7 +173,7 @@ export class TaskRuntime {
       const snapshot = applyEvent(JSON.parse(row.snapshot_json) as TaskSnapshot, event);
       const now = this.clock.now();
       const terminal = TERMINAL_EVENTS.has(type);
-      this.db.prepare('INSERT INTO task_events (task_id, seq, type, occurred_at, data_json) VALUES (?, ?, ?, ?, ?)').run(taskId, seq, type, occurredAt, JSON.stringify(data));
+      this.db.prepare('INSERT INTO task_events (task_id, seq, type, occurred_at, data_json) VALUES (?, ?, ?, ?, ?)').run(taskId, seq, type, occurredAt, JSON.stringify(payload));
       this.db
         .prepare('UPDATE tasks SET last_seq = ?, status = ?, snapshot_json = ?, updated_at = ?, finished_at = ? WHERE task_id = ?')
         .run(seq, snapshot.status, JSON.stringify(snapshot), now, terminal ? now : null, taskId);
@@ -216,9 +218,11 @@ export class TaskRuntime {
     };
   }
 
+  /** 快照（API-10）。决策任务附带 evidenceComplete：读时从 evidence_complete 列取，重连、重启后都一致。 */
   snapshot(taskId: string, ownerKey: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
     const row = this.owned(taskId, ownerKey);
-    return { snapshot: JSON.parse(row.snapshot_json) as TaskSnapshot, dataMode: row.data_mode };
+    const snap = JSON.parse(row.snapshot_json) as TaskSnapshot;
+    return { snapshot: row.kind === 'decision' ? { ...snap, evidenceComplete: row.evidence_complete === 1 } : snap, dataMode: row.data_mode };
   }
 
   /** 用户主动取消（API-12）：幂等；已结束的任务保持原状态。 */

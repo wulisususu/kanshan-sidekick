@@ -373,9 +373,14 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
     footer = (
       <>
         <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { followUp: `关于“${t.question}”，` })}>继续追问</Button>
-        {t.depth !== 'full' && (
+        {t.depth !== 'full' && t.evidenceComplete !== false && (
           <Button size="sm" disabled={deepening} onClick={() => void deepen()}>
             深入分析
+          </Button>
+        )}
+        {t.depth !== 'full' && t.evidenceComplete === false && (
+          <Button size="sm" title="有检索角度没有搜索成功，证据不完整，不能深入分析" onClick={() => onRetry(t)}>
+            重新搜索后深入
           </Button>
         )}
         <span className="grow" />

@@ -684,6 +684,9 @@ describe('服务重启后的任务恢复', () => {
       expect(snap).toMatchObject({ status: 'failed', error: { code: 'INTERNAL_ERROR', retryable: true } });
       expect(snap.error.message).toMatch(/服务重启/);
       expect(snap.evidence).toHaveLength(3);
+      // 契约 V1.1：重启后快照和中断事件里的 evidenceComplete 与重启前一致
+      expect(snap.evidenceComplete).toBe(true);
+      expect(app.tasks.eventsAfter(parent, 0).at(-1)).toMatchObject({ type: 'task.error', data: { evidenceComplete: true } });
       const deep = await post(s, `/decision/${parent}/deepen`, { depth: 'full' });
       expect(deep.statusCode, deep.body).toBe(202);
       const child = await waitForTask(app, s, deep.json().data.taskId, terminal);
@@ -891,5 +894,72 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
     expect(model.calls[1]!.at(-1)!.content).toMatch(/内容几乎相同/);
     expect(snap.report.evidenceGroups).toEqual([['E1', 'E2']]);
     expect(snap.evidence).toHaveLength(4); // 副本仍作为独立证据卡保留，可以分别查看
+  });
+});
+
+// ---------- 证据完整状态（计划任务 5，契约 V1.1） ----------
+
+describe('evidenceComplete：快照与终态事件', () => {
+  const snapOf = async (s: TestSession, id: string) => (await app!.inject({ method: 'GET', url: `/api/v1/tasks/${id}`, headers: s.auth })).json().data;
+  const lastEvent = (id: string) => app!.tasks.eventsAfter(id, 0).at(-1)!;
+
+  it('每个角度都搜索成功：快照和 task.done 都是 true，可以深入分析', async () => {
+    const { model, s } = await setup();
+    model.replies = [goodReport()];
+    const id = await decide(s);
+    await waitForTask(app!, s, id, terminal);
+    expect((await snapOf(s, id)).evidenceComplete).toBe(true);
+    expect(lastEvent(id)).toMatchObject({ type: 'task.done', data: { status: 'succeeded', evidenceComplete: true } });
+  });
+
+  it('全部角度成功但都没有结果（空结果也算完整）：true', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [];
+    const { s } = await setup({ zhihu });
+    const id = await decide(s);
+    await waitForTask(app!, s, id, terminal);
+    expect((await snapOf(s, id)).evidenceComplete).toBe(true);
+  });
+
+  it('部分角度失败：false（客户端据此不提供深入分析）；服务端 409 仍是最终依据', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      if (q === ANGLES[1]!.query) throw zhihuError('unavailable', 90001);
+      return [item(ANGLES.findIndex((a) => a.query === q) + 1, 1), item(ANGLES.findIndex((a) => a.query === q) + 1, 2)];
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [goodReport()];
+    const id = await decide(s);
+    await waitForTask(app!, s, id, terminal);
+    expect((await snapOf(s, id)).evidenceComplete).toBe(false);
+    expect(lastEvent(id).data).toMatchObject({ evidenceComplete: false });
+    expect((await post(s, `/decision/${id}/deepen`, { depth: 'full' })).statusCode).toBe(409);
+  });
+
+  it('检索中取消：false；检索完整后分析失败：task.error 带 true（仍可深入分析）', async () => {
+    const z = new FakeZhihu();
+    z.searchResult = () => new Promise<ZhihuSearchItem[]>((r) => setTimeout(() => r([item(1, 1)]), 80));
+    const a = await setup({ zhihu: z });
+    const id = await decide(a.s);
+    await sleep(20);
+    await post(a.s, `/tasks/${id}/cancel`, {});
+    await waitForTask(app!, a.s, id, terminal);
+    expect((await snapOf(a.s, id)).evidenceComplete).toBe(false);
+    expect(lastEvent(id).data).toMatchObject({ status: 'cancelled', evidenceComplete: false });
+    await app!.close();
+
+    const b = await setup();
+    b.model.replies = [new UpstreamError('deepseek', 'unavailable', 503, 'down')];
+    const id2 = await decide(b.s);
+    await waitForTask(app!, b.s, id2, terminal);
+    expect(lastEvent(id2)).toMatchObject({ type: 'task.error', data: { evidenceComplete: true } });
+    expect((await snapOf(b.s, id2)).evidenceComplete).toBe(true);
+  });
+
+  it('非决策任务（随手问）不带这个字段', async () => {
+    const { s } = await setup();
+    const r = await post(s, '/ask', { question: '［测试替身］随便问一句', conversationId: null });
+    const snap = await snapOf(s, r.json().data.taskId);
+    expect('evidenceComplete' in snap).toBe(false);
   });
 });
