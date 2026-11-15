@@ -299,3 +299,19 @@ export function petTaskSignal(views: TaskView[]): PetTaskSignal {
   }
   return { working, reconnecting, unknownResult };
 }
+
+/**
+ * 决策任务的数据来源标签（接口规范 0.6：live = 本次从真实上游取得，cache = 缓存，须带真实快照时间）。
+ * 任务创建时只知道是真实服务（meta.dataMode=live）；证据可能来自服务端的搜索缓存（同一检索词 6 小时内复用），
+ * 深入分析的证据则全部复用父任务。证据的 capturedAt 是真实抓取时间：早于本任务创建时间的证据不是这次实时抓取的，
+ * 只要有一条就显示“缓存”和最早的抓取时间；否则显示“实时”和最新的抓取时间。没有证据时不显示时间标签。
+ */
+export function evidenceDataTag(view: Pick<TaskView, 'dataMode' | 'createdAt' | 'evidence'>): { mode: DataMode; at: string | null } | null {
+  if (view.dataMode === 'mock') return { mode: 'mock', at: null };
+  const times = view.evidence.map((e) => Date.parse(e.capturedAt)).filter((t) => Number.isFinite(t));
+  if (!times.length) return null;
+  const created = Date.parse(view.createdAt);
+  const oldest = Math.min(...times);
+  if (view.dataMode === 'cache' || (Number.isFinite(created) && oldest < created)) return { mode: 'cache', at: new Date(oldest).toISOString() };
+  return { mode: 'live', at: new Date(Math.max(...times)).toISOString() };
+}

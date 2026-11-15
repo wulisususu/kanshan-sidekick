@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { Claim, DecisionPlan, DecisionSourceContext, SearchAngle, SourceRef } from '../../../../shared/api/types';
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
-import type { TaskView } from '../../../../shared/task/model';
+import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import {
@@ -320,7 +320,8 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
 
   const running = !isTerminal(t.status);
   const searchEmpty = t.status === 'succeeded' && t.evidence.length === 0 && !t.report;
-  const latestCapture = t.evidence.reduce<string | null>((m, e) => (!m || e.capturedAt > m ? e.capturedAt : m), null);
+  // 证据来自搜索缓存或父任务时显示“缓存”，不能因为任务是 live 就标成实时。
+  const dataTag = evidenceDataTag(t);
   const cancel = () => void bridge.tasks.cancel(t.taskId).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
   const valid = (id: string) => evidenceIds.has(id);
   const chooseLean = (label: string) => {
@@ -337,7 +338,8 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
     const r = await bridge.tasks.deepen(t.taskId);
     setDeepening(false);
     if (r.ok) onDeepened(r.data.taskId);
-    else if (r.error.code === 'EVIDENCE_UNAVAILABLE') toast('原来的证据已过期，需要重新搜索。', { label: '重新搜索', run: () => onRetry(t) });
+    // 409 的原因不止“过期”（还有检索没有全部成功、原任务未结束等），服务端消息说明了具体原因。
+    else if (r.error.code === 'EVIDENCE_UNAVAILABLE') toast(r.error.message || '原来的证据不能复用，需要重新搜索。', { label: '重新搜索', run: () => onRetry(t) });
     else toast(errorText(r.error.code, r.error.message));
   };
 
@@ -379,14 +381,14 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
       title="帮我拿主意"
       onBack={running ? undefined : onNewQuestion}
       onClose={close}
-      tag={t.dataMode === 'mock' ? <DataTag mode="mock" /> : latestCapture ? <DataTag mode={t.dataMode} at={latestCapture} /> : undefined}
+      tag={dataTag ? <DataTag mode={dataTag.mode} at={dataTag.at} /> : undefined}
       footer={footer}
       bodyRef={scrollRef}
     >
       {notice && <Banner tone="warn" actions={<Button size="sm" variant="text" onClick={onDismissNotice}>知道了</Button>}>{notice}</Banner>}
       <p className="t-heading">{t.question}</p>
       <p className="t-meta">
-        {t.angles.length || '—'} 个角度 · {t.evidence.length} 条回答{latestCapture ? ` · 抓取 ${hhmm(latestCapture)}` : ''}
+        {t.angles.length || '—'} 个角度 · {t.evidence.length} 条回答{dataTag?.at ? ` · 抓取 ${hhmm(dataTag.at)}` : ''}
         {t.depth === 'full' ? ' · 深入分析' : ''}
       </p>
 
