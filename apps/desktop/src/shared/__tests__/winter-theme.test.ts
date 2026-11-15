@@ -118,3 +118,25 @@ describe('高赞猜猜猜“我更认同”只存本机（评审：原来只在�
     expect(m[`q${LEAN_CAP + 4}`]).toBe('B');
   });
 });
+
+describe('高赞快捷键不误触（任务 2）', () => {
+  it('作答前只有 A / B 作答；Ctrl / ⌘ / Alt 组合键和按住重复不作答', async () => {
+    const { keyAction } = await import('../game/highVote');
+    expect(keyAction({ key: 'a' }, false)).toBe('A');
+    expect(keyAction({ key: 'B' }, false)).toBe('B');
+    expect(keyAction({ key: 'a', ctrlKey: true }, false)).toBeNull();
+    expect(keyAction({ key: 'a', metaKey: true }, false)).toBeNull();
+    expect(keyAction({ key: 'b', altKey: true }, false)).toBeNull();
+    expect(keyAction({ key: 'a', repeat: true }, false)).toBeNull();
+    expect(keyAction({ key: 'Enter' }, false)).toBeNull();
+    expect(keyAction({ key: ' ' }, false)).toBeNull();
+  });
+  it('揭晓后 Enter / 空格下一题；焦点在按钮上时交给按钮（不跳题），A / B 不再作答', async () => {
+    const { keyAction } = await import('../game/highVote');
+    expect(keyAction({ key: 'Enter' }, true)).toBe('next');
+    expect(keyAction({ key: ' ' }, true)).toBe('next');
+    expect(keyAction({ key: ' ', onControl: true }, true)).toBeNull();
+    expect(keyAction({ key: 'Enter', onControl: true }, true)).toBeNull();
+    expect(keyAction({ key: 'a' }, true)).toBeNull();
+  });
+});

@@ -125,3 +125,4 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 .hv-sheet :focus-visible { box-shadow: 0 0 0 2px var(--sheet-bg), 0 0 0 4px #9dbbff; }
 :root[data-motion='off'] .hv-sheet--enter, :root[data-motion='reduced'] .hv-sheet--enter { animation: none; }
 @media (prefers-reduced-motion: reduce) { .hv-burst { display: none; } .hv-sheet--enter { animation: none; } }
+.hv-excerpt-tag { font-size: 11px; line-height: 18px; padding: 0 6px; border-radius: 5px; background: var(--chip-bg); color: var(--ink-2); flex-shrink: 0; }

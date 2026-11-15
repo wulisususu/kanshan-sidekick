@@ -261,7 +261,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       if (!r.ok) toast('看山记得没能清除：系统安全存储不可用');
     }
     const patch: Partial<Prefs> = {};
-    if (sel.games) Object.assign(patch, { playedQuestionIds: [], highVoteBest: { bestStreak: 0, answered: 0, correct: 0 }, juggleBest: 0 });
+    if (sel.games) Object.assign(patch, { playedQuestionIds: [], highVoteBest: { bestStreak: 0, answered: 0, correct: 0 }, highVoteLeans: {}, juggleBest: 0 });
     if (sel.topics) patch.topics = { followed: [], customKeywords: [] };
     if (sel.later) patch.laterCards = [];
     if (Object.keys(patch).length) await apply(patch);
@@ -299,7 +299,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
               {(
                 [
                   ['memory', '看山记得', memCount === null ? '系统安全存储不可用' : `${memCount} 条记忆`],
-                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目'],
+                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”'],
                   ['topics', '关注主题和看山报偏好', ''],
                   ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
                 ] as [keyof typeof sel, string, string][]

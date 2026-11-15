@@ -140,3 +140,26 @@ export function recordLean(map: Readonly<Record<string, OptionId>>, questionId: 
   entries.push([questionId, lean]);
   return Object.fromEntries(entries.slice(-cap));
 }
+
+export interface KeyLike {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  repeat?: boolean;
+  /** 事件目标是否是可操作控件（按钮、输入框、单选等）。 */
+  onControl?: boolean;
+}
+
+/**
+ * 高赞页的快捷键（纯函数）：作答前 A / B 作答；揭晓后 Enter / 空格下一题。
+ * 不误触：带 Ctrl / ⌘ / Alt 的组合键（如 Ctrl+A 全选）、按住不放的重复键都不处理；
+ * 焦点在按钮等控件上时 Enter / 空格交给控件本身（例如在“我更认同 B”上按空格只记录认同，不跳题）。
+ */
+export function keyAction(e: KeyLike, revealed: boolean): OptionId | 'next' | null {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return null;
+  const k = e.key.toUpperCase();
+  if (!revealed) return k === 'A' || k === 'B' ? (k as OptionId) : null;
+  if ((e.key === 'Enter' || e.key === ' ') && !e.onControl) return 'next';
+  return null;
+}

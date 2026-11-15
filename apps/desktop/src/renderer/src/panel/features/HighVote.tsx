@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { GamePack, OptionId } from '../../../../shared/api/types';
-import { answer, currentQuestion, isFinished, next, recordLean, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
+import { answer, currentQuestion, isFinished, keyAction, next, recordLean, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
 import { bridge } from '../../lib/bridge';
 import { decorativeMotion } from '../../lib/appearance';
 import { author, count, dateLabel, hhmm } from '../../lib/format';
@@ -224,9 +224,11 @@ export function HighVote({ navigate, close, toast }: PageProps) {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (summary || !state) return;
-      const k = e.key.toUpperCase();
-      if (!state.reveal && (k === 'A' || k === 'B')) pick(k, document.querySelector<HTMLElement>(`[data-card="${k}"] .hv-pick`));
-      else if (state.reveal && (e.key === 'Enter' || e.key === ' ')) {
+      const t = e.target as HTMLElement | null;
+      const onControl = !!t?.closest?.('button, a, input, textarea, select, [role="radio"], [role="button"]');
+      const act = keyAction({ key: e.key, ctrlKey: e.ctrlKey, metaKey: e.metaKey, altKey: e.altKey, repeat: e.repeat, onControl }, !!state.reveal);
+      if (act === 'A' || act === 'B') pick(act, document.querySelector<HTMLElement>(`[data-card="${act}"] .hv-pick`));
+      else if (act === 'next') {
         e.preventDefault();
         goNext();
       }
@@ -326,6 +328,7 @@ export function HighVote({ navigate, close, toast }: PageProps) {
               <div className="row">
                 <span className={`letter ${o.optionId === 'A' ? 'letter--a' : 'letter--b'}`}>{o.optionId}</span>
                 <span className="grow" style={{ fontSize: 13, fontWeight: 700, color: o.authorName && !(r && !right) ? 'var(--ink)' : 'var(--ink-2)' }}>{author(o.authorName)}</span>
+                {!r && <span className="hv-excerpt-tag">回答摘录</span>}
                 {mine && <span className="t-meta">你选的</span>}
                 {full && <span className={right ? 'hv-votes hv-votes--right num' : 'hv-votes num'}>{right ? `高赞 · ${count(full.voteUpCount)}` : count(full.voteUpCount)}</span>}
               </div>
