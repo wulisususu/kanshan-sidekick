@@ -2,7 +2,7 @@
 
 > **经过**：A / B / C 最初在 `sample/abc-reference` 分支（基于 `main` 的 `5e84492`）作为参考实现完成，当时的用途是与队友 A / B / C 自己实现的版本逐项比较，并在该分支上做了两轮真实知乎联调。
 > 2026-11-15 决定不再等待队友分别开发：在 `codex/live-abc-implementation`（基于 `sample/abc-reference` 的 `2d9f55a`）处理独立复核意见、补齐上线检查，作为**正式实现**经 PR 合入 `main`（见第 6 节）。`sample/abc-reference` 保留原样，不再修改。
-> 契约（规范 V1.0.1、`openapi.yaml`、共享 Mock）**没有改动**。决策引擎仍未实现。
+> 契约（规范 V1.0.1、`openapi.yaml`、共享 Mock）**没有改动**。本文写作时决策引擎尚未实现；之后已在同一分支实现（见第 7 节与 [决策台 README](../../backend/src/features/decision/README.md)）。
 
 ## 1. 分工对应与代码位置
 
@@ -88,8 +88,8 @@ E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scrip
 
 接真实知乎时：在 `backend/.env` 或进程环境里配置 `ZHIHU_ACCESS_SECRET`（以及可选的 `DEEPSEEK_API_KEY`），`KANSHAN_MODE=live npm start`，再运行 `npm run pack:build` 与不带 `E2E_UPSTREAM` 的 E2E 脚本（只跑正常路径，不为构造故障浪费真实额度）。
 
-## 5. 尚未实现
-- 决策引擎（`DecisionEnginePort` 真实实现）：live 模式下仍 `403 FEATURE_DISABLED`。
+## 5. 尚未实现（参考实现阶段）
+- 决策引擎（`DecisionEnginePort` 真实实现）：当时 live 模式下 `403 FEATURE_DISABLED`（已在第 7 节实现）。
 - OAuth / 个人数据、部署、桌面端会话 token 持久化。
 - 契约变更：无。
 
@@ -106,7 +106,14 @@ E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scrip
 - 数据标识复查：看山报 `live` / `cache`（+`stale`），题包固定 `cache`，演示会话与 mock 服务 `mock`；未接入知乎时随手问 `403 FEATURE_DISABLED`、看山报只用旧缓存或 `503`，不会返回演示数据。
 - 文档与注释去掉“样品 / 队友待实现”的说法；`teammate-todo.test.ts` 更名为 `abc-acceptance.test.ts`。
 
-### 6.3 仍未完成
-- **决策引擎**（帮我拿主意、看山报「30 秒看懂」、高赞题跳转）：live 模式下 `403 FEATURE_DISABLED`。后端整体不能称为已完成。
+### 6.3 仍未完成（转正时）
+- **决策引擎**（帮我拿主意、看山报「30 秒看懂」、高赞题跳转）：当时 live 模式下 `403 FEATURE_DISABLED`（已在第 7 节实现）。
 - 部署（HTTPS 反向代理关闭 SSE 缓冲、单实例）、OAuth、桌面端会话 token 持久化、双平台真机联调。
+
+## 7. 帮我拿主意真实引擎（同一分支，后续提交）
+
+- 代码：`backend/src/core/decision/`（`engine.ts` / `planner.ts` / `evidence.ts` / `report.ts`），在 `app.ts` 中只有知乎和 DeepSeek 都配置时接入；路由与深入分析前置检查仍在 `features/decision/routes.ts`。口径与失败矩阵见 [决策台 README](../../backend/src/features/decision/README.md)。
+- 契约**没有改动**。发现并按契约修正的一处前端偏差：桌面端检索计划页允许删到只剩 1 个角度、主进程 IPC 校验也接受 1 个，而规范 / OpenAPI 要求 2–3 个（少于 2 个服务端返回 400）。已改为至少保留 2 个。
+- 测试：`test/core/decision-engine.test.ts`（26 条）；`chatJson` 截断输出的回归测试在 `upstream-adapters.test.ts`（修复前失败）。测试替身 E2E 40/40，真实联调见[联调记录第 9 节](真实知乎联调记录_2026-11-15.md)。
+- 仍未完成：部署、OAuth、桌面端会话 token 持久化、双平台真机；决策台的可选 `question_answers` 扩展、语义核验（P1）、相似回答聚合。
 

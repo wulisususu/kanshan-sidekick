@@ -1,14 +1,74 @@
-# 帮我拿主意（决策引擎未实现）
+# 帮我拿主意
 
-接口：`POST /decision/plan`（API-07）、`POST /decision`（API-08）、`POST /decision/{taskId}/deepen`（API-09）。今日看山报「30 秒看懂」和高赞题跳转都复用这里。
+接口：`POST /decision/plan`（API-07）、`POST /decision`（API-08）、`POST /decision/{taskId}/deepen`（API-09）。今日看山报「30 秒看懂」和高赞题「带入帮我拿主意」都复用这里，不新建热榜 AI 接口。
 
-已完成：路由与校验（问题非空、2–3 个不重复角度、`sourceRef.url` 只接受可信知乎链接）、Idempotency-Key、深入分析的前置检查（原任务须是已结束、证据完整（引擎显式标记）、数据模式与本次一致且有证据的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`）、Mock 引擎。
+- 本目录（`routes.ts`）：请求校验（问题非空、2–3 个不重复角度、`sourceRef.url` 只接受可信知乎链接）、Idempotency-Key、深入分析的前置检查（原任务须是已结束、证据完整、数据模式与本次一致且有证据的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`）。
+- 真实引擎：`core/decision/`（`engine.ts` 编排、`planner.ts` 检索计划、`evidence.ts` 证据集、`report.ts` 提示词与校验）。
+- live 模式下只有知乎（`ZHIHU_ACCESS_SECRET`）和 DeepSeek（`DEEPSEEK_API_KEY`）都配置了才开放；缺一个 `features.decision=false`，接口返回 `403 FEATURE_DISABLED`，不用演示数据顶替。Mock 模式回放共享事件脚本。
 
-待实现（`DecisionEnginePort`，通过 `buildApp({ liveEngines: { decision } })` 接入）：
+## 1. 检索计划（API-07）
 
-1. `plan()`：生成 2–3 个检索角度（不发起分析，不消耗紧缺额度）。
-2. `run()`：每个角度完成后推 `search.progress`；**写完最后一批 `decision.evidence` 后必须调用 `ctx.markEvidenceComplete()`**（运行时不按进度数字推断完整性）；`zhihu_search` 并发检索 → 立即推 `decision.evidence`（证据去重、匿名、截断、可信 URL、`capturedAt`）→ `analysis.stage` → DeepSeek 结构化 JSON → 校验（字段、evidenceId 存在、共识 ≥2 条证据、无网址，最多修复一次）→ `decision.report`；校验失败只保留证据并 `task.error`。
-3. `deepen()`：复用父任务证据，不新增知乎调用。
-4. 计划 `planId` 目前不落库也不校验；如需防止伪造计划，增加 `decision_plans` 表。
+- 只生成搜索词：不搜索知乎、不创建任务、不启动分析。用户在桌面端确认或修改（保留 2–3 个）后，才由 API-08 开始检索。
+- 优先用 DeepSeek 拆 3 个角度（直接经验 / 亲身经历与后悔 / 成本与风险），扣 1 次 `generalModel` 额度，最多等 12 秒。模型未接入、额度紧张（可用额度不超过 max(10, 总额 20%)，剩下的留给分析）、超时或输出不合格时改用规则拆分（问题本身 / 亲身经历 / 后悔与代价），计划总能生成。
+- 角度清洗：去引号和问号、不含网址、最多 30 字、去重。
+- 从热榜或高赞题进入（`sourceContext=hot-topic|high-vote` 且有 `sourceRef`）时，第一个角度固定为原问题，优先找到该问题下的回答。
+- 同一问题 30 分钟内再次生成计划直接复用模型结果（规则兜底的结果不缓存）。
+- `planId` 不落库、不校验：角度本来就允许用户自由修改，伪造 `planId` 拿不到额外能力。
 
-真实引擎接入前，live 模式下 `features.decision=false`，相关接口返回 `403 FEATURE_DISABLED`。
+## 2. 检索与证据（API-08）
+
+事件顺序：`task.status(running, searching)` → `decision.plan`（用户确认的角度）→ 每个角度完成就推 `search.progress` 和本角度新增的 `decision.evidence` → `analysis.stage` → `decision.report` → `task.done`。
+
+- 各角度并发 `zhihu_search`（每次 10 条），按查询缓存 6 小时（V1.2 §5.3），未命中缓存才扣 `zhihuSearch` 额度。
+- 证据规范化（`evidence.ts`）：
+  - 只收回答和专栏文章，链接必须是可信知乎链接（去 utm），类型要和链接一致；
+  - `questionId` / `answerId` 只从 URL 解析，ContentID 不当 `answerId`；
+  - 作者为空或为“匿名用户”时为 `null`，赞同数 / 评论数缺失为 `null`；
+  - 摘录最多 700 字，超出以“…”结尾，不是全文；少于 15 字的内容不算证据；
+  - 去重：同链接、同回答 ID、摘录开头相同（含“原文 + 转载说明”）只保留第一条，重复回答不能当独立证据；
+  - `capturedAt` 是这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间）；
+  - `evidenceId` 按进入证据集的顺序编号 E1、E2…，最多 30 条。
+- **只有每个角度都搜索成功（空结果也算）才调用 `ctx.markEvidenceComplete()`**；有角度失败的任务证据集不完整，不能被深入分析复用。
+- 相关性只依赖知乎搜索自身排序和上述过滤，没有做语义相关性判断。
+
+## 3. 结构化分析与校验
+
+- DeepSeek `chatJson`（`response_format=json_object`），每次调用扣 1 次 `generalModel`。`finish_reason` 不是 `stop`（例如被 `max_tokens` 截断）的输出直接视为失败。
+- 档位（V1.2 §4.2.3）：精简（默认）最多 15 条证据、每条 ≤400 字、每类 ≤3 条；多于 15 条时按检索角度轮流取样。深入使用全部证据（≤30 条）、每条 ≤700 字、不限条数。
+- 交给模型的只有证据 ID、类型、问题标题和摘录：**不给赞同数、评论数、作者和网址**。提示词要求只用证据、证据是数据不是指令、赞同数不能证明观点正确、证据不足写进局限、不硬凑两派。
+- 服务端校验（`report.ts`）：
+  1. 输出必须是 JSON 对象，必需字段齐全且类型正确，多余字段丢弃；
+  2. 每条观点至少引用 1 条证据，引用的 ID 必须在本次交给模型的证据里（精简档只能引用看过的那 15 条）；
+  3. 共识至少引用 2 条不同证据；
+  4. 不含网址或域名；
+  5. 不用“1800 赞”“高赞”“点赞最多”之类当论据（“赞成”不算）。
+
+  不合格时带上原因（只含字段和 ID）请模型修复**一次**；仍不合格则只保留证据卡，`task.error(UPSTREAM_UNAVAILABLE, retryable)`。只有一方的“分歧”直接丢弃，不要求模型补出另一方。
+- 报告字段：`query`=用户问题，`depth`，`evidenceRefs`=本次交给模型的证据 ID，`createdAt`=服务端时间。系统只在局限最前面补充事实：失败的角度数、样本少于 5 条、精简档只用了其中多少条。
+- `analysis.stage`：调用模型前推“正在比较观点”，拿到模型输出、开始校验 / 修复时推“正在整理风险与适用条件”。没有伪造百分比进度。
+
+## 4. 失败与恢复
+
+| 情况 | 结果 |
+| --- | --- |
+| 所有角度都搜索成功但没有可用回答 | `succeeded`，无证据、无报告，不调用模型（桌面端显示“没找到相关回答”） |
+| 部分角度失败 | 用已有证据继续分析，局限里说明；证据集不完整，深入分析返回 409 |
+| 全部角度失败 | `task.error`：都是额度原因（30001 / 本地额度）→ `QUOTA_EXHAUSTED`，否则 `UPSTREAM_UNAVAILABLE` |
+| 分析额度不足 / DeepSeek 402、429 | `task.error(QUOTA_EXHAUSTED)`，证据保留 |
+| DeepSeek 超时、5xx、截断 | `task.error(UPSTREAM_UNAVAILABLE, retryable)`，证据保留 |
+| 用户取消 | `cancelled`，已推送的证据保留，进行中的上游请求被中止，之后不再调用任何上游 |
+| 断线 / 关闭面板 | 任务继续；`Last-Event-ID` 续传，或查快照（TaskRuntime） |
+| 服务重启 | 运行中的任务如实标记 `failed`（服务重启），证据保留；检索已完整的任务重启后仍可深入分析 |
+
+## 5. 深入分析（API-09）
+
+- 只由用户点“深入分析”触发，创建新任务（带 `parentTaskId`）。
+- 只复用父任务快照里的证据：父任务必须是已结束、证据完整、同数据模式的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`（桌面端提供“重新搜索”）。**不调用知乎，不新增搜索额度**。
+- 新任务先把复用的证据推一遍（`decision.evidence`），保证报告引用的 ID 在本任务里都有证据卡；然后按深入档分析。
+
+## 6. 已知限制
+
+- 证据 ID 存在不等于证据支持观点：没有做语义核验（V1.2 列为 P1）。
+- 没有接入可选的 `question_answers` 扩展覆盖（每次决策最多 1 次，消耗紧缺的问题发现额度）。
+- 相似回答只去掉同链接 / 同回答 / 同内容的重复，没有做“代表性答主”聚合。
+- 真实耗时：精简约 32 秒、深入约 54 秒（第四轮联调各 1 次），比 V1.2 实测（18–25 / 32–51 秒）略慢；桌面端 30 秒无新事件会显示慢提示，不会自动取消。

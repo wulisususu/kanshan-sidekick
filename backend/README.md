@@ -2,7 +2,7 @@
 
 Fastify + TypeScript + SQLite（Node 内置 `node:sqlite`）。实现[接口规范 V1.0](../docs/api/刘看山_统一接口规范_V1.0.md)，请求校验直接使用 [`contracts/openapi.yaml`](../contracts/openapi.yaml)，Mock 数据直接读取 [`contracts/mock/`](../contracts/mock/)，不在后端复制字段。
 
-> 当前状态：Mock 模式下全部 12 个接口可用。live 模式下**今日看山报、高赞题包、随手问是正式实现**，接入真实知乎与 DeepSeek（知乎 HTTP 适配器、DeepSeek 适配器、随手问引擎、题包每日调度、quota 校准），已用真实凭证联调（记录见 [`docs/reference/`](../docs/reference/)）。**决策引擎仍未实现**，「帮我拿主意」相关接口在 live 模式下如实返回 `403 FEATURE_DISABLED`，所以后端整体尚未完成（见下方「完成情况」）。
+> 当前状态：Mock 模式下全部 12 个接口可用。live 模式下**今日看山报、高赞题包、随手问、帮我拿主意（含 30 秒看懂、高赞题跳转、深入分析）都是正式实现**，接入真实知乎与 DeepSeek，已用真实凭证联调（记录见 [`docs/reference/`](../docs/reference/)）。部署、OAuth、桌面端会话持久化和双平台真机验证还没有做，所以后端与整体产品都不能称为已完成（见下方「完成情况」）。
 
 ## 快速开始
 
@@ -58,7 +58,7 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `DATABASE_PATH` | `data/kanshan.db` | SQLite 文件路径；测试使用 `:memory:` |
 | `SESSION_TTL_MINUTES` / `SESSION_RENEW_GRACE_HOURS` | `120` / `24` | 会话有效期；过期后仍可凭旧 token 续期（继承任务归属）的宽限期 |
 | `TRUSTED_PROXIES` | 空 | 可信反向代理的 IP 或 CIDR，逗号分隔；为空时忽略转发头并按直接连接的 IP 限流 |
-| `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中** |
+| `ZHIHU_ACCESS_SECRET` / `DEEPSEEK_API_KEY` | — | 上游密钥，**只放在后端环境变量中**。live 模式下：缺知乎则随手问和帮我拿主意关闭；缺 DeepSeek 则帮我拿主意关闭、随手问没有降级回答 |
 | `QUOTA_*` | 见 `.env.example` | 每日额度、预留比例和计数时区 |
 | `ZHIHU_API_BASE` / `DEEPSEEK_API_BASE` | 官方地址 | 必须 https；仅 127.0.0.1 / localhost 允许 http（本机测试替身） |
 | `BACKGROUND_JOBS` | `true`（test 环境 `false`） | live 模式且配置了知乎时运行题包刷新与 quota 校准 |
@@ -93,7 +93,8 @@ backend/src/
     zhihu/search.ts        带额度与缓存的知乎搜索（随手问来源）
     upstream.ts / text.ts  上游 HTTP 与 SSE 工具；不可信文本清洗
     ask/engine.ts          LiveQuickAskEngine：随手问真实引擎（直答流、来源、降级、熔断）
-    model/deepseek.ts      DeepSeekModel：通用模型（随手问降级；决策台待用）
+    model/deepseek.ts      DeepSeekModel：通用模型（随手问降级、决策台检索计划与结构化分析）
+    decision/              LiveDecisionEngine：检索计划、证据集、结构化分析与校验、深入分析
     zhihu/url.ts           可信链接清洗、问题/回答 ID 解析（A/B/C 共用）
     model/port.ts          通用模型（DeepSeek）接口
     tasks/                 TaskRuntime、事件快照、SSE、Mock 回放引擎
@@ -103,7 +104,7 @@ backend/src/
     daily-brief/           今日看山报：GET /brief
     high-vote-game/        高赞猜猜猜：GET /game/high-vote/pack、题包存储与生成
     quick-ask/             随手问：POST /ask 校验、会话归属、来源卡映射与追问上下文
-    decision/              帮我拿主意：/decision/plan、/decision、/decision/{id}/deepen（引擎未实现）
+    decision/              帮我拿主意：/decision/plan、/decision、/decision/{id}/deepen（校验与深入分析前置检查）
 ```
 
 模块边界（规范 §1）：各业务模块的代码只放在自己的 `features/<模块>/` 目录。修改 `core/**`、`contracts/**` 或接口字段时，先走契约变更流程：依次更新规范、`openapi.yaml`、Mock 和 CHANGELOG，然后各模块再改代码。
@@ -147,11 +148,20 @@ backend/src/
 4. **DeepSeek `ModelPort` 实现**（`streamText` / `chatJson`）。
 5. **启动保护**：生产环境拒绝 mock 模式和本机 http 上游（测试替身）；live 模式缺密钥、上游不是官方地址或关闭后台任务时启动日志给出提示，`/health` 为 `degraded`。
 
+已完成（live 正式实现：帮我拿主意，口径见 [决策台 README](src/features/decision/README.md)）：
+
+1. **检索计划**：DeepSeek 拆 2–3 个可编辑角度（超时 / 额度不足 / 输出不合格时改用规则拆分），不搜索、不启动分析；从热榜 / 高赞题进入时第一个角度是原问题。
+2. **证据先行**：各角度并发 `zhihu_search`（按查询缓存 6 小时），每个角度完成就推 `search.progress` 与新增 `decision.evidence`；证据去重、可信链接、匿名为 `null`、摘录截断、带真实抓取时间。
+3. **结构化分析与校验**：DeepSeek JSON 输出；校验字段、evidenceId、共识 ≥2 条证据、无网址、不拿赞同数当论据，最多修复一次，仍不合格只保留证据卡并 `task.error`。模型输入不含赞同数、作者和网址。
+4. **失败处理**：空结果如实成功（无报告）、部分角度失败继续分析并在局限中说明（证据集不完整，不能深入分析）、全部失败 / 额度不足 / 模型异常时保留已得证据；取消后不再调用任何上游。
+5. **深入分析**：只复用完整、同数据模式、已结束父任务的证据，不再调用知乎。
+
 实现经过：A/B/C 最初在 `sample/abc-reference` 分支作为参考实现完成并做真实联调，随后在 `codex/live-abc-implementation` 处理独立复核意见、转为正式实现（对照说明见 [`docs/reference/ABC_参考实现对照说明.md`](../docs/reference/ABC_参考实现对照说明.md)）。
 
 未完成：
 
-1. **决策引擎（未实现）**：并发检索、先推证据、结构化分析、证据 ID 校验、深入分析。live 模式下 `features.decision=false`，接口返回 `403 FEATURE_DISABLED`；今日看山报的「30 秒看懂」和高赞题跳转依赖它，在 live 模式下同样不可用。
-2. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
-3. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
-4. 桌面端目前只在内存中保留上一个会话 token，应用重启后还不能恢复旧任务。
+1. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
+2. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
+3. 桌面端目前只在内存中保留上一个会话 token，应用重启后还不能恢复旧任务。
+4. 决策台的可选能力：`question_answers` 扩展覆盖（V1.2 §4.2.2 步骤 3，可选，未接入）、证据与观点的语义核验（V1.2 列为 P1）、相似回答聚合（目前只去掉同链接 / 同回答 / 同内容的重复）。
+5. Windows / macOS 真机验证。
