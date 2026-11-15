@@ -369,6 +369,11 @@ export class WindowManager {
       this.panelShown = false;
       this.clearPrewarmTimer();
       if (wasShown) this.hooks.onPanelOpenChanged(false);
+      // 面板关闭（常见：单击桌宠收起面板）后按当前光标重新同步桌宠热区，光标停在角色上不动也能马上再点。
+      if (wasShown) {
+        this.resetPetInteraction();
+        this.pointer.sync();
+      }
     });
     win.on('show', () => (this.panelShown = true));
     load(win, 'panel');

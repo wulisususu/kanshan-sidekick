@@ -26,9 +26,8 @@ import { bridge } from '../lib/bridge';
 import { assetUrl, PetPlaceholder } from '../design-system/PetStill';
 import { IconBall, IconBookmark, IconChat, IconGear, IconNews, IconScale } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
+import { PetPointerController } from '../../../shared/pet/pointer-state';
 
-const LEAVE_DELAY_MS = 80;
-const FALLBACK_MS = 2000;
 const HOVER_WAKE_MS = 600;
 const DRAG_THRESHOLD = 4;
 
@@ -80,9 +79,18 @@ export function PetApp() {
   const [dueMemories, setDueMemories] = useState<KanshanMemory[]>([]);
   const [assetsOk, setAssetsOk] = useState(true);
   const masks = useRef(new Map<PetAction, HitMask>());
-  const ignoring = useRef(true);
-  const leaveTimer = useRef<number | null>(null);
-  const lastMove = useRef(Date.now());
+  /** 穿透 / 可点击状态（shared/pet/pointer-state.ts）。over 通过 ref 取最新的热区判断。 */
+  const overRef = useRef<(x: number, y: number) => boolean>(() => false);
+  const pointer = useRef<PetPointerController | null>(null);
+  if (!pointer.current) {
+    pointer.current = new PetPointerController({
+      setIgnore: (v) => bridge.pet.setIgnoreMouse(v),
+      over: (x, y) => overRef.current(x, y),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (id) => window.clearTimeout(id),
+    });
+  }
   const hoverTimer = useRef<number | null>(null);
   const bubbleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -239,11 +247,6 @@ export function PetApp() {
   const bubble = dragging || menuOpen || preview ? null : pickBubble([...bubbles, ...derivedBubbles].filter((b) => !dismissed.has(b.id)), now);
 
   // ---------- 穿透与热区 ----------
-  const setIgnore = useCallback((ignore: boolean) => {
-    if (ignoring.current === ignore) return;
-    ignoring.current = ignore;
-    bridge.pet.setIgnoreMouse(ignore);
-  }, []);
 
   const bodyHit = useCallback(
     (x: number, y: number) => {
@@ -258,11 +261,13 @@ export function PetApp() {
     (x: number, y: number) => bodyHit(x, y) || inRect(rectOf(bubbleRef.current), x, y) || inRect(rectOf(menuRef.current), x, y) || inRect(rectOf(previewRef.current), x, y),
     [bodyHit],
   );
+  overRef.current = overInteractive;
 
   /** 中断进行中的按下 / 拖动（指针被取消、捕获丢失、颠球开始或结束）：拖过就按松手吸附处理，没拖过不算单击。 */
   const cancelDrag = useCallback(() => {
     const d = drag.current;
     drag.current = null;
+    pointer.current?.setDragging(false);
     if (d?.moved) {
       setDragging(false);
       bridge.pet.dragEnd();
@@ -270,8 +275,6 @@ export function PetApp() {
   }, []);
 
   const clearPointerTimers = useCallback(() => {
-    if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
-    leaveTimer.current = null;
     if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
     hoverTimer.current = null;
   }, []);
@@ -280,19 +283,8 @@ export function PetApp() {
     const onMove = (e: MouseEvent) => evaluate(e.clientX, e.clientY);
     // 热区判断：系统转发的 mousemove 和主进程推送的光标位置（bridge.pet.onPointer）都走这里。
     const evaluate = (clientX: number, clientY: number) => {
-      lastMove.current = Date.now();
+      pointer.current!.move(clientX, clientY);
       if (drag.current) return;
-      const over = overInteractive(clientX, clientY);
-      if (over) {
-        if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = null;
-        setIgnore(false);
-      } else if (!leaveTimer.current && !ignoring.current) {
-        leaveTimer.current = window.setTimeout(() => {
-          leaveTimer.current = null;
-          setIgnore(true);
-        }, LEAVE_DELAY_MS);
-      }
       const onBody = bodyHit(clientX, clientY);
       document.body.style.cursor = onBody ? 'pointer' : 'default';
       if (onBody && !hoverTimer.current) {
@@ -306,25 +298,19 @@ export function PetApp() {
         hoverTimer.current = null;
       }
     };
-    const onLeave = () => setIgnore(true);
+    const onLeave = () => pointer.current!.leave();
     const offPointer = bridge.pet.onPointer((p) => {
       if (p.reset) {
         // 主进程刚把窗口重置为穿透：同步本地状态，丢掉覆盖窗口出现前留下的按下 / 计时器，再按当前光标重新判断。
-        ignoring.current = true;
         cancelDrag();
         clearPointerTimers();
+        pointer.current!.reset();
       }
       if (p.inside) evaluate(p.x, p.y);
-      else if (!drag.current) {
-        if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = null;
-        setIgnore(true);
-      }
+      else pointer.current!.leave();
     });
-    // 兜底：任何情况下都不能让鼠标被透明窗口卡住
-    const fallback = window.setInterval(() => {
-      if (!ignoring.current && !drag.current && !menuOpen && !preview && Date.now() - lastMove.current > FALLBACK_MS) setIgnore(true);
-    }, 500);
+    // 兜底：长时间收不到任何上报（主进程心跳也没有）才改回穿透，不能让鼠标被透明窗口卡住
+    const fallback = window.setInterval(() => pointer.current!.tick(), 500);
     window.addEventListener('mousemove', onMove);
     document.addEventListener('mouseleave', onLeave);
     return () => {
@@ -333,7 +319,10 @@ export function PetApp() {
       window.clearInterval(fallback);
       offPointer();
     };
-  }, [overInteractive, bodyHit, setIgnore, anim.action, service, menuOpen, preview, cancelDrag, clearPointerTimers]);
+  }, [bodyHit, anim.action, service, cancelDrag, clearPointerTimers]);
+
+  // 菜单 / 预览卡打开期间窗口保持可交互
+  useEffect(() => pointer.current?.setHolding(menuOpen || !!preview), [menuOpen, preview]);
 
   // ---------- 菜单 ----------
   const openMenu = useCallback(async () => {
@@ -419,6 +408,7 @@ export function PetApp() {
     if (e.button !== 0 || !bodyHit(e.clientX, e.clientY)) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     drag.current = { x: e.screenX, y: e.screenY, moved: false, id: e.pointerId };
+    pointer.current?.setDragging(true);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -438,6 +428,7 @@ export function PetApp() {
   const onPointerUp = async () => {
     const d = drag.current;
     drag.current = null;
+    pointer.current?.setDragging(false);
     if (!d) return;
     setLastInteraction(Date.now());
     if (d.moved) {

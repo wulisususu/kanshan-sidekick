@@ -9,8 +9,13 @@
  * 这里由主进程定时读取光标位置（screen.getCursorScreenPoint，开销很小），光标在桌宠窗口范围内时把窗口坐标推给渲染进程，
  * 与系统转发的 mousemove 走同一套热区判断；离开时推一次 inside=false。系统转发正常时两条路结果一致，互不冲突。
  * 颠球进行中暂停推送（覆盖窗口负责输入）；结束时 sync() 强制推送一次当前状态。
+ * 光标停在窗口内不动时每 HEARTBEAT_MS 重发一次（心跳）：渲染进程的兜底只在“完全收不到上报”时才改回穿透，
+ * 静止的光标也能让窗口保持 / 恢复可点击。
  */
 import type { PetPointer } from '../shared/ipc';
+
+/** 光标静止在桌宠窗口内时的重发间隔。 */
+export const HEARTBEAT_MS = 500;
 
 export interface Point { x: number; y: number }
 export interface Bounds { x: number; y: number; width: number; height: number }
@@ -22,11 +27,13 @@ export interface PetPointerDeps {
   /** 是否需要推送（颠球进行中为 false）。 */
   active(): boolean;
   send(p: PetPointer): void;
+  now?(): number;
 }
 
 export class PetPointerWatch {
   private inside = false;
   private last: string | null = null;
+  private lastSent = 0;
 
   constructor(private readonly deps: PetPointerDeps) {}
 
@@ -54,7 +61,11 @@ export class PetPointerWatch {
     const within = x >= 0 && y >= 0 && x < b.width && y < b.height;
     if (within) {
       const key = `${x},${y}`;
-      if (reset || key !== this.last) this.deps.send(reset ? { inside: true, x, y, reset: true } : { inside: true, x, y });
+      const now = this.deps.now ? this.deps.now() : Date.now();
+      if (reset || key !== this.last || now - this.lastSent >= HEARTBEAT_MS) {
+        this.deps.send(reset ? { inside: true, x, y, reset: true } : { inside: true, x, y });
+        this.lastSent = now;
+      }
       this.inside = true;
       this.last = key;
     } else {

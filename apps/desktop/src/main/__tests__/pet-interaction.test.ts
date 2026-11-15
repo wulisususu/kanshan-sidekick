@@ -169,6 +169,17 @@ describe('颠球结束后桌宠交互恢复', () => {
     expect(pointers(pet).at(-1)).toMatchObject({ inside: true, reset: true });
   });
 
+  it('面板关闭后立即按当前光标同步桌宠指针状态（单击桌宠收起面板后原地再点也能响应）', () => {
+    const { wm, pet } = setup();
+    wm.openPanel({ route: 'settings' });
+    const panel = wm.panel as unknown as FakeWindow;
+    wm.panelDidLoad();
+    Object.assign(cursor, bodyOf(pet));
+    pet.sent = [];
+    panel.close();
+    expect(pointers(pet).at(-1)).toEqual({ inside: true, x: 140, y: 208, reset: true });
+  });
+
   it('面板被临时隐藏时 togglePanel 返回 false（桌宠改为打开菜单）；面板可见时收起并返回 true', () => {
     const { wm, panelChanges } = setup();
     wm.openPanel({ route: 'playground' });
@@ -205,6 +216,19 @@ describe('PetPointerWatch（主进程光标推送）', () => {
     w.tick();
     w.tick();
     expect(sent).toEqual([{ inside: true, x: 140, y: 208 }, { inside: true, x: 141, y: 208 }, { inside: false }]);
+  });
+
+  it('光标停在窗口内不动：每 500ms 重发一次当前位置（心跳），渲染进程据此纠正被兜底改成的穿透', () => {
+    let now = 0;
+    const sent: PetPointer[] = [];
+    const w = new PetPointerWatch({ cursor: () => ({ x: 240, y: 308 }), bounds: () => ({ x: 100, y: 100, width: 280, height: 300 }), active: () => true, send: (p) => sent.push(p), now: () => now });
+    w.tick();
+    for (let i = 0; i < 20; i++) {
+      now += 50;
+      w.tick();
+    }
+    expect(sent.length).toBe(3); // 0ms 首次 + 500ms + 1000ms 两次心跳
+    expect(sent.every((p) => p.inside && p.x === 140 && p.y === 208)).toBe(true);
   });
 
   it('暂停（颠球中）或桌宠隐藏时停止推送；sync 强制推送当前状态并带 reset', () => {
