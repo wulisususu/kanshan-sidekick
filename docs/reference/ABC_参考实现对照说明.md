@@ -68,7 +68,7 @@
 | `npm run check:secrets` | 通过 |
 | 端到端（Linux）：测试替身上游 → live 后端（`dist/`）→ 桌面端 `HttpApiClient` | 20/20 项通过：A 实时 / 缓存、B 只读快照且 GET 不触发搜索、C 流式 + 来源 + 追问 + 取消 + 直答 429 降级 + 搜索失败；每个响应和 SSE 事件按 OpenAPI 校验；日志中没有密钥和用户问题 |
 | 真实 DeepSeek（`DeepSeekModel`） | `streamText` 与 `chatJson` 各 1 次最小调用成功 |
-| **真实知乎上游**（2026-11-15） | 经本机中继 `scripts/zhihu-cli-relay.mjs`（密钥留在 zhihu-cli 密钥链）验证：A 9/9、B 两轮各 5/5、C 16/16（桌面端 HttpApiClient）；真实调用 hot_list 1、搜索 17、直答 2、DeepSeek 2。后端直连知乎的鉴权头尚未验证。详见 [真实知乎联调记录](真实知乎联调记录_2026-11-15.md) |
+| **真实知乎上游**（2026-11-15） | 第一轮经本机中继 `scripts/zhihu-cli-relay.mjs`：A 9/9、B 两轮各 5/5、C 16/16。第二轮用 `scripts/with-keyring-secret.py` 从系统凭证库临时注入密钥，**后端直连知乎**：鉴权、A、B、C（E2E 16/16）与直答多轮上下文全部通过。两轮合计真实调用 hot_list 2、搜索 22、直答 4、DeepSeek 2。详见 [真实知乎联调记录](真实知乎联调记录_2026-11-15.md) |
 
 复现端到端：
 

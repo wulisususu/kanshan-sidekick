@@ -40,6 +40,7 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 | `npm run api:types` | 从 `contracts/openapi.yaml` 重新生成 `src/contracts/openapi.generated.ts` |
 | `npm run check:secrets` | 扫描仓库中的疑似密钥（提交前执行） |
 | `npm run pack:build` | 手动生成一次高赞题包（需 live 模式 + `ZHIHU_ACCESS_SECRET`；每题 1 次知乎搜索） |
+| `python3 scripts/with-keyring-secret.py -- <命令>` | Linux 开发机：从系统凭证库（zhihu-cli 保存的条目）临时注入 `ZHIHU_ACCESS_SECRET` 给子进程，不打印、不落盘；凭证库锁定时退出并提示 |
 | `node scripts/zhihu-cli-relay.mjs 18932` | 开发机联调中继：后端没有配置知乎密钥时，经 zhihu-cli（密钥留在系统密钥链）取得真实响应；有调用上限，原始响应存到已忽略的 `spike/raw/relay/` |
 | `node scripts/fake-upstream.mjs 18931` | 本机上游测试替身（按知乎 / DeepSeek 协议返回标注“［测试替身］”的数据），用于端到端验证 |
 | `npx tsx scripts/e2e-desktop-client.ts` | 用桌面端真实 `HttpApiClient` 跑 A/B/C 端到端（`E2E_BASE`、可选 `E2E_UPSTREAM`） |
