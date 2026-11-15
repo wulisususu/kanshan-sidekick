@@ -108,7 +108,7 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
   async run(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks): Promise<void> {
     ctx.emit('task.status', { status: 'running', stage: 'answering' });
     const history = (hooks.history?.(ctx.input.conversationId) ?? []).slice(-4);
-    const sourcesP = this.loadSources(ctx, hooks);
+    const sourcesP = this.loadSources(ctx, hooks, history);
 
     const answer = await this.answer(ctx, history, sourcesP);
     const sources = await sourcesP;
@@ -127,10 +127,19 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
 
   // ---- 来源链路 ----
 
-  private async loadSources(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks): Promise<SourceOutcome> {
+  /**
+   * 来源搜索词：追问（如“那什么时候应该两者结合？”）单独搜索会得到无关结果（联调实测），
+   * 所以有上下文时在前面带上上一轮问题（截断到 60 字），保证当前问题仍在 100 字搜索词上限之内。
+   */
+  static sourceQuery(question: string, history: AskTurn[]): string {
+    const prev = history.at(-1)?.question;
+    return prev ? `${truncate(prev.replace(/\s+/g, ' ').trim(), 60).replace(/…$/, '')} ${question}` : question;
+  }
+
+  private async loadSources(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks, history: AskTurn[]): Promise<SourceOutcome> {
     let outcome: SourceOutcome;
     try {
-      const r = await this.o.search.search(ctx.input.question, 10, ctx.signal);
+      const r = await this.o.search.search(LiveQuickAskEngine.sourceQuery(ctx.input.question, history), 10, ctx.signal);
       const cards = hooks.mapSources(r.items, ctx.input.question, iso(r.storedAt)).slice(0, this.sourceLimit);
       outcome = { status: cards.length ? 'available' : 'empty', cards, items: r.items };
     } catch (err) {

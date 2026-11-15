@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import { GENERAL_MODEL_SYSTEM_PROMPT } from '../../src/core/ask/engine.js';
+import { GENERAL_MODEL_SYSTEM_PROMPT, LiveQuickAskEngine } from '../../src/core/ask/engine.js';
 import { ConversationStore, HISTORY_TURNS } from '../../src/features/quick-ask/conversations.js';
 import { mapSources, SOURCE_EXCERPT_MAX } from '../../src/features/quick-ask/sources.js';
 import { normalizeQuestion } from '../../src/features/quick-ask/validate.js';
@@ -133,6 +133,17 @@ describe('追问归属与上下文（队友 C）', () => {
     ]);
     await waitForTask(app, s, (await ask(s, '另起一个话题', null)).json().data.taskId, finished);
     expect(zhihu.directMessages[2]).toEqual([{ role: 'user', content: '另起一个话题' }]);
+  });
+
+  it('追问的来源搜索带上上一轮问题（单独搜“那……呢”会得到无关来源，联调实测）；新会话只搜当前问题', async () => {
+    const { zhihu, s } = await setup();
+    const first = (await ask(s, 'RAG 和微调有什么区别？', null)).json().data;
+    await waitForTask(app, s, first.taskId, finished);
+    await waitForTask(app, s, (await ask(s, '那什么时候应该两者结合？', first.conversationId)).json().data.taskId, finished);
+    expect(zhihu.searchQueries).toEqual(['RAG 和微调有什么区别？', 'RAG 和微调有什么区别？ 那什么时候应该两者结合？']);
+    const long = '很长的上一轮问题'.repeat(20);
+    expect(LiveQuickAskEngine.sourceQuery('当前问题', [{ question: long, answer: 'a' }])).toMatch(/^很长的上一轮问题.{0,60} 当前问题$/);
+    expect(LiveQuickAskEngine.sourceQuery('当前问题', [])).toBe('当前问题');
   });
 
   it('失败或只有来源的回答不进入追问上下文', async () => {
