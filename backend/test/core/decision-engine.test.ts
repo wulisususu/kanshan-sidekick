@@ -183,6 +183,37 @@ describe('证据规范化', () => {
   });
 });
 
+describe('证据去重（评审回归）', () => {
+  const at = '2026-11-14T06:00:00.000Z';
+  const background = '［测试替身］背景：我和题主情况几乎一样，二十八岁，在二线城市工作五年，存款三十万左右，家里没有负担，父母身体也还不错，所以当时纠结了很久。';
+  const pro = `${background}最后我选择了辞职创业，现在回头看非常值得，强烈支持。`;
+  const con = `${background}最后我选择了留下，后来看到身边创业的朋友都很辛苦，坚决反对。`;
+
+  it('开头相同（超过 60 字）、结论相反的两条回答都保留，不会丢掉反方', () => {
+    const set = new EvidenceSet();
+    const added = set.add([item(1, 1, { contentText: pro }), item(1, 2, { contentText: con })], 0, at);
+    expect(added.map((e) => e.evidenceId)).toEqual(['E1', 'E2']);
+    expect(added[0]!.excerpt).toContain('强烈支持');
+    expect(added[1]!.excerpt).toContain('坚决反对');
+  });
+
+  it('只是已有回答的开头部分、或只多了转载 / 著作权说明的才算重复', () => {
+    const set = new EvidenceSet();
+    set.add([item(1, 1, { contentText: pro })], 0, at);
+    const again = set.add(
+      [
+        item(2, 1, { contentText: background }), // 已有回答的开头部分，没有新内容
+        item(2, 2, { contentText: `${pro}\n\n著作权归作者所有。商业转载请联系作者获得授权，非商业转载请注明出处。` }),
+        item(2, 3, { contentText: `${pro}\n\n补充：创业第二年现金流断过一次，靠贷款才撑过去，这一点一定要提前想好。` }), // 有实质新内容
+      ],
+      1,
+      at,
+    );
+    expect(again.map((e) => e.evidenceId)).toEqual(['E2']);
+    expect(again[0]!.excerpt).toContain('现金流');
+  });
+});
+
 // ---------- 报告校验 ----------
 
 describe('报告校验', () => {
@@ -284,6 +315,22 @@ describe('检索计划（API-07）', () => {
     const { p } = planner(new ScriptedModel());
     const angles = await p.plan({ question: '［测试替身］热榜上的问题？', sourceContext: 'hot-topic', sourceRef: { questionId: '9001', url: 'https://www.zhihu.com/question/9001' } });
     expect(angles.map((a) => a.query)).toEqual(['［测试替身］热榜上的问题', '［测试替身］角度甲', '［测试替身］角度乙']);
+  });
+
+  it('长问题：原问题角度和规则兜底角度都保留开头的对象和结尾的限定条件，且不超过 60 字', async () => {
+    const long = '请问三十岁在二线城市做了七年测试工程师，现在想转行做产品经理，但是家里有房贷每月八千，孩子刚上幼儿园，只能接受降薪百分之二十以内，值得吗？';
+    expect(Array.from(long).length).toBeGreaterThan(60);
+    const rules = (await planner(new ScriptedModel(), { QUOTA_GENERAL_MODEL: '0' }).p.plan({ question: long, sourceContext: 'panel', sourceRef: null })).map((a) => a.query);
+    expect(rules).toHaveLength(3);
+    for (const q of rules) {
+      expect(q).toContain('三十岁');
+      expect(q).toContain('降薪百分之二十以内');
+      expect(Array.from(q).length).toBeLessThanOrEqual(60);
+    }
+    const hot = await planner(new ScriptedModel()).p.plan({ question: long, sourceContext: 'hot-topic', sourceRef: { questionId: '9001', url: 'https://www.zhihu.com/question/9001' } });
+    expect(hot[0]!.query).toContain('三十岁');
+    expect(hot[0]!.query).toContain('降薪百分之二十以内');
+    expect(Array.from(hot[0]!.query).length).toBeLessThanOrEqual(60);
   });
 
   it('POST /decision/plan 只生成计划：不搜索知乎、不创建任务', async () => {
@@ -405,6 +452,43 @@ describe('真实决策任务（API-08）', () => {
     expect(deep.json().error.code).toBe('EVIDENCE_UNAVAILABLE');
   });
 
+  it('部分角度失败且证据多于 15 条：局限不提示去点“深入分析”，而是说明需要重新搜索；深入分析 409 带原因', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      if (q === ANGLES[2]!.query) throw zhihuError('unavailable', 90001);
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      return Array.from({ length: 10 }, (_, i) => item(angle, i + 1));
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [goodReport()];
+    const taskId = await decide(s);
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.evidence).toHaveLength(20);
+    const text = snap.report.limitations.join('\n');
+    expect(text).toContain('精简分析只用了其中 15 条回答（共 20 条）');
+    expect(text).not.toContain('点“深入分析”');
+    expect(text).toContain('不能深入分析，重新搜索后才可以');
+    const deep = await post(s, `/decision/${taskId}/deepen`, { depth: 'full' });
+    expect(deep.statusCode).toBe(409);
+    expect(deep.json().error.message).toContain('证据不完整');
+  });
+
+  it('同一角度 1 小时后再次分析：命中搜索缓存、不再搜索知乎，证据保留第一次的真实抓取时间（早于新任务创建时间）', async () => {
+    const { zhihu, model, s } = await setup();
+    model.replies = [goodReport(), goodReport()];
+    const first = await decide(s);
+    const a = await waitForTask(app!, s, first, terminal);
+    expect(zhihu.calls.search).toBe(3);
+    (app!.clock as FakeClock).advance(3600_000);
+    const second = await decide(s, { question: `${QUESTION}（再问一次）` });
+    const b = await waitForTask(app!, s, second, terminal);
+    expect(b.status).toBe('succeeded');
+    expect(zhihu.calls.search).toBe(3);
+    expect(b.evidence.map((e: { capturedAt: string }) => e.capturedAt)).toEqual(a.evidence.map((e: { capturedAt: string }) => e.capturedAt));
+    for (const e of b.evidence as { capturedAt: string }[]) expect(Date.parse(e.capturedAt)).toBeLessThan(Date.parse(b.createdAt));
+  });
+
   it('全部角度失败：额度原因报 QUOTA_EXHAUSTED，其他原因报 UPSTREAM_UNAVAILABLE；都不调用模型', async () => {
     const zhihu = new FakeZhihu();
     zhihu.searchResult = zhihuError('rate_limit', 30001);
@@ -412,6 +496,7 @@ describe('真实决策任务（API-08）', () => {
     const t1 = await decide(a.s);
     expect(await waitForTask(app!, a.s, t1, terminal)).toMatchObject({ status: 'failed', error: { code: 'QUOTA_EXHAUSTED' }, evidence: [] });
     expect(a.model.calls).toHaveLength(0);
+    expect(zhihu.calls.search).toBe(6); // 30001 每个角度重试一次
     await app!.close();
 
     const z2 = new FakeZhihu();
@@ -419,6 +504,30 @@ describe('真实决策任务（API-08）', () => {
     const b = await setup({ zhihu: z2 });
     const t2 = await decide(b.s);
     expect(await waitForTask(app!, b.s, t2, terminal)).toMatchObject({ status: 'failed', error: { code: 'UPSTREAM_UNAVAILABLE', retryable: true } });
+    expect(z2.calls.search).toBe(3); // 其他错误不重试
+  });
+
+  it('并发搜索偶发 30001（频率限制）：等一会儿重试一次成功，证据集完整，可以深入分析', async () => {
+    const zhihu = new FakeZhihu();
+    let limited = false;
+    zhihu.searchResult = (q: string) => {
+      if (q === ANGLES[1]!.query && !limited) {
+        limited = true;
+        throw zhihuError('rate_limit', 30001);
+      }
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      return [item(angle, 1), item(angle, 2)];
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [goodReport(), goodReport()];
+    const taskId = await decide(s);
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.evidence).toHaveLength(6);
+    expect(zhihu.calls.search).toBe(4);
+    expect(snap.report.limitations.join('')).not.toContain('搜索失败');
+    const deep = await post(s, `/decision/${taskId}/deepen`, { depth: 'full' });
+    expect(deep.statusCode, deep.body).toBe(202);
   });
 
   it('本地知乎搜索额度不足（全局预留）也按额度不足处理', async () => {
@@ -478,6 +587,9 @@ describe('真实决策任务（API-08）', () => {
     const snap = await waitForTask(app!, s, taskId, terminal);
     expect(snap).toMatchObject({ status: 'cancelled', evidence: [] });
     expect(model.calls).toHaveLength(0);
+    // 没有其他人在等这些搜索：取消要传到底层知乎请求，而不是让它们在后台继续跑完。
+    expect(zhihu.searchSignals).toHaveLength(3);
+    expect(zhihu.searchSignals.every((sig) => sig?.aborted)).toBe(true);
   });
 
   it('精简档只把 15 条证据交给模型并说明；深入分析复用全部 30 条，不再搜索知乎', async () => {

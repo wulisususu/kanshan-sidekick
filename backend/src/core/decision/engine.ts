@@ -9,12 +9,14 @@
  *
  * 结果与失败：
  *   - 所有角度都搜索成功但没有可用回答 → 任务 succeeded、没有证据也没有报告（前端显示“没找到相关回答”），不调用模型；
- *   - 部分角度失败 → 用已有证据继续分析，局限里如实说明；证据集不算完整，不能深入分析；
+ *   - 知乎 30001（可能只是并发触发的频率限制）→ 该角度等 1.2 秒重试一次；
+ *   - 部分角度失败 → 用已有证据继续分析，局限里如实说明（不提示去点深入分析）；证据集不算完整，不能深入分析；
  *   - 全部角度失败 → task.error（都是额度原因时 QUOTA_EXHAUSTED，否则 UPSTREAM_UNAVAILABLE）；
  *   - 分析额度不足 / 模型异常 / 两次输出都不合格 → task.error，已推送的证据保留在快照里；
  *   - 用户取消 → 立即停止，后续不再发起任何上游调用（运行时丢弃取消后的事件）。
  * 断线重连、关闭面板、进程重启后的恢复由 TaskRuntime 负责（事件持久化 + Last-Event-ID + 快照）。
  */
+import { setTimeout as sleep } from 'node:timers/promises';
 import { AppError, UpstreamError } from '../errors.js';
 import { iso, type Clock } from '../http.js';
 import type { ModelMessage, ModelPort } from '../model/port.js';
@@ -29,6 +31,8 @@ import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type 
 
 /** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
 const SEARCH_COUNT = 10;
+/** 知乎搜索返回 30001 后等多久重试一次。 */
+const RATE_LIMIT_RETRY_MS = 1200;
 /** 少于这个数量时在局限里提示样本有限。 */
 const SMALL_SAMPLE = 5;
 
@@ -45,6 +49,8 @@ export interface LiveDecisionOptions {
   search: CachedZhihuSearch;
   planner?: DecisionPlanner;
   log?: Logger;
+  /** 搜索遇到 30001 后的重试等待（毫秒，测试可调小）。 */
+  rateLimitRetryMs?: number;
 }
 
 interface AnalysisContext {
@@ -80,7 +86,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       angles.map(async (angle, i) => {
         let added: ZhihuEvidence[] = [];
         try {
-          const r = await this.o.search.search(angle.query, SEARCH_COUNT, ctx.signal);
+          const r = await this.searchAngle(angle.query, ctx.signal);
           if (ctx.signal.aborted) return;
           added = set.add(r.items, i, iso(r.storedAt));
         } catch (err) {
@@ -104,6 +110,22 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       throw new AppError('UPSTREAM_UNAVAILABLE', { message: failed === angles.length ? '知乎搜索暂时不可用，请稍后再试' : '部分角度搜索失败，其余角度没有找到相关回答', retryable: true });
     }
     await this.analyze(ctx, set.entries, { failedAngles: failed, totalAngles: angles.length });
+  }
+
+  /**
+   * 搜索一个角度。知乎 30001 既可能是当日额度耗尽，也可能只是频率限制（第五轮真实联调中 3 个角度并发搜索时，
+   * 额度还剩 99% 也出现过一次）：等一会儿重试一次，仍失败才算这个角度失败。本地额度不足（AppError）不重试。
+   * 重试同样先扣额度；取消时立即停止等待。
+   */
+  private async searchAngle(query: string, signal: AbortSignal) {
+    try {
+      return await this.o.search.search(query, SEARCH_COUNT, signal);
+    } catch (err) {
+      if (signal.aborted || !(err instanceof UpstreamError && err.kind === 'rate_limit')) throw err;
+      this.o.log?.warn({ reason: 'rate_limit' }, 'decision search rate limited, retrying once');
+      await sleep(this.o.rateLimitRetryMs ?? RATE_LIMIT_RETRY_MS, undefined, { signal });
+      return this.o.search.search(query, SEARCH_COUNT, signal);
+    }
   }
 
   async deepen(ctx: TaskContext<DecisionTaskInput>, parent: { evidence: unknown[] }): Promise<void> {
@@ -168,7 +190,14 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     const notes: string[] = [];
     if (meta.failedAngles > 0) notes.push(`有 ${meta.failedAngles} 个检索角度搜索失败（共 ${meta.totalAngles} 个），结果可能不全。`);
     if (total < SMALL_SAMPLE) notes.push(`只找到 ${total} 条相关回答，样本有限。`);
-    if (chosen.length < total) notes.push(`精简分析只用了其中 ${chosen.length} 条回答（共 ${total} 条），可以点“深入分析”看全部。`);
+    // 只有证据集完整（没有角度失败）才能深入分析：证据不完整时深入分析接口返回 409，不能提示用户去点。
+    if (chosen.length < total) {
+      notes.push(
+        meta.failedAngles > 0
+          ? `精简分析只用了其中 ${chosen.length} 条回答（共 ${total} 条）。因为有角度搜索失败，这次不能深入分析，重新搜索后才可以。`
+          : `精简分析只用了其中 ${chosen.length} 条回答（共 ${total} 条），可以点“深入分析”看全部。`,
+      );
+    }
     return {
       query: question,
       ...body,

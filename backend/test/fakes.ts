@@ -49,7 +49,9 @@ export class FakeZhihu implements ZhihuPort {
   searchQueries: string[] = [];
   directMessages: ZhihuChatMessage[][] = [];
   hot: Maybe<ZhihuHotListItem[]> = [];
-  searchResult: Maybe<ZhihuSearchItem[]> | ((query: string) => ZhihuSearchItem[] | Promise<ZhihuSearchItem[]>) = [];
+  searchResult: Maybe<ZhihuSearchItem[]> | ((query: string, signal?: AbortSignal) => ZhihuSearchItem[] | Promise<ZhihuSearchItem[]>) = [];
+  /** 每次 search 收到的 signal（验证取消是否传到底层请求）。 */
+  searchSignals: (AbortSignal | undefined)[] = [];
   /** 直答片段；Error 元素表示在该位置抛错。 */
   chat: (ZhihuChatChunk | Error)[] = [{ type: 'answer', text: '［测试替身］直答回答。' }, { type: 'done' }];
   chatDelayMs = 0;
@@ -60,11 +62,12 @@ export class FakeZhihu implements ZhihuPort {
     return resolve(this.hot);
   }
 
-  async search(opts: { query: string; count: number }): Promise<ZhihuSearchItem[]> {
+  async search(opts: { query: string; count: number }, signal?: AbortSignal): Promise<ZhihuSearchItem[]> {
     this.calls.search++;
     this.searchQueries.push(opts.query);
+    this.searchSignals.push(signal);
     const r = this.searchResult;
-    if (typeof r === 'function') return (r as (q: string) => ZhihuSearchItem[] | Promise<ZhihuSearchItem[]>)(opts.query);
+    if (typeof r === 'function') return (r as (q: string, s?: AbortSignal) => ZhihuSearchItem[] | Promise<ZhihuSearchItem[]>)(opts.query, signal);
     return resolve(r);
   }
 

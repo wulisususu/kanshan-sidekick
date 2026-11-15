@@ -17,8 +17,10 @@ import type { QuotaManager } from '../quota.js';
 import { normalizeQuery } from '../text.js';
 import type { DecisionSourceContext, SearchAngle, SourceRef } from '../types.js';
 
-/** 单个角度的最大字数（桌面端输入框 maxLength=60；知乎搜索对长查询效果差）。 */
+/** 模型拆出的单个角度最多多少字（提示词要求 4–20 字的短语）。 */
 export const ANGLE_MAX = 30;
+/** 原问题 / 规则兜底角度最多多少字：与桌面端角度输入框的 maxLength=60 一致，用户仍能完整编辑。 */
+export const SOURCE_ANGLE_MAX = 60;
 
 export const PLAN_SYSTEM_PROMPT = [
   '你是知乎站内搜索助手。把用户的决策问题拆成 3 个知乎搜索关键词，分别从不同角度去找真实的经验和观点：',
@@ -45,14 +47,29 @@ export interface PlannerOptions {
   log?: { warn(obj: object, msg: string): void };
 }
 
-/** 去掉问句语气和标点，得到适合搜索的核心短语。 */
-export function coreQuery(question: string): string {
+/**
+ * 把较长的问题压进 max 字以内，同时保留开头的决策对象和结尾的限定条件（预算、城市、年限之类常写在最后）：
+ * 先把标点换成空格；仍然太长时取开头一半和结尾一半，中间省略。只截前缀会把结尾的条件全丢掉。
+ */
+export function fitQuery(text: string, max: number): string {
+  const s = text.replace(/\s+/g, ' ').trim();
+  if (Array.from(s).length <= max) return s;
+  const compact = s.replace(/[\p{P}\p{S}]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(compact);
+  if (chars.length <= max) return compact;
+  const head = Math.ceil((max - 1) / 2);
+  const tail = max - 1 - head;
+  return `${chars.slice(0, head).join('').trim()} ${chars.slice(chars.length - tail).join('').trim()}`;
+}
+
+/** 去掉问句语气和结尾标点，得到适合搜索的核心短语（最多 max 字，长问题保留首尾）。 */
+export function coreQuery(question: string, max = SOURCE_ANGLE_MAX): string {
   const q = question
     .replace(/\s+/g, ' ')
     .replace(/^(?:请问|求问|想问一下|想问|大家觉得|你觉得)[，,：:\s]*/u, '')
     .replace(/[？?！!。．.…~～\s]+$/u, '')
     .trim();
-  return clip(q || question.trim());
+  return fitQuery(q || question.trim(), max);
 }
 
 function clip(s: string): string {
@@ -70,11 +87,10 @@ function fromSource(input: PlanInput): boolean {
   return (input.sourceContext === 'hot-topic' || input.sourceContext === 'high-vote') && input.sourceRef !== null;
 }
 
-/** 规则拆分（模型不可用时）。 */
+/** 规则拆分（模型不可用时）：三个角度都基于完整的核心短语（长问题保留首尾），不能只取前缀把限定条件丢掉。 */
 export function ruleAngles(question: string): string[] {
   const core = coreQuery(question);
-  const head = Array.from(core).slice(0, 18).join('');
-  return [core, `${head} 亲身经历`, `${head} 后悔 代价`];
+  return [core, `${coreQuery(question, SOURCE_ANGLE_MAX - 5)} 亲身经历`, `${coreQuery(question, SOURCE_ANGLE_MAX - 6)} 后悔 代价`];
 }
 
 function finalize(input: PlanInput, candidates: string[]): SearchAngle[] {

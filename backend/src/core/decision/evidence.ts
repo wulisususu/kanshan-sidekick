@@ -5,8 +5,9 @@
  * - questionId / answerId 只从 URL 解析，ContentID 不能冒充 answerId；
  * - 作者为空保持 null（前端显示“匿名用户”），不从别处猜；赞同数 / 评论数缺失为 null，不是 0；
  * - excerpt 是截断摘录（超长以“…”结尾），不是全文；太短的内容（“谢邀”之类）不算证据；
- * - 去重：同一链接、同一回答 ID、或摘录开头相同（转载 / 重复发布）都只保留第一条，
- *   重复回答不能当成独立证据去凑“共识”；
+ * - 去重：同一链接、同一回答 ID、同一内容（摘录完全相同，或一条只是另一条的开头部分 / 另一条只多了转载说明）
+ *   都只保留第一条，重复回答不能当成独立证据去凑“共识”。只是开头相同、后文不同的回答（例如先复述同样的背景、
+ *   再给出相反结论）是不同的证据，必须都保留，否则会丢掉反方观点；
  * - capturedAt 是这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间）；
  * - evidenceId 按进入证据集的顺序编号 E1、E2…，一次任务内稳定，报告只能引用这些 ID。
  * 相关性只依赖知乎搜索自身的排序与上述过滤，没有做语义相关性判断（V1.2 §4.2.5 把语义核验列为 P1）。
@@ -24,8 +25,10 @@ export const EVIDENCE_TITLE_MAX = 80;
 const META_MAX = 60;
 const COMMENT_MAX = 100;
 const COMMENTS_PER_EVIDENCE = 2;
-/** 判定“同一内容”时比较的摘录前缀长度。 */
-const DEDUPE_PREFIX = 60;
+/** 转载 / 重复发布常见的尾注：一条摘录只比另一条多出这类说明时视为同一内容。 */
+const REPOST_TAIL = /^(?:转载|转自|本文转|原文|来源|出处|著作权|版权|商业转载|非商业转载|未经授权|编辑于|发布于|首发于|原载)/u;
+/** 尾注最长多少字（去掉标点空白后），超过就当作有实质新内容。 */
+const REPOST_TAIL_MAX = 60;
 
 /** 一条证据及它来自第几个检索角度（只在服务端使用，用于精简分析时各角度均衡取样）。 */
 export interface EvidenceEntry {
@@ -92,8 +95,19 @@ export function toEvidence(item: ZhihuSearchItem, evidenceId: string, capturedAt
   };
 }
 
+/** 比较内容用的键：完整摘录去掉空白和标点（截断标记“…”也是标点）。 */
 function textKey(excerpt: string): string {
-  return Array.from(excerpt.replace(/[\s\p{P}]/gu, '')).slice(0, DEDUPE_PREFIX).join('');
+  return excerpt.replace(/[\s\p{P}\p{S}]/gu, '');
+}
+
+/**
+ * longer 是否只是 shorter 加了点“没有新观点”的东西：shorter 必须是 longer 的开头，
+ * 而且多出来的部分要么不存在，要么是转载说明之类的尾注。只是开头相同不算重复。
+ */
+function sameContent(shorter: string, longer: string): boolean {
+  if (!longer.startsWith(shorter)) return false;
+  const tail = longer.slice(shorter.length);
+  return tail === '' || (REPOST_TAIL.test(tail) && Array.from(tail).length <= REPOST_TAIL_MAX);
 }
 
 /** 一次决策任务的证据集：跨角度去重、顺序编号。 */
@@ -109,10 +123,13 @@ export class EvidenceSet {
     return this.entries.length;
   }
 
-  /** 摘录开头一致（较短的一方是另一方的前缀）视为同一内容；短摘录不足 60 字时也能识别“原文 + 转载说明”。 */
+  /**
+   * 新条目与已有条目是同一内容：新条目只是已有条目的开头部分（截断摘录、内容更少，不带来新观点），
+   * 或者新条目 = 已有条目 + 转载说明。已有条目是新条目开头、但新条目后面还有实质内容时不算重复。
+   */
   private sameText(key: string): boolean {
     if (Array.from(key).length < EVIDENCE_MIN_CHARS) return false;
-    return this.texts.some((k) => k.startsWith(key) || key.startsWith(k));
+    return this.texts.some((k) => k.startsWith(key) || sameContent(k, key));
   }
 
   /** 加入一个角度的搜索结果，返回本次新加入的证据（保持搜索返回的相关性顺序）。 */

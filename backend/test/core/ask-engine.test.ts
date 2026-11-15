@@ -219,8 +219,52 @@ describe('LiveQuickAskEngine', () => {
     await expect(a).rejects.toBeDefined();
     expect((await b).items).toHaveLength(1);
     expect(zhihu.calls.search).toBe(1);
+    expect(zhihu.searchSignals[0]?.aborted).toBe(false);
     expect(Array.from(zhihu.searchQueries[0]!).length).toBeLessThanOrEqual(100);
     expect(new LiveQuickAskEngine({ zhihu, model: new FakeModel(), quota: app.quota, clock: app.clock, search }).directPaused()).toBe(false);
+  });
+});
+
+describe('评审回归：取消共享搜索', () => {
+  it('唯一的等待者取消：中止底层知乎请求；之后的调用重新发起，不加入已中止的请求', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (_q, signal) =>
+      new Promise<ZhihuSearchItem[]>((resolve, reject) => {
+        const t = setTimeout(() => resolve([searchItem()]), 40);
+        signal?.addEventListener('abort', () => {
+          clearTimeout(t);
+          reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+        });
+      });
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu });
+    const search = new CachedZhihuSearch({ zhihu, quota: app.quota, clock: app.clock });
+    const ac = new AbortController();
+    const a = search.search('取消测试', 10, ac.signal);
+    ac.abort();
+    await expect(a).rejects.toBeDefined();
+    expect(zhihu.searchSignals[0]?.aborted).toBe(true);
+    const b = await search.search('取消测试', 10);
+    expect(b.items).toHaveLength(1);
+    expect(zhihu.calls.search).toBe(2);
+    expect(zhihu.searchSignals[1]?.aborted).toBe(false);
+  });
+
+  it('两个等待者都取消才中止；只取消一个时另一个照常拿到结果', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = () => new Promise<ZhihuSearchItem[]>((r) => setTimeout(() => r([searchItem()]), 30));
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu });
+    const search = new CachedZhihuSearch({ zhihu, quota: app.quota, clock: app.clock });
+    const x = new AbortController();
+    const y = new AbortController();
+    const a = search.search('共享', 10, x.signal);
+    const b = search.search('共享', 10, y.signal);
+    x.abort();
+    await expect(a).rejects.toBeDefined();
+    expect(zhihu.searchSignals[0]?.aborted).toBe(false);
+    y.abort();
+    await expect(b).rejects.toBeDefined();
+    expect(zhihu.searchSignals[0]?.aborted).toBe(true);
+    expect(zhihu.calls.search).toBe(1);
   });
 });
 
