@@ -7,8 +7,9 @@
  * 用法：node scripts/fake-upstream.mjs [port]（默认 18931），然后以
  *   KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
  *   ZHIHU_ACCESS_SECRET=<任意测试值> DEEPSEEK_API_KEY=<任意测试值> 启动后端。
- * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty|quota","hot":"ok|error|empty|quota"}
+ * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty|quota","hot":"ok|error|empty|quota","deepseekJson":"ok|invalid|error|balance"}
  *       quota = 返回 30001（模拟额度耗尽 / 频率限制；真实额度不应为测试而主动耗尽）
+ *       deepseekJson：决策分析的 JSON 调用。invalid = 引用不存在的证据 E99（修复后仍不合格）；balance = 402 余额不足
  *       GET /__stats 查看各接口被调用次数。
  */
 import { readFileSync } from 'node:fs';
@@ -20,7 +21,7 @@ const classicIds = new Map(
 );
 
 const port = Number(process.argv[2] ?? 18931);
-const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok' };
+const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok', deepseekJson: 'ok' };
 const stats = {};
 const bump = (k) => (stats[k] = (stats[k] ?? 0) + 1);
 const now = () => Math.floor(Date.now() / 1000);
@@ -95,6 +96,33 @@ function sseChunks(res, pieces, { reasoning = false, failAt = -1 } = {}) {
   res.on('close', () => clearInterval(timer));
 }
 
+/** DeepSeek JSON 调用：检索计划返回 3 个角度；决策分析按请求里真实给出的证据 ID 生成一份合格的报告。 */
+function deepseekJson(messages) {
+  const system = messages[0]?.content ?? '';
+  if (system.includes('知乎站内搜索助手')) {
+    return { angles: ['［测试替身］角度 经验', '［测试替身］角度 后悔', '［测试替身］角度 代价'] };
+  }
+  const user = messages.find((m) => m.role === 'user')?.content ?? '';
+  let ids = [];
+  try {
+    ids = JSON.parse(user.split('<evidence>\n')[1].split('\n</evidence>')[0]).map((e) => e.id);
+  } catch {
+    ids = [];
+  }
+  const pick = (i) => ids[i % Math.max(1, ids.length)] ?? 'E1';
+  if (mode.deepseekJson === 'invalid') ids = ['E99'];
+  const claim = (text, evidence) => ({ text: `［测试替身］${text}`, evidence_ids: evidence, confidence: 'medium' });
+  return {
+    summary: `［测试替身］根据 ${ids.length} 条回答的归纳，样本有限。`,
+    consensus: [claim('多数回答提到要看个人情况', mode.deepseekJson === 'invalid' ? ['E99', 'E98'] : [pick(0), pick(1)])],
+    disagreements: [{ topic: '［测试替身］取舍', sides: [claim('一方观点', [pick(0)]), claim('另一方观点', [pick(2)])] }],
+    minority_views: [claim('少数派观点', [pick(3)])],
+    risks: [claim('需要注意的风险', [pick(1)])],
+    applicability: [claim('适用前提', [pick(2)])],
+    limitations: ['［测试替身］这是端到端验证用的报告'],
+  };
+}
+
 async function body(req) {
   const chunks = [];
   for await (const c of req) chunks.push(c);
@@ -147,7 +175,10 @@ createServer(async (req, res) => {
     bump('deepseek');
     const b = await body(req);
     if (b.stream) return sseChunks(res, ['［测试替身］', '通用模型', '根据知乎来源', '给出的回答。']);
-    return send(res, 200, { choices: [{ message: { content: '{}' } }] });
+    bump('deepseek_json');
+    if (mode.deepseekJson === 'error') return send(res, 503, { error: { message: 'service unavailable' } });
+    if (mode.deepseekJson === 'balance') return send(res, 402, { error: { message: 'Insufficient Balance' } });
+    return send(res, 200, { choices: [{ message: { content: JSON.stringify(deepseekJson(b.messages ?? [])) }, finish_reason: 'stop' }] });
   }
   return send(res, 404, { Code: 10001, Message: 'not found' });
 }).listen(port, '127.0.0.1', () => console.log(`fake upstream listening on http://127.0.0.1:${port}`));
