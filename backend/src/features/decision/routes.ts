@@ -1,7 +1,8 @@
 /**
- * 帮我拿主意（队长，API-07/08/09）。今日看山报的“30 秒看懂”复用这里，不新建热榜 AI 接口。
- * 真实引擎（检索 → 证据先行 → DeepSeek 结构化分析 → 校验 → 报告）按依赖顺序后续实现，
- * 实现 DecisionEnginePort 后通过 buildApp({ liveEngines: { decision } }) 接入。
+ * 帮我拿主意（API-07/08/09）。今日看山报的“30 秒看懂”和高赞题的“进入决策台”都复用这里，不新建热榜 AI 接口。
+ * 真实引擎见 core/decision/engine.ts（检索 → 证据先行 → DeepSeek 结构化分析 → 校验 → 报告）；
+ * live 模式下只有知乎和 DeepSeek 都已配置才开放，否则 403 FEATURE_DISABLED。
+ * planId 目前不落库、不校验：角度本来就允许用户自由修改，伪造 planId 拿不到额外能力。
  */
 import type { FastifyPluginAsync, FastifyRequest } from 'fastify';
 import { ref } from '../../core/contract.js';

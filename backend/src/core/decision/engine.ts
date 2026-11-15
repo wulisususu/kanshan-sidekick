@@ -1,0 +1,181 @@
+/**
+ * 帮我拿主意真实引擎（规范 API-07/08/09，V1.2 §4.2、§5.3、§6）。
+ *
+ * run（API-08）：
+ *   decision.plan（用户确认的角度）→ 各角度并发 zhihu_search（缓存 6 小时）→ 每个角度完成就推 search.progress
+ *   和新增的 decision.evidence（不等分析）→ 全部角度都搜索成功才 markEvidenceComplete（只有完整证据集能被深入分析复用）
+ *   → analysis.stage → DeepSeek 结构化 JSON → 校验（最多修复一次）→ decision.report。
+ * deepen（API-09）：只复用父任务的证据（路由已确认完整、同数据模式、已结束），不调用知乎；用全部证据做深入分析。
+ *
+ * 结果与失败：
+ *   - 所有角度都搜索成功但没有可用回答 → 任务 succeeded、没有证据也没有报告（前端显示“没找到相关回答”），不调用模型；
+ *   - 部分角度失败 → 用已有证据继续分析，局限里如实说明；证据集不算完整，不能深入分析；
+ *   - 全部角度失败 → task.error（都是额度原因时 QUOTA_EXHAUSTED，否则 UPSTREAM_UNAVAILABLE）；
+ *   - 分析额度不足 / 模型异常 / 两次输出都不合格 → task.error，已推送的证据保留在快照里；
+ *   - 用户取消 → 立即停止，后续不再发起任何上游调用（运行时丢弃取消后的事件）。
+ * 断线重连、关闭面板、进程重启后的恢复由 TaskRuntime 负责（事件持久化 + Last-Event-ID + 快照）。
+ */
+import { AppError, UpstreamError } from '../errors.js';
+import { iso, type Clock } from '../http.js';
+import type { ModelMessage, ModelPort } from '../model/port.js';
+import type { QuotaManager } from '../quota.js';
+import type { TaskContext } from '../tasks/types.js';
+import type { DecisionDepth, DecisionReport, SearchAngle, ZhihuEvidence } from '../types.js';
+import type { DecisionEnginePort, DecisionTaskInput } from '../engines.js';
+import { CachedZhihuSearch } from '../zhihu/search.js';
+import { EvidenceSet, reusableEvidence, type EvidenceEntry } from './evidence.js';
+import { DecisionPlanner, type PlanInput } from './planner.js';
+import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type ReportBody } from './report.js';
+
+/** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
+const SEARCH_COUNT = 10;
+/** 少于这个数量时在局限里提示样本有限。 */
+const SMALL_SAMPLE = 5;
+
+export const STAGE_COMPARE = '正在比较观点';
+export const STAGE_RISK = '正在整理风险与适用条件';
+
+type Logger = { warn(obj: object, msg: string): void };
+
+export interface LiveDecisionOptions {
+  model: ModelPort;
+  quota: QuotaManager;
+  clock: Clock;
+  /** 决策专用的搜索缓存（V1.2 §5.3：证据集按查询缓存 6 小时）。 */
+  search: CachedZhihuSearch;
+  planner?: DecisionPlanner;
+  log?: Logger;
+}
+
+interface AnalysisContext {
+  /** 实际有多少个角度搜索失败（深入分析为 0）。 */
+  failedAngles: number;
+  totalAngles: number;
+}
+
+const isAbort = (err: unknown, signal: AbortSignal) => signal.aborted || (err instanceof Error && err.name === 'AbortError');
+const isQuota = (err: unknown) => (err instanceof AppError && err.code === 'QUOTA_EXHAUSTED') || (err instanceof UpstreamError && err.kind === 'rate_limit');
+
+export class LiveDecisionEngine implements DecisionEnginePort {
+  private readonly planner: DecisionPlanner;
+
+  constructor(private readonly o: LiveDecisionOptions) {
+    this.planner = o.planner ?? new DecisionPlanner({ model: o.model, quota: o.quota, clock: o.clock, log: o.log });
+  }
+
+  plan(input: PlanInput, signal?: AbortSignal): Promise<SearchAngle[]> {
+    return this.planner.plan(input, signal);
+  }
+
+  async run(ctx: TaskContext<DecisionTaskInput>): Promise<void> {
+    const { angles } = ctx.input;
+    ctx.emit('task.status', { status: 'running', stage: 'searching' });
+    ctx.emit('decision.plan', { angles });
+
+    const set = new EvidenceSet();
+    let completed = 0;
+    let failed = 0;
+    let quotaFailed = 0;
+    await Promise.all(
+      angles.map(async (angle, i) => {
+        let added: ZhihuEvidence[] = [];
+        try {
+          const r = await this.o.search.search(angle.query, SEARCH_COUNT, ctx.signal);
+          if (ctx.signal.aborted) return;
+          added = set.add(r.items, i, iso(r.storedAt));
+        } catch (err) {
+          if (isAbort(err, ctx.signal)) return;
+          failed++;
+          if (isQuota(err)) quotaFailed++;
+          this.o.log?.warn({ taskId: ctx.taskId, angle: angle.angleId, reason: err instanceof UpstreamError ? err.kind : err instanceof AppError ? err.code : 'error' }, 'decision search failed');
+        }
+        completed++;
+        ctx.emit('search.progress', { completed, total: angles.length });
+        if (added.length) ctx.emit('decision.evidence', { items: added });
+      }),
+    );
+    if (ctx.signal.aborted) return;
+    // 只有每个角度都真正搜索过（空结果也算），证据集才完整，才允许深入分析复用。
+    if (failed === 0) ctx.markEvidenceComplete();
+
+    if (set.size === 0) {
+      if (failed === 0) return; // 没找到相关回答：如实结束，不调用模型、不编报告
+      if (failed === angles.length && quotaFailed === failed) throw new AppError('QUOTA_EXHAUSTED', { message: '今天的知乎搜索额度已用完，请稍后再试' });
+      throw new AppError('UPSTREAM_UNAVAILABLE', { message: failed === angles.length ? '知乎搜索暂时不可用，请稍后再试' : '部分角度搜索失败，其余角度没有找到相关回答', retryable: true });
+    }
+    await this.analyze(ctx, set.entries, { failedAngles: failed, totalAngles: angles.length });
+  }
+
+  async deepen(ctx: TaskContext<DecisionTaskInput>, parent: { evidence: unknown[] }): Promise<void> {
+    const evidence = reusableEvidence(parent.evidence);
+    if (!evidence.length) throw new AppError('EVIDENCE_UNAVAILABLE', { message: '原任务没有可复用的证据，需要重新搜索' });
+    ctx.emit('task.status', { status: 'running', stage: 'analyzing' });
+    // 新任务的快照也要带上证据：报告引用的 ID 必须能在本任务里找到对应的证据卡。
+    ctx.emit('decision.evidence', { items: evidence });
+    await this.analyze(ctx, evidence.map((e) => ({ evidence: e, angle: 0 })), { failedAngles: 0, totalAngles: 0 });
+  }
+
+  // ---- 分析 ----
+
+  private async analyze(ctx: TaskContext<DecisionTaskInput>, entries: EvidenceEntry[], meta: AnalysisContext): Promise<void> {
+    const { question, depth } = ctx.input;
+    const chosen = selectForAnalysis(entries, depth);
+    const allowed = new Set(chosen.map((e) => e.evidenceId));
+    ctx.emit('analysis.stage', { stage: STAGE_COMPARE });
+
+    const messages = analysisMessages(question, depth, chosen);
+    let raw = await this.callModel(ctx, messages);
+    if (raw === null) return;
+    ctx.emit('analysis.stage', { stage: STAGE_RISK });
+    let result = parseReport(raw, allowed, depth);
+    if (!result.body) {
+      this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report failed validation, repairing once');
+      raw = await this.callModel(ctx, repairMessages(messages, raw, result.problems));
+      if (raw === null) return;
+      result = parseReport(raw, allowed, depth);
+    }
+    if (!result.body) {
+      this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report rejected after repair');
+      throw new AppError('UPSTREAM_UNAVAILABLE', { message: '分析结果没有通过引用核对，已找到的回答保留着，可以稍后重新分析', retryable: true });
+    }
+    if (ctx.signal.aborted) return;
+    ctx.emit('decision.report', { report: this.report(question, depth, result.body, chosen, entries.length, meta) });
+  }
+
+  /** 调一次模型（每次扣 1 次 generalModel 额度）。取消时返回 null。 */
+  private async callModel(ctx: TaskContext<DecisionTaskInput>, messages: ModelMessage[]): Promise<string | null> {
+    try {
+      this.o.quota.consume({ resource: 'generalModel' });
+    } catch (err) {
+      if (isQuota(err)) throw new AppError('QUOTA_EXHAUSTED', { message: '今天的分析额度已用完，已找到的回答保留着' });
+      throw err;
+    }
+    try {
+      return await this.o.model.chatJson({ messages }, ctx.signal);
+    } catch (err) {
+      if (isAbort(err, ctx.signal)) return null;
+      if (isQuota(err)) throw new AppError('QUOTA_EXHAUSTED', { message: '分析服务额度不足，已找到的回答保留着' });
+      if (err instanceof UpstreamError) {
+        this.o.log?.warn({ taskId: ctx.taskId, reason: err.kind }, 'decision analysis failed');
+        throw new AppError('UPSTREAM_UNAVAILABLE', { message: '分析服务暂时不可用，已找到的回答保留着', retryable: err.kind !== 'auth' && err.kind !== 'not_configured' });
+      }
+      throw err;
+    }
+  }
+
+  private report(question: string, depth: DecisionDepth, body: ReportBody, chosen: ZhihuEvidence[], total: number, meta: AnalysisContext): DecisionReport {
+    // 系统补充的局限只陈述事实（样本量、取样范围、失败的角度），放在模型写的局限之前。
+    const notes: string[] = [];
+    if (meta.failedAngles > 0) notes.push(`有 ${meta.failedAngles} 个检索角度搜索失败（共 ${meta.totalAngles} 个），结果可能不全。`);
+    if (total < SMALL_SAMPLE) notes.push(`只找到 ${total} 条相关回答，样本有限。`);
+    if (chosen.length < total) notes.push(`精简分析只用了其中 ${chosen.length} 条回答（共 ${total} 条），可以点“深入分析”看全部。`);
+    return {
+      query: question,
+      ...body,
+      limitations: [...notes, ...body.limitations],
+      depth,
+      evidenceRefs: chosen.map((e) => e.evidenceId),
+      createdAt: iso(this.o.clock.now()),
+    };
+  }
+}

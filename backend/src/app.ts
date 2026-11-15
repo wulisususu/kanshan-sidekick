@@ -14,7 +14,7 @@ import { newRequestId } from './core/ids.js';
 import { safeError } from './core/log.js';
 import { loadMockData } from './core/mock.js';
 import { MockTransport } from './core/mock-transport.js';
-import { UnconfiguredModel, type ModelPort } from './core/model/port.js';
+import { modelConfigured, UnconfiguredModel, type ModelPort } from './core/model/port.js';
 import { QuotaManager } from './core/quota.js';
 import { SessionStore, bearerToken, dataModeOf } from './core/session.js';
 import { SnapshotStore } from './core/cache.js';
@@ -26,6 +26,7 @@ import { CachedZhihuSearch } from './core/zhihu/search.js';
 import { UnconfiguredZhihuAdapter, zhihuConfigured } from './core/zhihu/unconfigured.js';
 import { DeepSeekModel } from './core/model/deepseek.js';
 import { LiveQuickAskEngine } from './core/ask/engine.js';
+import { LiveDecisionEngine } from './core/decision/engine.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { systemRoutes } from './routes/system.js';
 import { taskRoutes } from './routes/tasks.js';
@@ -37,6 +38,9 @@ import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
 
 export const MOCK_SCENARIO_HEADER = 'x-kanshan-mock-scenario';
+
+/** V1.2 §5.3：决策证据集按查询缓存 6 小时。 */
+const DECISION_SEARCH_TTL_MS = 6 * 3600_000;
 
 export interface BuildOptions {
   config: AppConfig;
@@ -92,7 +96,18 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     ask:
       opts.liveEngines?.ask ??
       (zhihuConfigured(zhihu) ? new LiveQuickAskEngine({ zhihu, model, quota, clock, search: new CachedZhihuSearch({ zhihu, quota, clock }) }) : undefined),
-    decision: opts.liveEngines?.decision,
+    // 真实决策引擎同时依赖知乎搜索（证据）和通用模型（结构化分析）；缺一个就关闭，不用演示数据顶替。
+    decision:
+      opts.liveEngines?.decision ??
+      (zhihuConfigured(zhihu) && modelConfigured(model)
+        ? new LiveDecisionEngine({
+            model,
+            quota,
+            clock,
+            search: new CachedZhihuSearch({ zhihu, quota, clock }, DECISION_SEARCH_TTL_MS),
+            log: app.log.child({ module: 'decision' }),
+          })
+        : undefined),
   };
   const tasks = new TaskRuntime({
     db,

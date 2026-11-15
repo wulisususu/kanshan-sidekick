@@ -1,12 +1,12 @@
 /**
- * 引擎接口（队长实现，业务模块调用）。
+ * 引擎接口（业务模块调用）。
  *
  * 随手问（规范 API-06）：features/quick-ask 负责请求校验、会话归属、来源卡业务映射；
- * 队长负责模型流、SSE、配额降级、任务状态。两者在这里交汇：
+ * core 负责模型流、SSE、配额降级、任务状态。两者在这里交汇：
  *   quick-ask 路由 → runtime.create({ engine: ctx => askEngine.run(ctx, hooks) })
  * 其中 hooks.selectSources 负责 ZhihuSearchItem → SourceCard（随手问业务模块），引擎只负责调用并推送 ask.sources。
  *
- * 决策台（API-07/08/09）由队长实现。
+ * 决策台（API-07/08/09）：features/decision 负责请求校验与深入分析的前置检查，core/decision 是真实引擎。
  */
 import type { MockData, MockProfile } from './mock.js';
 import { scriptEngine } from './tasks/script-engine.js';

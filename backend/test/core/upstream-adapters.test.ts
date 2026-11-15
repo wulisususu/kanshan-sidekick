@@ -272,4 +272,11 @@ describe('DeepSeekModel', () => {
     const empty = mk(() => json({ choices: [{ message: { content: '' } }] }));
     await expect(empty.m.chatJson({ messages: [] })).rejects.toMatchObject({ kind: 'invalid_response' });
   });
+
+  it('chatJson：finish_reason=length / content_filter 的半截 JSON 报 invalid_response，stop 正常返回', async () => {
+    const reply = (finish: string) => mk(() => json({ choices: [{ message: { content: '{"summary":"半截' }, finish_reason: finish }] }));
+    await expect(reply('length').m.chatJson({ messages: [] })).rejects.toMatchObject({ kind: 'invalid_response' });
+    await expect(reply('content_filter').m.chatJson({ messages: [] })).rejects.toMatchObject({ kind: 'invalid_response' });
+    expect(await reply('stop').m.chatJson({ messages: [] })).toBe('{"summary":"半截');
+  });
 });

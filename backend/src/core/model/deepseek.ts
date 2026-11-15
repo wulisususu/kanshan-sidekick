@@ -75,6 +75,9 @@ export class DeepSeekModel implements ModelPort {
       }
       const choice = isObj(json) && Array.isArray(json.choices) ? json.choices[0] : undefined;
       const content = isObj(choice) && isObj(choice.message) ? choice.message.content : undefined;
+      // length（max_tokens 截断）/ content_filter 的 JSON 是半截的，不能当完整输出交给调用方校验。
+      const reason = isObj(choice) ? choice.finish_reason : undefined;
+      if (typeof reason === 'string' && reason && reason !== 'stop') throw new UpstreamError('deepseek', 'invalid_response', null, '通用模型输出没有正常结束');
       if (typeof content !== 'string' || !content.trim()) throw new UpstreamError('deepseek', 'invalid_response', null, '通用模型没有返回内容');
       return content;
     } finally {

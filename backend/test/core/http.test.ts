@@ -159,7 +159,7 @@ describe('匿名会话（API-01）', () => {
     expect(denied.json().error.code).toBe('FEATURE_DISABLED');
     const live = await newSession(app);
     const features = (await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: live.deviceId, appVersion: '0.1.0', platform: 'windows' } })).json().data.features;
-    // 真实随手问 / 决策引擎尚未接入：live 下如实关闭。
+    // 没有配置知乎 / DeepSeek：随手问与决策台在 live 下如实关闭。
     expect(features).toEqual({ dailyBrief: true, highVote: true, quickAsk: false, decision: false, oauth: false });
     await app.close();
 

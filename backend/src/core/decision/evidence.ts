@@ -1,0 +1,144 @@
+/**
+ * 决策台证据集（规范 API-08、V1.2 §4.2.2 步骤 4）：zhihu_search 结果 → ZhihuEvidence。
+ *
+ * - 只收回答和专栏文章；url 必须是可信知乎链接（去 utm），否则整条丢弃，不保留原链接；
+ * - questionId / answerId 只从 URL 解析，ContentID 不能冒充 answerId；
+ * - 作者为空保持 null（前端显示“匿名用户”），不从别处猜；赞同数 / 评论数缺失为 null，不是 0；
+ * - excerpt 是截断摘录（超长以“…”结尾），不是全文；太短的内容（“谢邀”之类）不算证据；
+ * - 去重：同一链接、同一回答 ID、或摘录开头相同（转载 / 重复发布）都只保留第一条，
+ *   重复回答不能当成独立证据去凑“共识”；
+ * - capturedAt 是这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间）；
+ * - evidenceId 按进入证据集的顺序编号 E1、E2…，一次任务内稳定，报告只能引用这些 ID。
+ * 相关性只依赖知乎搜索自身的排序与上述过滤，没有做语义相关性判断（V1.2 §4.2.5 把语义核验列为 P1）。
+ */
+import { plainText, truncate } from '../text.js';
+import type { FeaturedComment, ZhihuEvidence } from '../types.js';
+import type { ZhihuSearchItem } from '../zhihu/port.js';
+import { parseZhihuRef, sanitizeZhihuUrl, stripZhihuTitleSuffix } from '../zhihu/url.js';
+
+/** 证据卡保存的摘录上限：深入分析每条最多用 700 字（V1.2 §4.2.3），所以证据里至少要留这么多。 */
+export const EVIDENCE_EXCERPT_MAX = 700;
+/** 少于这个字数的回答不算证据。 */
+export const EVIDENCE_MIN_CHARS = 15;
+export const EVIDENCE_TITLE_MAX = 80;
+const META_MAX = 60;
+const COMMENT_MAX = 100;
+const COMMENTS_PER_EVIDENCE = 2;
+/** 判定“同一内容”时比较的摘录前缀长度。 */
+const DEDUPE_PREFIX = 60;
+
+/** 一条证据及它来自第几个检索角度（只在服务端使用，用于精简分析时各角度均衡取样）。 */
+export interface EvidenceEntry {
+  evidence: ZhihuEvidence;
+  angle: number;
+}
+
+const count = (v: number | null): number | null => (typeof v === 'number' && Number.isInteger(v) && v >= 0 ? v : null);
+const meta = (v: string | null): string | null => {
+  const t = plainText(v);
+  return t ? truncate(t, META_MAX) : null;
+};
+
+function sourceType(item: ZhihuSearchItem, url: string): 'answer' | 'article' | null {
+  const t = item.contentType?.toLowerCase() ?? '';
+  const { hostname, pathname } = new URL(url);
+  // 类型与链接必须一致；问题、想法、视频等不作为经验证据。
+  if ((t === 'article' || !t) && hostname === 'zhuanlan.zhihu.com') return 'article';
+  if ((t === 'answer' || !t) && hostname !== 'zhuanlan.zhihu.com' && /\/answer\/\d+/.test(pathname)) return 'answer';
+  return null;
+}
+
+function comments(item: ZhihuSearchItem): FeaturedComment[] {
+  const out: FeaturedComment[] = [];
+  for (const c of item.commentInfoList) {
+    if (out.length >= COMMENTS_PER_EVIDENCE) break;
+    const content = plainText(c.content);
+    if (!content) continue;
+    out.push({ authorName: plainText(c.authorName), content: truncate(content, COMMENT_MAX), likeCount: count(c.likeCount) });
+  }
+  return out;
+}
+
+/** 单条搜索结果 → 证据；不可信、不是回答 / 文章、或没有足够正文时返回 null。 */
+export function toEvidence(item: ZhihuSearchItem, evidenceId: string, capturedAt: string): ZhihuEvidence | null {
+  const url = sanitizeZhihuUrl(item.url);
+  if (!url) return null;
+  const type = sourceType(item, url);
+  if (!type) return null;
+  const text = plainText(item.contentText);
+  if (!text || Array.from(text).length < EVIDENCE_MIN_CHARS) return null;
+  const ref = parseZhihuRef(url);
+  const title = stripZhihuTitleSuffix(plainText(item.title) ?? '');
+  const author = plainText(item.authorName);
+  return {
+    evidenceId,
+    sourceType: type,
+    questionId: ref.questionId,
+    answerId: ref.answerId,
+    questionTitle: title ? truncate(title, EVIDENCE_TITLE_MAX) : null,
+    url,
+    excerpt: truncate(text, EVIDENCE_EXCERPT_MAX),
+    // 知乎对匿名回答返回“匿名用户”：统一成 null，由前端显示，避免把它当成一个真实答主。
+    authorName: author && author !== '匿名用户' ? truncate(author, META_MAX) : null,
+    authorHeadline: meta(item.authorHeadline),
+    authorBadgeText: meta(item.authorBadgeText),
+    voteUpCount: count(item.voteUpCount),
+    commentCount: count(item.commentCount),
+    featuredComments: comments(item),
+    authorityLevel: meta(item.authorityLevel),
+    createTime: item.createTime,
+    editTime: item.editTime,
+    capturedAt,
+  };
+}
+
+function textKey(excerpt: string): string {
+  return Array.from(excerpt.replace(/[\s\p{P}]/gu, '')).slice(0, DEDUPE_PREFIX).join('');
+}
+
+/** 一次决策任务的证据集：跨角度去重、顺序编号。 */
+export class EvidenceSet {
+  private readonly urls = new Set<string>();
+  private readonly answers = new Set<string>();
+  private readonly texts: string[] = [];
+  readonly entries: EvidenceEntry[] = [];
+
+  constructor(private readonly max = 30) {}
+
+  get size(): number {
+    return this.entries.length;
+  }
+
+  /** 摘录开头一致（较短的一方是另一方的前缀）视为同一内容；短摘录不足 60 字时也能识别“原文 + 转载说明”。 */
+  private sameText(key: string): boolean {
+    if (Array.from(key).length < EVIDENCE_MIN_CHARS) return false;
+    return this.texts.some((k) => k.startsWith(key) || key.startsWith(k));
+  }
+
+  /** 加入一个角度的搜索结果，返回本次新加入的证据（保持搜索返回的相关性顺序）。 */
+  add(items: ZhihuSearchItem[], angle: number, capturedAt: string): ZhihuEvidence[] {
+    const added: ZhihuEvidence[] = [];
+    for (const item of items) {
+      if (this.entries.length >= this.max) break;
+      const e = toEvidence(item, `E${this.entries.length + 1}`, capturedAt);
+      if (!e) continue;
+      const key = textKey(e.excerpt);
+      if (this.urls.has(e.url) || (e.answerId && this.answers.has(e.answerId)) || this.sameText(key)) continue;
+      this.urls.add(e.url);
+      if (e.answerId) this.answers.add(e.answerId);
+      this.texts.push(key);
+      this.entries.push({ evidence: e, angle });
+      added.push(e);
+    }
+    return added;
+  }
+}
+
+/** 父任务快照里的证据（深入分析复用）：只接受结构完整的条目，防御快照被改坏。 */
+export function reusableEvidence(raw: unknown[]): ZhihuEvidence[] {
+  return raw.filter((e): e is ZhihuEvidence => {
+    if (typeof e !== 'object' || e === null) return false;
+    const x = e as Record<string, unknown>;
+    return typeof x.evidenceId === 'string' && typeof x.excerpt === 'string' && typeof x.url === 'string' && sanitizeZhihuUrl(x.url) === x.url;
+  });
+}
