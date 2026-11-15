@@ -1,5 +1,5 @@
 /**
- * 今日看山报服务（队友 A 负责，规范 API-04）。
+ * 今日看山报服务（规范 API-04）。
  *
  * BriefService 是路由与实现之间的唯一接口：路由根据数据模式选择 Mock 或 Live 实现。
  * 返回值里的 dataMode 必须如实：现取 live，缓存 cache（data.stale 标明是否过期），演示 mock。
@@ -45,7 +45,7 @@ export const BRIEF_MAX_STALE_MS = 24 * 3600_000;
 export const HOT_LIST_CACHE_KEY = 'hot_list';
 
 /**
- * Live：真实热榜（队友 A）。
+ * Live：真实热榜。
  * - deps.cache.getOrLoad：TTL 内直接用缓存（dataMode=cache）；过期后 loader 先扣 hotList 额度再调 hot_list，
  *   并发请求由 TtlCache 合并为一次上游调用；缓存持久化到 SQLite，重启后仍可兜底；
  * - 缓存里存完整的 30 条（按 limit 裁剪在返回时做），fetchedAt 取缓存条目的真实写入时间；

@@ -1,5 +1,5 @@
 /**
- * 队友 B：高赞题包（规范 API-05 / V1.2 §4.6.1、§7.4）+ 队长的每日调度（src/jobs/pack-refresh.ts）。
+ * 高赞题包（规范 API-05 / V1.2 §4.6.1、§7.4）+ 每日调度（src/jobs/pack-refresh.ts）。
  * 假的 ZhihuPort，不访问网络。覆盖：URL 解析同题关系、ContentID 不当 answerId、≥20 且 ≥3 倍、
  * 缺字段淘汰、摘录过短与重复、经典问题标题精确匹配、额度纪律、持久化、GET 只读快照。
  * 每日调度（队长）的测试在 test/core/jobs-and-raw.test.ts。
@@ -53,7 +53,7 @@ function deps(zhihu: FakeZhihu, env: Record<string, string> = {}) {
   return { db, clock, quota, zhihu, now: () => clock.now(), random: () => 0.9 };
 }
 
-describe('题包规则（队友 B）', () => {
+describe('题包规则', () => {
   it('passesVoteRule：较高赞 ≥ 20 且 ≥ 较低赞 × 3（边界含等号）', () => {
     expect(passesVoteRule(20, 0)).toBe(true);
     expect(passesVoteRule(19, 0)).toBe(false);
@@ -145,7 +145,7 @@ describe('题包规则（队友 B）', () => {
   });
 });
 
-describe('buildQuestionPack（队友 B）', () => {
+describe('buildQuestionPack', () => {
   it('产出合格 GameQuestion：同 questionId、不同 answerId，correctOptionId 指向高赞，含 capturedAt / sourceRefs / createTime', async () => {
     const zhihu = new FakeZhihu();
     zhihu.searchResult = (q) => (q === '［测试替身］热榜问题' ? [answer('100', '1001', 1848, { authorName: null, authorHeadline: '医学博士' }), answer('100', '1002', 34), answer('200', '2001', 9999)] : []);

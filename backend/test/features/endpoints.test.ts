@@ -1,6 +1,6 @@
 /**
  * 各业务端点在 Mock 模式下的契约测试（规范 §10 统一 Mock 场景）与 live 模式下的诚实降级。
- * 队友实现 live 逻辑后，live 部分的断言需要随之更新（见各 feature README 的验收清单）。
+ * live 模式的正常路径见各模块测试；这里只覆盖未接入上游 / 决策引擎未实现时的如实降级。
  */
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';

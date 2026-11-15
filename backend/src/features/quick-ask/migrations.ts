@@ -1,6 +1,6 @@
 import type { Migration } from '../../core/db.js';
 
-/** 随手问追问上下文（队友 C 维护；新增字段请追加新的迁移）。只保存在服务端，按会话归属隔离，不跨用户共享。 */
+/** 随手问追问上下文（新增字段请追加新的迁移）。只保存在服务端，按会话归属隔离，不跨用户共享。 */
 export const quickAskMigrations: Migration[] = [
   {
     id: 'quick-ask-001-turns',

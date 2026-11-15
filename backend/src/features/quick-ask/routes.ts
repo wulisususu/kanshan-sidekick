@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/ask（API-06）。返回 202 + taskId；回答与来源通过通用任务接口（快照 / SSE）读取。
- * 队友 C：请求校验、会话归属、来源卡映射；队长：引擎（模型流、降级、额度、任务状态）。
+ * 本模块：请求校验、会话归属、来源卡映射；core/ask/engine.ts：引擎（模型流、降级、额度、任务状态）。
  */
 import type { FastifyPluginAsync } from 'fastify';
 import { ref } from '../../core/contract.js';
@@ -19,7 +19,7 @@ export const quickAskHooks: QuickAskHooks = {
   selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),
 };
 
-/** 队友 C 提供给引擎的业务钩子：来源卡映射 + 追问上下文（按会话读取、回答完成后记录）。 */
+/** 提供给引擎的业务钩子：来源卡映射 + 追问上下文（按会话读取、回答完成后记录）。 */
 export function createQuickAskHooks(conversations: ConversationStore): QuickAskHooks {
   return {
     selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),

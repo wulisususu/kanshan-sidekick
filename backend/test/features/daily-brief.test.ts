@@ -1,5 +1,5 @@
 /**
- * 队友 A：今日看山报 live（规范 API-04 / V1.2 §4.4）。注入假的 ZhihuPort 与固定时钟，不访问网络。
+ * 今日看山报 live（规范 API-04 / V1.2 §4.4）。注入假的 ZhihuPort 与固定时钟，不访问网络。
  * 覆盖：映射规则、limit 边界、实时 / 缓存 / 旧缓存 / 无缓存、空列表、额度、并发去重、重启后旧缓存。
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -26,7 +26,7 @@ async function liveApp(zhihu: FakeZhihu, clock = new FakeClock(), env: Record<st
   return { s: await newSession(app), clock };
 }
 
-describe('mapHotList（队友 A）', () => {
+describe('mapHotList', () => {
   const at = '2026-11-14T06:00:00Z';
 
   it('去 utm；questionId 只从 URL 解析，文章为 null；空摘要 / 空缩略图为 null', () => {
@@ -80,7 +80,7 @@ describe('mapHotList（队友 A）', () => {
   });
 });
 
-describe('GET /brief live（队友 A）', () => {
+describe('GET /brief live', () => {
   it('首次实时：dataMode=live、stale=false、fetchedAt 为真实采集时间，并扣 1 次 hotList 额度', async () => {
     const zhihu = new FakeZhihu();
     zhihu.hot = Array.from({ length: 30 }, (_, i) => hotItem(i + 1));

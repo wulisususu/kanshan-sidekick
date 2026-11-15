@@ -1,7 +1,7 @@
 /**
  * SQLite（Node 内置 node:sqlite，无原生编译依赖）。单实例部署（V1.2 §7.5），多实例前需改造。
  * 迁移按 id 记录在 schema_migrations；功能模块可以提供自己的迁移（见 features/high-vote-game/migrations.ts），
- * 由 app.ts 统一注册，避免队友互相修改同一个文件。
+ * 由 app.ts 统一注册，避免各模块互相修改同一个文件。
  */
 import { mkdirSync } from 'node:fs';
 import { dirname } from 'node:path';

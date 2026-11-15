@@ -2,7 +2,7 @@
 
 Fastify + TypeScript + SQLite（Node 内置 `node:sqlite`）。实现[接口规范 V1.0](../docs/api/刘看山_统一接口规范_V1.0.md)，请求校验直接使用 [`contracts/openapi.yaml`](../contracts/openapi.yaml)，Mock 数据直接读取 [`contracts/mock/`](../contracts/mock/)，不在后端复制字段。
 
-> 当前状态（`sample/abc-reference` 参考分支）：Mock 模式下全部 12 个接口可用。live 模式下**今日看山报、高赞题包、随手问已接入真实适配器**（知乎 HTTP 适配器、DeepSeek 适配器、随手问引擎、题包每日调度、quota 校准）；决策引擎仍未实现，相关接口在 live 模式下如实返回 `403 FEATURE_DISABLED`（见下方「完成情况」）。
+> 当前状态：Mock 模式下全部 12 个接口可用。live 模式下**今日看山报、高赞题包、随手问是正式实现**，接入真实知乎与 DeepSeek（知乎 HTTP 适配器、DeepSeek 适配器、随手问引擎、题包每日调度、quota 校准），已用真实凭证联调（记录见 [`docs/reference/`](../docs/reference/)）。**决策引擎仍未实现**，「帮我拿主意」相关接口在 live 模式下如实返回 `403 FEATURE_DISABLED`，所以后端整体尚未完成（见下方「完成情况」）。
 
 ## 快速开始
 
@@ -75,9 +75,9 @@ KANSHAN_API_MODE=http KANSHAN_API_BASE=http://127.0.0.1:8787 npm run dev
 
 ```text
 backend/src/
-  index.ts / app.ts        入口与组装（队长）
+  index.ts / app.ts        入口与组装
   contracts/               openapi-typescript 生成的类型（不要手改）
-  core/                    队长维护：A/B/C 只调用，不修改
+  core/                    公共能力：各业务模块只调用，修改需走契约变更流程
     config.ts              配置与 Secret
     errors.ts              统一错误码 AppError、上游错误 UpstreamError
     http.ts                { data, meta } / { error, meta } 包装
@@ -97,18 +97,18 @@ backend/src/
     zhihu/url.ts           可信链接清洗、问题/回答 ID 解析（A/B/C 共用）
     model/port.ts          通用模型（DeepSeek）接口
     tasks/                 TaskRuntime、事件快照、SSE、Mock 回放引擎
-  routes/                  sessions / health / usage / tasks（队长）
-  jobs/                    队长：题包每日刷新（pack-refresh）、quota 校准、手动生成 CLI
+  routes/                  sessions / health / usage / tasks
+  jobs/                    题包每日刷新（pack-refresh）、quota 校准、手动生成 CLI
   features/
-    daily-brief/           队友 A：GET /brief
-    high-vote-game/        队友 B：GET /game/high-vote/pack、题包存储与生成
-    quick-ask/             队友 C：POST /ask 校验、会话归属、来源卡映射
-    decision/              队长：/decision/plan、/decision、/decision/{id}/deepen
+    daily-brief/           今日看山报：GET /brief
+    high-vote-game/        高赞猜猜猜：GET /game/high-vote/pack、题包存储与生成
+    quick-ask/             随手问：POST /ask 校验、会话归属、来源卡映射与追问上下文
+    decision/              帮我拿主意：/decision/plan、/decision、/decision/{id}/deepen（引擎未实现）
 ```
 
-规范 §1 规定：**A 只改 `features/daily-brief/**`，B 只改 `features/high-vote-game/**`，C 只改 `features/quick-ask/**`**。修改 `core/**`、`contracts/**` 或接口字段时，先走契约变更流程：队长依次更新规范、`openapi.yaml`、Mock 和 CHANGELOG，然后各模块再改代码。
+模块边界（规范 §1）：各业务模块的代码只放在自己的 `features/<模块>/` 目录。修改 `core/**`、`contracts/**` 或接口字段时，先走契约变更流程：依次更新规范、`openapi.yaml`、Mock 和 CHANGELOG，然后各模块再改代码。
 
-每个模块的说明和待办见各自目录下的 README：[看山报](src/features/daily-brief/README.md)、[高赞题包](src/features/high-vote-game/README.md)、[随手问](src/features/quick-ask/README.md)、[决策台](src/features/decision/README.md)。
+每个模块的口径说明见各自目录下的 README：[看山报](src/features/daily-brief/README.md)、[高赞题包](src/features/high-vote-game/README.md)、[随手问](src/features/quick-ask/README.md)、[决策台](src/features/decision/README.md)。
 
 ## 公共约定（写业务代码前必读）
 
@@ -137,18 +137,21 @@ backend/src/
 
 ## 完成情况
 
-已完成（骨架阶段）：工程搭建、配置与 Secret、统一错误、请求 ID 与脱敏日志、健康检查、匿名会话与续期、额度管理、TTL 缓存与去重、Idempotency-Key、限流、通用任务系统与 SSE、Mock 模式全部接口。
+已完成（公共能力）：工程搭建、配置与 Secret、统一错误、请求 ID 与脱敏日志、健康检查、匿名会话与续期、额度管理、TTL 缓存与去重、Idempotency-Key、限流、通用任务系统与 SSE、Mock 模式全部接口。
 
-已完成（`sample/abc-reference` 参考分支，对照说明见 [`docs/reference/ABC_参考实现对照说明.md`](../docs/reference/ABC_参考实现对照说明.md)）：
+已完成（live 正式实现：今日看山报、高赞题包、随手问）：
 
-1. **知乎适配器 `HttpZhihuAdapter`**：鉴权头、超时、错误码映射、字段解析（空字符串 → null、秒级时间戳 → ISO、实测字段 Headline / CreateTime）、直答 SSE；定时 quota 校准（`jobs/quota-calibration.ts`）。
-2. **看山报 live**（A）、**题包生成**（B）与**每日调度**（`jobs/pack-refresh.ts`）、**来源卡映射与追问上下文**（C）。
-3. **随手问引擎**：直答流式、设备软上限、30001 熔断、只在有知乎来源时降级到 DeepSeek。
+1. **知乎适配器 `HttpZhihuAdapter`**：鉴权头、超时、错误码映射、字段解析（空字符串 → null、秒级时间戳 → ISO、实测字段 Headline / CreateTime）、直答 SSE（只认 `finish_reason=stop` / `[DONE]` 为完成）；定时 quota 校准（`jobs/quota-calibration.ts`）。
+2. **看山报 live**、**题包生成**与**每日调度**（`jobs/pack-refresh.ts`）、**来源卡映射与追问上下文**。
+3. **随手问引擎**：直答流式、设备软上限、30001 熔断、只在有知乎来源时降级到 DeepSeek（依据与展示的来源卡一一对应）。
 4. **DeepSeek `ModelPort` 实现**（`streamText` / `chatJson`）。
+5. **启动保护**：生产环境拒绝 mock 模式和本机 http 上游（测试替身）；live 模式缺密钥、上游不是官方地址或关闭后台任务时启动日志给出提示，`/health` 为 `degraded`。
+
+实现经过：A/B/C 最初在 `sample/abc-reference` 分支作为参考实现完成并做真实联调，随后在 `codex/live-abc-implementation` 处理独立复核意见、转为正式实现（对照说明见 [`docs/reference/ABC_参考实现对照说明.md`](../docs/reference/ABC_参考实现对照说明.md)）。
 
 未完成：
 
-1. **决策引擎**（队长）：并发检索、先推证据、结构化分析、证据 ID 校验、深入分析。live 模式下 `features.decision=false`。
+1. **决策引擎（未实现）**：并发检索、先推证据、结构化分析、证据 ID 校验、深入分析。live 模式下 `features.decision=false`，接口返回 `403 FEATURE_DISABLED`；今日看山报的「30 秒看懂」和高赞题跳转依赖它，在 live 模式下同样不可用。
 2. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
 3. OAuth 与个人数据：规范 V1.0 默认关闭，未实现。
 4. 桌面端目前只在内存中保留上一个会话 token，应用重启后还不能恢复旧任务。

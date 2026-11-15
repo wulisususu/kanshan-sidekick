@@ -1,5 +1,5 @@
 /**
- * 高赞题包每日刷新（队长统一调度，业务函数 buildQuestionPack 由队友 B 实现；规范 API-05 / V1.2 §7.4）。
+ * 高赞题包每日刷新（统一调度；题包生成见 features/high-vote-game/builder.ts。规范 API-05 / V1.2 §7.4）。
  * - 与实时问答分开调度：GET /game/high-vote/pack 只读存储，游戏点击绝不触发上游请求；
  * - 最新题包超过刷新间隔（默认 24 小时）或还没有题包时生成一次；同一时间只跑一个生成任务；
  * - 新题包没有任何合格题时**不覆盖**旧题包（旧题包带真实 generatedAt / capturedAt，如实标注为快照）；

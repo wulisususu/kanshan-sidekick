@@ -1,4 +1,4 @@
-# 今日看山报（队友 A）
+# 今日看山报
 
 接口：`GET /api/v1/brief?limit=30`（规范 API-04，契约 `BriefData` / `HotTopic`）。
 
@@ -17,6 +17,6 @@
 - **额度**：调用 hot_list 前扣 `hotList`；未配置知乎时不扣（调用必然失败）。
 - `fetchedAt` 一律取缓存条目的真实写入时间，不会把缓存说成实时。
 
-测试：`test/features/daily-brief.test.ts`、`test/features/teammate-todo.test.ts`（队友 A 部分）。
+测试：`test/features/daily-brief.test.ts`、`test/features/abc-acceptance.test.ts`（看山报部分）。
 
 不负责：「30 秒看懂」（复用决策接口）、官方分类、AI 摘要。

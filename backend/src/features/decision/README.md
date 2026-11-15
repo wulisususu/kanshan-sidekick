@@ -1,4 +1,4 @@
-# 帮我拿主意（队长）
+# 帮我拿主意（决策引擎未实现）
 
 接口：`POST /decision/plan`（API-07）、`POST /decision`（API-08）、`POST /decision/{taskId}/deepen`（API-09）。今日看山报「30 秒看懂」和高赞题跳转都复用这里。
 

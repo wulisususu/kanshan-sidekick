@@ -2,7 +2,7 @@
  * 随手问真实引擎（队长维护，规范 API-06 / V1.2 §4.3、§5.3、§5.4、§6.1）。
  *
  * 两条独立链路并行，互不冒充：
- *   来源：zhihu_search ×1（缓存 1 小时）→ hooks.mapSources（队友 C）→ ask.sources（available / empty / failed）
+ *   来源：zhihu_search ×1（缓存 1 小时）→ hooks.selectSources（features/quick-ask）→ ask.sources（available / empty / failed）
  *   回答：知乎直答 zhida-fast-1p5 流式 → ask.answer.delta；
  *         直答额度不足（设备 5 次 / 全局预留）、熔断中、或在输出任何正文前失败 → 降级到 DeepSeek，
  *         但**只在拿到至少一条知乎来源时**降级，并以 answerProvider=general-model 如实标注

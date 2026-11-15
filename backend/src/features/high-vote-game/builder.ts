@@ -1,5 +1,5 @@
 /**
- * 题包生成（队友 B；每日刷新由队长统一调度，见 src/jobs/pack-refresh.ts。规范 API-05 / V1.2 §4.6.1、§7.4）。
+ * 题包生成（每日刷新统一调度，见 src/jobs/pack-refresh.ts。规范 API-05 / V1.2 §4.6.1、§7.4）。
  *
  * 流程：选题（热榜问题 + 经典问题）→ 每题 zhihu_search ×1（先扣 zhihuSearch 额度）→
  *       只用 parseZhihuRef 从 /question/{qid}/answer/{aid} 解析同题关系（ContentID 永不当 answerId）→

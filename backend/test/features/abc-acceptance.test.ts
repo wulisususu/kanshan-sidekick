@@ -1,5 +1,5 @@
 /**
- * 队友 A / B / C 的 live 实现验收清单（规范 §10「必须测试」）。原 it.todo 条目已全部改成真实测试，条目名称保持不变；
+ * 今日看山报 / 高赞题包 / 随手问 live 实现验收清单（规范 §10「必须测试」）。骨架阶段的 it.todo 条目已全部改成真实测试，条目名称保持不变；
  * 更细的用例见 daily-brief.test.ts、high-vote-game.test.ts、quick-ask.test.ts 与 core/ask-engine.test.ts。
  * 全部注入假的 ZhihuPort / ModelPort（测试替身），不访问网络。
  */
@@ -26,7 +26,7 @@ const LONG = '［测试替身］这是一条足够长的回答摘录，用于通
 const ans = (qid: string, aid: string, votes: number | null, over = {}) =>
   searchItem({ url: `https://www.zhihu.com/question/${qid}/answer/${aid}?utm_source=t`, contentId: `-${aid}`, voteUpCount: votes, contentText: `${LONG}${aid}`, ...over });
 
-describe('队友 A：今日看山报 live（features/daily-brief）', () => {
+describe('今日看山报 live（features/daily-brief）', () => {
   it('hot_list → HotTopic：去 utm、questionId 解析失败为 null、summary/thumbnailUrl 为空时 null', () => {
     const [q, a] = mapHotList([hotItem(1, { summary: null, thumbnailUrl: null }), { title: '文章', url: 'https://zhuanlan.zhihu.com/p/9?utm_source=x', thumbnailUrl: null, summary: null }], AT);
     expect(q).toMatchObject({ url: 'https://www.zhihu.com/question/9001', questionId: '9001', summary: null, thumbnailUrl: null });
@@ -84,7 +84,7 @@ describe('队友 A：今日看山报 live（features/daily-brief）', () => {
   });
 });
 
-describe('队友 B：高赞题包（features/high-vote-game）', () => {
+describe('高赞题包（features/high-vote-game）', () => {
   it('只从 /question/{qid}/answer/{aid} 解析关系，ContentID 不当 answerId', () => {
     const out = extractSameQuestionAnswers({ title: 't', questionId: '1', source: 'hot' }, [ans('1', '111', 50, { contentId: '-999' }), ans('1', '222', 1, { contentId: '111' })]);
     expect(out.map((a) => a.answerId)).toEqual(['111', '222']);
@@ -141,7 +141,7 @@ describe('队友 B：高赞题包（features/high-vote-game）', () => {
   });
 });
 
-describe('队友 C：随手问业务（features/quick-ask）', () => {
+describe('随手问业务（features/quick-ask）', () => {
   it('mapSources：可信 URL、去 " - 知乎"、作者为空保持 null、赞同数缺失为 null、摘录截断', () => {
     const [c] = mapSources([searchItem({ title: '标题 - 知乎', authorName: null, voteUpCount: null, contentText: '长'.repeat(500) })], 'q', AT);
     expect(c).toMatchObject({ title: '标题', url: 'https://www.zhihu.com/question/100/answer/1001', authorName: null, voteUpCount: null, capturedAt: AT });

@@ -1,5 +1,5 @@
 /**
- * 队友 C：随手问业务（规范 API-06）——请求校验、追问归属与上下文、来源卡映射。
+ * 随手问业务（规范 API-06）——请求校验、追问归属与上下文、来源卡映射。
  * 引擎是真实的 LiveQuickAskEngine，知乎与模型是测试替身，不访问网络。
  */
 import { afterEach, describe, expect, it } from 'vitest';
@@ -20,7 +20,7 @@ const AT = '2026-11-14T06:00:00Z';
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 const finished = (t: Record<string, any>) => ['succeeded', 'failed', 'cancelled'].includes(t.status);
 
-describe('mapSources（队友 C）', () => {
+describe('mapSources', () => {
   it('可信 URL 去 utm、标题去“ - 知乎”、作者为空保持 null、赞同数缺失为 null、摘录去标签并截断', () => {
     const cards = mapSources(
       [
@@ -73,7 +73,7 @@ describe('mapSources（队友 C）', () => {
   });
 });
 
-describe('请求校验（队友 C）', () => {
+describe('请求校验', () => {
   it('去首尾空白后按码点计 4–2000；emoji 按 1 个字计', () => {
     expect(normalizeQuestion('  四个字啊  ')).toBe('四个字啊');
     expect(normalizeQuestion('😀😀😀😀')).toBe('😀😀😀😀');
@@ -105,7 +105,7 @@ describe('请求校验（队友 C）', () => {
   });
 });
 
-describe('追问归属与上下文（队友 C）', () => {
+describe('追问归属与上下文', () => {
   async function setup() {
     const zhihu = new FakeZhihu();
     zhihu.searchResult = [searchItem()];

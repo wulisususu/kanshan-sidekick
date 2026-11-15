@@ -1,5 +1,5 @@
 /**
- * hot_list → HotTopic（队友 A，规范 API-04 / V1.2 §4.4、§9）。
+ * hot_list → HotTopic（规范 API-04 / V1.2 §4.4、§9）。
  * - url 用 sanitizeZhihuUrl 去掉 utm 等追踪参数；不可信（非 https 知乎域名、javascript: 等）的条目整条丢弃；
  * - questionId 只从 URL 解析（/question/{id}），文章或解析失败为 null；
  * - summary / thumbnailUrl 为空（上游用 "" 表示）一律 null，不是空字符串；缩略图同样只接受 https；

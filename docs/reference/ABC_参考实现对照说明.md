@@ -1,22 +1,23 @@
-# A / B / C 参考实现对照说明
+# A / B / C 实现对照说明（参考实现 → 正式实现）
 
-> 分支 `sample/abc-reference`（基于 `main` 的 `5e84492`），**只作对照样品，不合并到 main**。
-> 用途：与队友 A / B / C 自己实现的版本逐项比较。契约（规范 V1.0.1、`openapi.yaml`、共享 Mock）**没有改动**。
+> **经过**：A / B / C 最初在 `sample/abc-reference` 分支（基于 `main` 的 `5e84492`）作为参考实现完成，当时的用途是与队友 A / B / C 自己实现的版本逐项比较，并在该分支上做了两轮真实知乎联调。
+> 2026-11-15 决定不再等待队友分别开发：在 `codex/live-abc-implementation`（基于 `sample/abc-reference` 的 `2d9f55a`）处理独立复核意见、补齐上线检查，作为**正式实现**经 PR 合入 `main`（见第 6 节）。`sample/abc-reference` 保留原样，不再修改。
+> 契约（规范 V1.0.1、`openapi.yaml`、共享 Mock）**没有改动**。决策引擎仍未实现。
 
 ## 1. 分工对应与代码位置
 
 | 分工 | 规范 | 实现位置 | 测试 |
 |---|---|---|---|
-| **A 今日看山报** | API-04 | `backend/src/features/daily-brief/mapper.ts`、`service.ts`（`LiveBriefService`）、`routes.ts` | `test/features/daily-brief.test.ts`、`teammate-todo.test.ts`（A） |
-| **B 高赞猜猜猜** | API-05 | `backend/src/features/high-vote-game/builder.ts`、`classics.ts`、`store.ts`（`prune`） | `test/features/high-vote-game.test.ts`、`teammate-todo.test.ts`（B） |
-| **C 随手问业务** | API-06 | `backend/src/features/quick-ask/sources.ts`、`conversations.ts`（追问上下文）、`migrations.ts`、`routes.ts`（`createQuickAskHooks`） | `test/features/quick-ask.test.ts`、`teammate-todo.test.ts`（C） |
+| **A 今日看山报** | API-04 | `backend/src/features/daily-brief/mapper.ts`、`service.ts`（`LiveBriefService`）、`routes.ts` | `test/features/daily-brief.test.ts`、`abc-acceptance.test.ts`（看山报） |
+| **B 高赞猜猜猜** | API-05 | `backend/src/features/high-vote-game/builder.ts`、`classics.ts`、`store.ts`（`prune`） | `test/features/high-vote-game.test.ts`、`abc-acceptance.test.ts`（题包） |
+| **C 随手问业务** | API-06 | `backend/src/features/quick-ask/sources.ts`、`conversations.ts`（追问上下文）、`migrations.ts`、`routes.ts`（`createQuickAskHooks`） | `test/features/quick-ask.test.ts`、`abc-acceptance.test.ts`（随手问） |
 | 公共：知乎适配器 | — | `src/core/zhihu/http.ts`、`src/core/upstream.ts`、`src/core/text.ts` | `test/core/upstream-adapters.test.ts` |
 | 公共：通用模型 | — | `src/core/model/deepseek.ts` | 同上 |
 | 公共：随手问引擎 | API-06/11 | `src/core/ask/engine.ts`、`src/core/zhihu/search.ts`、`src/core/engines.ts`（`QuickAskHooks` 扩展） | `test/core/ask-engine.test.ts` |
 | 公共：题包调度、quota 校准 | — | `src/jobs/pack-refresh.ts`、`quota-calibration.ts`、`build-pack-cli.ts`；装配在 `src/app.ts` | `high-vote-game.test.ts`（调度）、`test/core/jobs-and-raw.test.ts` |
 | 端到端 | — | `backend/scripts/fake-upstream.mjs`（测试替身）、`scripts/e2e-desktop-client.ts`（桌面端 `HttpApiClient`） | 手动运行，见第 4 节 |
 
-原 `teammate-todo.test.ts` 的 14 条 `it.todo` 已全部改成真实测试，条目名称不变。
+骨架阶段 `teammate-todo.test.ts` 的 14 条 `it.todo` 已全部改成真实测试，条目名称不变；正式分支上该文件更名为 `abc-acceptance.test.ts`。
 
 ## 2. 关键选择（对照时重点看）
 
@@ -28,7 +29,7 @@
 - 空列表也会被缓存（它是真实结果）。
 
 ### B 高赞猜猜猜
-- 同题判定：热榜问题按 URL 问题 ID；经典问题按**标题精确匹配**（只忽略“ - 知乎”、空白和句末标点），同名多题时取回答最多的那组。
+- 同题判定：热榜问题与经典问题都按 URL 里的**问题 ID** 精确匹配；只有给了标题、没有 ID 的候选才按标题精确匹配（只忽略“ - 知乎”、空白和句末标点），同名多题时取回答最多的那组。
 - 规则 `hi ≥ 20 && hi ≥ 3 × lo`（含等号，0 赞可做低赞方）。用 M0 实测数据验证：5 题 15 组 → **10 组合格**，与报告一致（本地 `spike/raw` 测试）。
 - 每个问题默认最多出 **2** 道（规范允许 3 组），题目在问题之间交错排列，避免连续同题。
 - 摘录不足 **30** 字淘汰，展示截断到 **280** 字；摘录前 60 字相同视为重复回答。
@@ -38,15 +39,15 @@
 
 ### C 随手问
 - 来源卡最多 **3** 条、摘录 **120** 字、保持搜索相关性顺序；`voteUpCount=0` 保留为 0，缺失才是 `null`。
-- `mapSources` 的 `capturedAt` 由引擎传入搜索结果的真实抓取时间（**命中缓存时是缓存时间**），为此把钩子签名扩展为 `mapSources(items, question, capturedAt)`。
+- 来源卡的 `capturedAt` 由引擎传入搜索结果的真实抓取时间（**命中缓存时是缓存时间**），为此把钩子签名扩展为带 `capturedAt` 参数（正式分支上钩子改为 `selectSources`，见第 6 节）。
 - 追问上下文：同一会话最近 **4** 轮**已完成**问答，回答截断 1200 字；失败或只有来源的轮次不进入上下文；保存 24 小时。为此新增可选钩子 `history` / `recordTurn`（兼容原有只实现 `mapSources` 的引擎）。
 - 追问的来源搜索词：**当前问题优先**完整放入（末尾常是限定条件），100 字上限里剩下的空间再放上一轮问题的开头（剩余不足 8 字就不带）。联调发现追问单独搜索会返回无关来源；评审发现最初“上一轮在前、整体截断”会截掉当前问题末尾的条件，已改正。
 
-### 公共能力（队长侧，A/B/C 的直接依赖）
+### 公共能力（A/B/C 的直接依赖）
 - 随手问降级**只在拿到至少一条知乎来源时**才用 DeepSeek（`answerProvider=general-model`）；没有来源时不做“通用聊天”，直接 `answerStatus=failed`。这是对 V1.2 §4.3 的保守解读。
 - 直答在输出正文**之前**失败 → 降级；已输出正文后失败 → 保留已有部分、标 `failed`，不换模型重答。
 - **流必须正常结束才算完成**：直答与 DeepSeek 都要求收到 `finish_reason=stop` 或 `[DONE]`；连接在半句话处断开、或 `length` / `content_filter` 等非正常结束，一律报错 → 保留已输出内容、`answerStatus=failed`、不写入追问上下文（评审发现：最初 DeepSeek 不检查结束标记，直答适配器甚至在断流时补发“完成”）。
-- **降级回答只依据展示给用户的来源卡**：提示词里的 [来源1–3] 与界面上的 3 张来源卡一一对应（评审发现：最初最多给模型 5 条搜索结果，第 4、5 条用户看不到）。
+- **降级回答只依据展示给用户的来源卡**：提示词里的 [来源1–3] 与界面上的 3 张来源卡一一对应（评审发现：最初最多给模型 5 条搜索结果，第 4、5 条用户看不到；独立复核又发现按 URL 回查原始条目可能取到被过滤的重复条目、没有摘录的卡会让编号错位，正式分支已改正，见第 6 节）。
 - 直答 30001 → 全局暂停直答 15 分钟（30001 也可能只是频率限制，不按“当日耗尽”处理）；鉴权失败暂停 1 小时。熔断在进程内、所有设备共享。
 - 直答大块推送**不合并**（首块立即发出）；DeepSeek 逐 token 推送按 24 字 / 300 ms 合并，减少事件写入。
 - 来源搜索按规范化查询缓存 1 小时；并发请求共享一次上游调用，一个任务取消不会连带别的任务失败。
@@ -87,7 +88,7 @@ E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scrip
 
 接真实知乎时：在 `backend/.env` 或进程环境里配置 `ZHIHU_ACCESS_SECRET`（以及可选的 `DEEPSEEK_API_KEY`），`KANSHAN_MODE=live npm start`，再运行 `npm run pack:build` 与不带 `E2E_UPSTREAM` 的 E2E 脚本（只跑正常路径，不为构造故障浪费真实额度）。
 
-## 5. 不在本分支范围
+## 5. 尚未实现
 - 决策引擎（`DecisionEnginePort` 真实实现）：live 模式下仍 `403 FEATURE_DISABLED`。
 - OAuth / 个人数据、部署、桌面端会话 token 持久化。
 - 契约变更：无。

@@ -1,5 +1,5 @@
 /**
- * 来源卡业务映射（队友 C）：ZhihuSearchItem → SourceCard（规范 API-06 / V1.2 §4.3、§9.1）。
+ * 来源卡业务映射：ZhihuSearchItem → SourceCard（规范 API-06 / V1.2 §4.3、§9.1）。
  *
  * - url 用 sanitizeZhihuUrl 清洗（去 utm、只认 https 知乎域名），不可信的条目丢弃；按清洗后的 url 去重；
  * - title 去标签、去“ - 知乎”；清洗后为空的条目丢弃（不编造标题）；

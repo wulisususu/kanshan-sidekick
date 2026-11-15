@@ -1,4 +1,4 @@
-# 高赞猜猜猜（队友 B）
+# 高赞猜猜猜
 
 接口：`GET /api/v1/game/high-vote/pack?limit=20`（规范 API-05，契约 `GamePack` / `GameQuestion`）。
 
@@ -10,7 +10,7 @@
 | `classics.ts` | 经典问题清单：真实问题 ID + 标题（从真实搜索响应取得，按 ID 精确匹配；不要手写猜测的标题） |
 | `migrations.ts` | `game_packs` 表 |
 
-每日调度在 `src/jobs/pack-refresh.ts`（队长）：没有题包或最新题包超过 24 小时就生成一次；新题包没有合格题时**保留旧题包**；只保留最近 7 个。手动生成：`npm run pack:build`。
+每日调度在 `src/jobs/pack-refresh.ts`：没有题包或最新题包超过 24 小时就生成一次；新题包没有合格题时**保留旧题包**；只保留最近 7 个。手动生成：`npm run pack:build`。
 
 ## 口径（已实现）
 
@@ -21,6 +21,6 @@
 - **题目**：A/B 顺序随机，`correctOptionId` 指向高赞；摘录去标签、截断到 280 字；保留作者（空为 `null`）、`authorHeadline`（实测字段 Headline）、`createTime`（实测字段 CreateTime）；`capturedAt` 为该题那次搜索的真实时间，题包 `capturedAt` 取最早一次，`generatedAt` 为生成完成时间。
 - **额度纪律**：本地额度耗尽、上游 30001 / 20001、未配置时立即停止整轮生成；其他单题错误跳过该题。生成报告（`BuildReport`）记录各类淘汰数，写入服务日志。
 
-测试：`test/features/high-vote-game.test.ts`、`test/features/teammate-todo.test.ts`（队友 B 部分）、`test/core/jobs-and-raw.test.ts`（本地真实响应）。
+测试：`test/features/high-vote-game.test.ts`、`test/features/abc-acceptance.test.ts`（题包部分）、`test/core/jobs-and-raw.test.ts`（本地真实响应）。
 
 不需要：计分 / 排行榜 HTTP 接口（成绩只存本地）。
