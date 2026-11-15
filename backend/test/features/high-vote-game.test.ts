@@ -20,6 +20,7 @@ import {
   type BuildReport,
 } from '../../src/features/high-vote-game/builder.js';
 import { highVoteMigrations } from '../../src/features/high-vote-game/migrations.js';
+import { CLASSIC_TOPICS } from '../../src/features/high-vote-game/classics.js';
 import { PackStore } from '../../src/features/high-vote-game/store.js';
 import { FakeZhihu, searchItem, zhihuError } from '../fakes.js';
 import { FakeClock, expectContract, makeApp, newSession } from '../helpers.js';
@@ -226,6 +227,16 @@ describe('buildQuestionPack（队友 B）', () => {
     await buildQuestionPack({ ...d3 }, { maxQuestions: 10, onReport: (r) => r3.push(r) });
     expect(z3.calls.search).toBe(0);
     expect(r3[0]!.stoppedEarly).toBe('quota');
+  });
+
+  it('经典问题清单是真实问题 ID（联调发现猜测标题 4/4 匹配不上）；默认选题按 ID 精确匹配', async () => {
+    expect(CLASSIC_TOPICS.length).toBeGreaterThan(0);
+    expect(CLASSIC_TOPICS.every((t) => /^\d+$/.test(t.questionId) && t.title.length > 0)).toBe(true);
+    const topics = await selectTopics({ ...deps(new FakeZhihu()) }, { maxQuestions: 3 });
+    expect(topics.every((t) => t.source === 'classic' && t.questionId !== null)).toBe(true);
+    // 搜索结果里同题回答按 ID 认定，标题措辞不同也不影响；其他问题的回答（即使标题更像）淘汰
+    const out = extractSameQuestionAnswers(topics[0]!, [answer(topics[0]!.questionId!, '1', 100, { title: '措辞不同的标题 - 知乎' }), answer('999', '2', 500, { title: `${topics[0]!.title} - 知乎` })]);
+    expect(out.map((a) => a.answerId)).toEqual(['1']);
   });
 
   it('选题：热榜最多占一半、只取有问题 ID 的；与经典问题去重；热榜不可用时只用经典问题', async () => {

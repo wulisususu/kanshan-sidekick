@@ -21,7 +21,7 @@ import { charLength, plainText, truncate } from '../../core/text.js';
 import type { GameOption, GameQuestion } from '../../core/types.js';
 import type { ZhihuPort, ZhihuSearchItem } from '../../core/zhihu/port.js';
 import { parseZhihuRef, sanitizeZhihuUrl, stripZhihuTitleSuffix } from '../../core/zhihu/url.js';
-import { classicCandidates, type TopicCandidate } from './classics.js';
+import { classicCandidates, type ClassicTopic, type TopicCandidate } from './classics.js';
 import type { StoredPack } from './store.js';
 
 export interface BuildPackDeps {
@@ -41,7 +41,7 @@ export interface BuildPackOptions {
   maxPairsPerQuestion?: number;
   /** 热榜问题最多占比（默认一半，其余用经典问题；热榜问题较新、赞同数普遍偏低）。 */
   hotShare?: number;
-  classics?: readonly string[];
+  classics?: readonly (ClassicTopic | string)[];
   onReport?: (report: BuildReport) => void;
 }
 
