@@ -19,7 +19,7 @@ export function askRequest(v: unknown): AskRequest | null {
 }
 
 function angles(v: unknown): SearchAngle[] | null {
-  if (!Array.isArray(v) || v.length < 1 || v.length > 3) return null;
+  if (!Array.isArray(v) || v.length < 2 || v.length > 3) return null;
   const out: SearchAngle[] = [];
   for (const a of v) {
     if (!a || !isStr(a.angleId, 50) || !isStr(a.query, 200) || !a.query.trim()) return null;

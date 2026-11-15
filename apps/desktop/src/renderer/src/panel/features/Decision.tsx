@@ -98,8 +98,9 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
 
   const start = async (plan: DecisionPlan, angles: SearchAngle[]) => {
     const clean = angles.map((a) => ({ ...a, query: a.query.trim() })).filter((a) => a.query);
-    if (clean.length < 1) {
-      setError('至少保留一个检索角度');
+    // 接口规范 API-08 / OpenAPI DecisionRequest：2–3 个角度（少于 2 个服务端会返回 400）。
+    if (clean.length < 2) {
+      setError('至少保留两个检索角度');
       return;
     }
     setBusy(true);
@@ -159,12 +160,12 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
         }
       >
         <p className="t-heading">{plan.question}</p>
-        <p className="t-meta">看山会从这几个角度在知乎搜索真实回答。可以改关键词，最多 3 个。</p>
+        <p className="t-meta">看山会从这几个角度在知乎搜索真实回答。可以改关键词，保留 2–3 个。</p>
         {angles.map((a, i) => (
           <div key={a.angleId} className="row">
             <span className="letter letter--a">{i + 1}</span>
             <input className="input grow" value={a.query} maxLength={60} aria-label={`检索角度 ${i + 1}`} onChange={(e) => setAngle(i, e.target.value)} />
-            {angles.length > 1 && (
+            {angles.length > 2 && (
               <button type="button" className="icon-btn" aria-label={`删除角度 ${i + 1}`} onClick={() => setView({ ...view, angles: angles.filter((_, j) => j !== i) })}>
                 <IconClose />
               </button>

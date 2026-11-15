@@ -15,9 +15,10 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ petPosition: { displayId: 1 } })).toBeNull();
     expect(prefsPatch({ animation: 'disco' })).toBeNull();
   });
-  it('决策请求最多 3 个角度，sourceRef 只接受知乎链接', () => {
-    const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };
+  it('决策请求 2–3 个角度（与 OpenAPI DecisionRequest 一致），sourceRef 只接受知乎链接', () => {
+    const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }, { angleId: 'b', query: 'y' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };
     expect(decisionRequest(base)).not.toBeNull();
+    expect(decisionRequest({ ...base, angles: [{ angleId: 'a', query: 'x' }] })).toBeNull();
     expect(decisionRequest({ ...base, angles: [1, 2, 3, 4].map((i) => ({ angleId: `${i}`, query: 'x' })) })).toBeNull();
     expect(decisionRequest({ ...base, sourceRef: { url: 'https://evil.com' } })).toBeNull();
   });
