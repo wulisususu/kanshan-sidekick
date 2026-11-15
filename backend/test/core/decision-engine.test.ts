@@ -862,12 +862,13 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
     expect(textSimilarity(ev[0]!.excerpt, ev[2]!.excerpt)).toBeLessThan(0.8);
   });
 
-  it('共识只引用同一组的两条：结构校验不通过（要求修复）；核对时同组两条也只算一条支持', () => {
+  it('共识只引用同一组的两条：不算共识，挪到少数派（不让整份报告作废）；核对时同组两条也只算一条支持', () => {
     const groupKey = (id: string) => (id === 'E2' ? 'E1' : id);
     const raw = JSON.parse(goodReport(['E1', 'E2', 'E3']));
     const r = parseReport(JSON.stringify(raw), new Set(['E1', 'E2', 'E3']), 'compact', groupKey);
-    expect(r.body).toBeNull();
-    expect(r.problems.join()).toMatch(/E1、E2 内容几乎相同，只能算一条来源/);
+    expect(r.problems).toEqual([]);
+    expect(r.body!.consensus).toEqual([]);
+    expect(r.body!.minorityViews.map((c) => c.evidenceIds)).toContainEqual(['E1', 'E2']);
     const ok = parseReport(goodReport(['E1', 'E3', 'E2']), new Set(['E1', 'E2', 'E3']), 'compact', groupKey);
     expect(ok.body).not.toBeNull();
     const body = { ...ok.body!, consensus: [{ text: 'x', evidenceIds: ['E1', 'E2'], confidence: 'high' as const }] };
@@ -876,7 +877,7 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
     expect(applyVerdicts(body, refs, verdicts, groupKey).body.consensus[0]!.verification).toBe('uncertain');
   });
 
-  it('引擎：搬运内容进了证据集 → 告诉模型 same_as；模型把两份副本当共识 → 修复一次；报告带 evidenceGroups', async () => {
+  it('引擎：搬运内容进了证据集 → 告诉模型 same_as；模型把两份副本当共识 → 不算共识、挪到少数派；报告带 evidenceGroups', async () => {
     const zhihu = new FakeZhihu();
     zhihu.searchResult = (q: string) => {
       const angle = ANGLES.findIndex((a) => a.query === q) + 1;
@@ -884,14 +885,15 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
       return [item(angle, 1)];
     };
     const { model, s } = await setup({ zhihu });
-    model.replies = [goodReport(['E1', 'E2', 'E3']), goodReport(['E1', 'E3', 'E4'])];
+    model.replies = [goodReport(['E1', 'E2', 'E3'])];
     const taskId = await decide(s);
     const snap = await waitForTask(app!, s, taskId, terminal);
     expect(snap.status).toBe('succeeded');
     const evidenceJson = JSON.parse(model.calls[0]![1]!.content.split('<evidence>\n')[1]!.split('\n</evidence>')[0]!) as { id: string; same_as?: string }[];
     expect(evidenceJson.find((e) => e.id === 'E2')?.same_as).toBe('E1');
-    expect(model.calls).toHaveLength(2); // 第一次把副本当共识被退回修复
-    expect(model.calls[1]!.at(-1)!.content).toMatch(/内容几乎相同/);
+    expect(model.calls).toHaveLength(1); // 不需要修复
+    expect(snap.report.consensus).toEqual([]);
+    expect(snap.report.minorityViews.some((c: { evidenceIds: string[] }) => c.evidenceIds.includes('E1') && c.evidenceIds.includes('E2'))).toBe(true);
     expect(snap.report.evidenceGroups).toEqual([['E1', 'E2']]);
     expect(snap.evidence).toHaveLength(4); // 副本仍作为独立证据卡保留，可以分别查看
   });

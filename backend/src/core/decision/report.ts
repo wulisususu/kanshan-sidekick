@@ -159,8 +159,6 @@ export function parseReport(
     if (unknown.length) problems.push(`${where} 引用了不存在的证据 ${unknown.join('、')}`);
     else if (ids.length < minEvidence) {
       problems.push(minEvidence > 1 ? `${where} 的共识只引用了 ${ids.length} 条证据，共识至少需要 2 条不同证据` : `${where} 有观点没有引用证据`);
-    } else if (minEvidence > 1 && new Set(ids.map(groupKey)).size < minEvidence) {
-      problems.push(`${where} 引用的 ${ids.join('、')} 内容几乎相同，只能算一条来源，共识至少需要 2 个不同来源`);
     }
     if (VOTE_RE.test(v.text)) problems.push(`${where} 用赞同数或点赞作为论据`);
     const confidence = v.confidence === 'high' || v.confidence === 'medium' || v.confidence === 'low' ? v.confidence : null;
@@ -178,8 +176,11 @@ export function parseReport(
   const summaryRaw = obj.summary;
   if (typeof summaryRaw !== 'string' || !summaryRaw.trim()) problems.push('缺少 summary');
   else if (VOTE_RE.test(summaryRaw)) problems.push('summary 用赞同数或点赞作为论据');
-  const consensus = claims('consensus', '共识', 2);
-  const minorityViews = claims('minority_views', '少数派');
+  // 共识引用的证据如果都来自同一来源（内容几乎相同的副本），不能算“多人共识”：挪到少数派（只有一个来源），
+  // 不要求模型修复——整份报告不该因为这一条作废。
+  const consensusAll = claims('consensus', '共识', 2);
+  const consensus = consensusAll.filter((c) => new Set(c.evidenceIds.map(groupKey)).size >= 2);
+  const minorityViews = section([...claims('minority_views', '少数派'), ...consensusAll.filter((c) => new Set(c.evidenceIds.map(groupKey)).size < 2)]);
   const risks = claims('risks', '风险');
   const applicability = claims('applicability', '适用条件');
 

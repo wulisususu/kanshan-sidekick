@@ -164,3 +164,26 @@ test('桌宠菜单展开与关闭', async () => {
   await pet.keyboard.press('Escape');
   await expect(menu).toBeHidden();
 });
+
+test('跨功能衔接：看山报 → 30 秒看懂（检索计划）；高赞 → 带入帮我拿主意（问题带过去）', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
+  const panel = await windowByPath('panel');
+  // 加载中的骨架行也用 .list-item，等真正带标题的条目出现再点
+  await panel.locator('.list-item:has(.clamp-2)').first().click();
+  await expect(panel.getByRole('button', { name: '30 秒看懂大家在聊什么' })).toBeVisible({ timeout: 10_000 });
+  const title = (await panel.locator('.page__body > p').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';
+  await panel.getByRole('button', { name: '30 秒看懂大家在聊什么' }).click();
+  await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText(title.slice(0, 8)).first()).toBeVisible();
+  // 只生成了计划，没有开始分析
+  await expect(panel.getByRole('button', { name: '开始分析' })).toBeVisible();
+
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'high-vote' }));
+  await expect(panel.getByRole('button', { name: '选 B' })).toBeVisible({ timeout: 10_000 });
+  const stem = (await panel.locator('.t-heading').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';
+  await panel.getByRole('button', { name: '选 B' }).click();
+  await panel.getByRole('button', { name: /带入帮我拿主意/ }).click();
+  await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText(stem.slice(0, 6)).first()).toBeVisible();
+});

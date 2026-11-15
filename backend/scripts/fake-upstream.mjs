@@ -42,6 +42,15 @@ function hotItems() {
   }));
 }
 
+const ANSWER_BODIES = [
+  '我自己试过两年，最大的收获是学会拆解问题，代价是前半年几乎没有休息时间。',
+  '身边三个朋友选了不同的路，结论是没有标准答案，关键看手里的现金能撑多久。',
+  '从招聘方的角度说，简历上能讲清楚做过什么，比公司名字重要得多。',
+  '如果家里有房贷或者老人要照顾，建议先保住稳定收入，再慢慢尝试。',
+  '我后悔的是当时没问清楚团队情况，进去以后才发现岗位和描述完全不一样。',
+  '数据上看，第一年的流失率很高，能熬过去的人后面成长都很快。',
+];
+
 /** 标题搜索：按查询词稳定地生成 3 条同题回答 + 2 条其他内容，赞同数构造成有合格也有不合格的配对。 */
 function searchItems(query) {
   let h = 0;
@@ -54,7 +63,8 @@ function searchItems(query) {
     Headline: i === 0 ? '［测试替身］认证答主' : '',
     ContentType: 'Answer',
     ContentID: `-${h}${i}123456789`,
-    ContentText: `［测试替身］关于“${query.slice(0, 20)}”的第 ${i + 1} 条回答摘录，<em>高亮</em>部分只用于验证标签清洗，正文足够长以通过摘录长度校验。`,
+    // 每条回答内容明显不同：决策引擎会把内容几乎相同的证据归为同一来源（转载 / 搬运），模板化的假数据会被当成副本。
+    ContentText: `［测试替身］关于“${query.slice(0, 20)}”：${ANSWER_BODIES[(h + i) % ANSWER_BODIES.length]}<em>高亮</em>部分只用于验证标签清洗。`,
     Url: `https://www.zhihu.com/question/${qid}/answer/${qid}${i}?utm_medium=openapi_platform&utm_source=fake`,
     CommentCount: 3,
     VoteUpCount: v,
