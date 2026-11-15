@@ -19,3 +19,14 @@ export function coverWords(title: string, n = 3): string[] {
   }
   return out;
 }
+
+/** 缩略图是否来自允许的知乎图片 CDN（与构建产物 CSP img-src 一致）；不是就直接用文字封面，不去请求。 */
+export function isAllowedThumb(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && !u.port && (u.hostname === 'zhimg.com' || u.hostname.endsWith('.zhimg.com'));
+  } catch {
+    return false;
+  }
+}

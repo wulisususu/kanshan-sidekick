@@ -140,3 +140,36 @@ describe('高赞快捷键不误触（任务 2）', () => {
     expect(keyAction({ key: 'a' }, true)).toBeNull();
   });
 });
+
+describe('看山报本机兴趣排序与缩略图来源（计划任务 6）', () => {
+  const topic = (rank: number, title: string) => ({ rank, questionId: String(rank), title, url: `https://www.zhihu.com/question/${rank}`, thumbnailUrl: null, summary: null, fetchedAt: '2026-11-16T00:00:00Z' });
+  const items = [topic(1, '冬至吃饺子还是汤圆'), topic(2, '大模型芯片新进展'), topic(3, '应届生跳槽的最佳时机'), topic(4, '手机电池冬天掉电快'), topic(5, '周末去哪里滑雪')];
+
+  it('没有任何关注项：保持热榜原顺序', async () => {
+    const { rankByInterest } = await import('../brief/keywords');
+    expect(rankByInterest(items, { followed: [], customKeywords: [] }).map((r) => r.item.rank)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('关注的预置主题 / 自定义关键词命中的排前面并给出原因；同分保持原顺序；index 可恢复原顺序', async () => {
+    const { rankByInterest } = await import('../brief/keywords');
+    const r = rankByInterest(items, { followed: ['tech'], customKeywords: ['滑雪'] });
+    expect(r.map((x) => x.item.rank)).toEqual([2, 4, 5, 1, 3]);
+    expect(r[0]!.reasons).toEqual(['科技']);
+    expect(r[2]!.reasons).toEqual(['滑雪']);
+    expect([...r].sort((a, b) => a.index - b.index).map((x) => x.item.rank)).toEqual([1, 2, 3, 4, 5]);
+    // 同一主题多个关键词命中只算 1 分
+    const twice = rankByInterest([topic(1, '普通标题'), topic(2, 'AI 芯片和大模型')], { followed: ['tech'], customKeywords: [] });
+    expect(twice[0]!.reasons).toEqual(['科技']);
+  });
+
+  it('缩略图只接受知乎图片 CDN 的 https 链接', async () => {
+    const { isAllowedThumb } = await import('../brief/cover');
+    expect(isAllowedThumb('https://pic4.zhimg.com/v2-abc.jpg')).toBe(true);
+    expect(isAllowedThumb('https://picx.zhimg.com/v2-abc.png')).toBe(true);
+    expect(isAllowedThumb('http://pic4.zhimg.com/v2-abc.jpg')).toBe(false);
+    expect(isAllowedThumb('https://evil.example.com/zhimg.com.jpg')).toBe(false);
+    expect(isAllowedThumb('https://zhimg.com.evil.cn/a.jpg')).toBe(false);
+    expect(isAllowedThumb(null)).toBe(false);
+    expect(isAllowedThumb('not a url')).toBe(false);
+  });
+});

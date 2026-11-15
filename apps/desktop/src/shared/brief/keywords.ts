@@ -50,3 +50,34 @@ export function applyTopicFilter(items: HotTopic[], filter: TopicFilter): HotTop
     .sort((a, b) => b.score - a.score || a.index - b.index)
     .map((x) => x.item);
 }
+
+export interface InterestPrefs {
+  /** 关注的预置主题 id。 */
+  followed: string[];
+  customKeywords: string[];
+}
+
+export interface RankedTopic {
+  item: HotTopic;
+  /** 热榜原始位置（从 0 开始），用于恢复原顺序和同分稳定。 */
+  index: number;
+  /** 命中的关注项（预置主题名或自定义关键词），用于向用户解释为什么排在前面。 */
+  reasons: string[];
+}
+
+/**
+ * 本机兴趣排序（可解释、可恢复）：每个关注的预置主题命中算 1 分（同一主题多个关键词命中也只算 1 分），
+ * 每个自定义关键词命中算 1 分；分数高的在前，同分保持热榜原顺序。没有任何关注项时原样返回。
+ * 只在本机计算，不上传兴趣，也不代表知乎官方分类。
+ */
+export function rankByInterest(items: HotTopic[], prefs: InterestPrefs): RankedTopic[] {
+  const presets = TOPIC_PRESETS.filter((p) => prefs.followed.includes(p.id));
+  const ranked = items.map((item, index) => {
+    const reasons: string[] = [];
+    for (const p of presets) if (matches(item, p.keywords) > 0) reasons.push(p.label);
+    for (const k of prefs.customKeywords) if (matches(item, [k]) > 0) reasons.push(k);
+    return { item, index, reasons };
+  });
+  if (!presets.length && !prefs.customKeywords.length) return ranked;
+  return ranked.sort((a, b) => b.reasons.length - a.reasons.length || a.index - b.index);
+}

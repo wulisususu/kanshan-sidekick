@@ -35,6 +35,8 @@ export interface Prefs {
   juggleBest: number;
   laterCards: { title: string; url: string; savedAt: string }[];
   briefSeenAt: string | null;
+  /** 看山报“全部”的排序：interest = 按本机关注的主题 / 关键词排序；original = 热榜原顺序。 */
+  briefOrder: 'interest' | 'original';
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -57,6 +59,7 @@ export const DEFAULT_PREFS: Prefs = {
   juggleBest: 0,
   laterCards: [],
   briefSeenAt: null,
+  briefOrder: 'interest',
 };
 
 export type PrefsPatch = Partial<Omit<Prefs, 'petPosition'>>;

@@ -17,6 +17,8 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
     expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });
     expect(prefsPatch({ theme: 'neon' })).toBeNull();
+    expect(prefsPatch({ briefOrder: 'original' })).toEqual({ briefOrder: 'original' });
+    expect(prefsPatch({ briefOrder: 'random' })).toBeNull();
     expect(prefsPatch({ highVoteLeans: { q1: 'A', q2: 'B' } })).toEqual({ highVoteLeans: { q1: 'A', q2: 'B' } });
     expect(prefsPatch({ highVoteLeans: { q1: 'C' } })).toBeNull();
     expect(prefsPatch({ highVoteLeans: ['A'] })).toBeNull();

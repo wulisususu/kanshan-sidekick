@@ -15,11 +15,16 @@ import { parseZhihuRef, sanitizeZhihuUrl } from '../../core/zhihu/url.js';
 export const HOT_LIST_MAX = 30;
 
 /** 缩略图只接受 https 链接（知乎图床为 zhimg.com），其余视为缺失。 */
+/**
+ * 缩略图只接受知乎图片 CDN（*.zhimg.com，与桌面端 CSP 的 img-src 一致）的 https 链接；其他域名返回 null，
+ * 由前端显示文字封面，而不是给出一个注定被 CSP 拦掉的链接。
+ */
 export function sanitizeThumbnail(raw: string | null | undefined): string | null {
   if (!raw) return null;
   try {
     const u = new URL(raw.trim());
-    if (u.protocol !== 'https:' || u.username || u.password) return null;
+    if (u.protocol !== 'https:' || u.username || u.password || u.port) return null;
+    if (u.hostname !== 'zhimg.com' && !u.hostname.endsWith('.zhimg.com')) return null;
     return u.toString();
   } catch {
     return null;

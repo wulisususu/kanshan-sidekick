@@ -259,3 +259,16 @@ describe('GET /brief live', () => {
     expect(zhihu.calls.hotList).toBe(0);
   });
 });
+
+describe('缩略图只接受知乎图片 CDN（计划任务 6）', () => {
+  it('*.zhimg.com 的 https 保留；其他域名、http、带端口或凭据的一律 null（前端用文字封面）', () => {
+    expect(sanitizeThumbnail('https://pic1.zhimg.com/v2-test-1.jpg')).toBe('https://pic1.zhimg.com/v2-test-1.jpg');
+    expect(sanitizeThumbnail('https://picx.zhimg.com/v2-test-2.png?source=abc')).toBe('https://picx.zhimg.com/v2-test-2.png?source=abc');
+    expect(sanitizeThumbnail('https://cdn.example.com/a.jpg')).toBeNull();
+    expect(sanitizeThumbnail('https://zhimg.com.evil.cn/a.jpg')).toBeNull();
+    expect(sanitizeThumbnail('http://pic1.zhimg.com/a.jpg')).toBeNull();
+    expect(sanitizeThumbnail('https://pic1.zhimg.com:8443/a.jpg')).toBeNull();
+    expect(sanitizeThumbnail('https://u:p@pic1.zhimg.com/a.jpg')).toBeNull();
+    expect(sanitizeThumbnail('')).toBeNull();
+  });
+});
