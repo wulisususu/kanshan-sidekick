@@ -79,6 +79,9 @@
   --header-line: var(--line);
   --header-hover: var(--paper-sub);
   --chip-selected: var(--ink);
+  /* 深色结果托盘（高赞猜猜猜结果区）：默认主题用墨色，初雪用深夜蓝。 */
+  --sheet-bg: #22262e;
+  --sheet-ink-2: #b9c1cc;
 }
 @media (prefers-reduced-motion: reduce) {
   :root { --t-count: 0ms; --t-celebrate: 0ms; }
@@ -104,6 +107,8 @@
   --header-line: transparent;
   --header-hover: rgba(255, 255, 255, 0.1);
   --chip-selected: var(--theme-night);
+  --sheet-bg: var(--theme-night);
+  --sheet-ink-2: var(--theme-on-night);
 }
 
 *,

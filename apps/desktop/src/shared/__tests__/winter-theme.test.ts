@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { coverWords } from '../brief/cover';
-import { answer, next, roundProgress, startGame } from '../game/highVote';
+import { answer, LEAN_CAP, next, recordLean, roundProgress, startGame } from '../game/highVote';
 import { kick, serve, step, SERVE_VX, SERVE_VY, WIND_FROM, WIND_MAX } from '../game/juggle';
 import type { GamePack, GameQuestion } from '../api/types';
 
@@ -98,5 +98,23 @@ describe('高赞猜猜猜本轮进度', () => {
     expect(roundProgress(s)).toMatchObject({ position: 9, done: 10, total: 10 });
     s = next(s);
     expect(roundProgress(s)).toEqual({ position: 0, total: 3, done: 0, roundStart: 10 });
+  });
+});
+
+describe('高赞猜猜猜“我更认同”只存本机（评审：原来只在页面内存里，重开就丢）', () => {
+  it('按题目 id 记录；同一题改选会覆盖并移到最后', () => {
+    let m = recordLean({}, 'q1', 'A');
+    m = recordLean(m, 'q2', 'B');
+    m = recordLean(m, 'q1', 'B');
+    expect(m).toEqual({ q2: 'B', q1: 'B' });
+    expect(Object.keys(m)).toEqual(['q2', 'q1']);
+  });
+
+  it(`最多保留最近 ${LEAN_CAP} 题，超出丢最早的`, () => {
+    let m: Record<string, 'A' | 'B'> = {};
+    for (let i = 0; i < LEAN_CAP + 5; i++) m = recordLean(m, `q${i}`, i % 2 ? 'A' : 'B');
+    expect(Object.keys(m)).toHaveLength(LEAN_CAP);
+    expect(m.q0).toBeUndefined();
+    expect(m[`q${LEAN_CAP + 4}`]).toBe('B');
   });
 });

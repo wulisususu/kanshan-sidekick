@@ -130,3 +130,13 @@ export function roundProgress(s: GameState): RoundProgress {
   const total = Math.min(10, doneBefore + Math.max(0, s.queue.length - s.index));
   return { position: doneBefore, total: Math.max(total, done), done, roundStart: s.answered - done };
 }
+
+/** “我更认同”最多保留多少题（按写入先后，超出时丢最早的）。 */
+export const LEAN_CAP = 500;
+
+/** 记录某题的“我更认同”（纯函数）：同一题再次选择会移到最后；超过上限丢弃最早的记录。 */
+export function recordLean(map: Readonly<Record<string, OptionId>>, questionId: string, lean: OptionId, cap = LEAN_CAP): Record<string, OptionId> {
+  const entries = Object.entries(map).filter(([k]) => k !== questionId);
+  entries.push([questionId, lean]);
+  return Object.fromEntries(entries.slice(-cap));
+}

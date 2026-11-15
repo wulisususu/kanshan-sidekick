@@ -17,6 +17,10 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
     expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });
     expect(prefsPatch({ theme: 'neon' })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: { q1: 'A', q2: 'B' } })).toEqual({ highVoteLeans: { q1: 'A', q2: 'B' } });
+    expect(prefsPatch({ highVoteLeans: { q1: 'C' } })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: ['A'] })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: Object.fromEntries(Array.from({ length: 601 }, (_, i) => [`q${i}`, 'A'])) })).toBeNull();
   });
   it('决策请求 2–3 个角度（与 OpenAPI DecisionRequest 一致），sourceRef 只接受知乎链接', () => {
     const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }, { angleId: 'b', query: 'y' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };

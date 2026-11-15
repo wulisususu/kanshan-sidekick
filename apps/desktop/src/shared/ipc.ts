@@ -30,6 +30,8 @@ export interface Prefs {
   panelSize: Size | null;
   playedQuestionIds: string[];
   highVoteBest: { bestStreak: number; answered: number; correct: number };
+  /** 高赞猜猜猜“我更认同”：题目 id → A / B。只存本机，不上传；最多保留最近 500 题。 */
+  highVoteLeans: Record<string, 'A' | 'B'>;
   juggleBest: number;
   laterCards: { title: string; url: string; savedAt: string }[];
   briefSeenAt: string | null;
@@ -51,6 +53,7 @@ export const DEFAULT_PREFS: Prefs = {
   panelSize: null,
   playedQuestionIds: [],
   highVoteBest: { bestStreak: 0, answered: 0, correct: 0 },
+  highVoteLeans: {},
   juggleBest: 0,
   laterCards: [],
   briefSeenAt: null,
