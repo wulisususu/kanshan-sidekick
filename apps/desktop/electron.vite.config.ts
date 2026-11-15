@@ -10,7 +10,9 @@ function cspPlugin(): Plugin {
     "default-src 'none'",
     "script-src 'self'",
     "style-src 'self' 'unsafe-inline'",
-    "img-src 'self' kanshan: data: blob:",
+    // 看山报缩略图来自知乎图片 CDN（pic1–4 / picx.zhimg.com）。只放开这一个域名；其他来源的图片仍被拦截，
+    // 由页面回退到文字封面。缺了这一项，构建产物里所有热榜配图都会被 CSP 拦掉（开发模式不注入 CSP，看不出来）。
+    "img-src 'self' kanshan: data: blob: https://*.zhimg.com",
     "connect-src 'self' kanshan:",
     "font-src 'self'",
     "base-uri 'none'",

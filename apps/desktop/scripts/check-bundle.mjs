@@ -29,6 +29,11 @@ function check(file) {
 }
 
 walk(root);
+// 面板 CSP 必须允许知乎图片 CDN，否则看山报缩略图在构建产物里全部加载失败（回归检查）。
+const panelHtml = readFileSync(join(root, 'renderer', 'panel.html'), 'utf8');
+const imgSrc = /img-src ([^;"]+)/.exec(panelHtml)?.[1] ?? '';
+if (!imgSrc.split(/\s+/).includes('https://*.zhimg.com')) problems.push('panel.html: CSP img-src 没有允许 https://*.zhimg.com，看山报缩略图会被拦截');
+if (/img-src[^;"]*(?:\s|^)(?:https:|\*)(?:\s|;|$)/.test(panelHtml)) problems.push('panel.html: CSP img-src 不能放开所有 https 图片');
 if (problems.length) {
   console.error('构建产物检查未通过：\n' + problems.join('\n'));
   process.exit(1);
