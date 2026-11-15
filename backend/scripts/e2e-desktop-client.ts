@@ -72,6 +72,13 @@ async function main(): Promise<void> {
   check('匿名会话（platform=linux）', session.ok && valid('SessionData', session.data), session.ok ? JSON.stringify(session.data.features) : '');
 
   // ---- A：今日看山报 ----
+  if (upstream) {
+    // 测试替身模拟热榜额度耗尽（30001），此时还没有任何缓存 → 503，不编造热榜。
+    await control({ hot: 'quota' });
+    const none = await client.brief(30);
+    check('A 替身：热榜 30001 且无缓存 → 503 BRIEF_UNAVAILABLE', !none.ok && none.status === 503 && none.error.code === 'BRIEF_UNAVAILABLE', none.ok ? 'unexpected ok' : none.error.message);
+    await control({ hot: 'ok' });
+  }
   const b1 = await client.brief(30);
   check('A 看山报 limit=30 符合契约', b1.ok && valid('BriefData', b1.data), b1.ok ? `dataMode=${b1.meta.dataMode} total=${b1.data.total}` : JSON.stringify(b1));
   if (b1.ok) {
@@ -140,7 +147,21 @@ async function main(): Promise<void> {
       await new Promise((r) => setTimeout(r, 200));
     }
     check('C 搜索失败 → 来源 failed，任务结果取决于回答', snap?.sourceStatus === 'failed' && snap?.sources.length === 0, `${snap?.status} / ${snap?.answerProvider} / ${snap?.answerStatus}`);
-    await control({ search: 'ok' });
+
+    // 测试替身模拟额度耗尽：直答 429 + 搜索 30001 → 没有来源就不降级，任务 failed 且错误码为 QUOTA_EXHAUSTED。
+    await control({ zhihuDirect: 'rate_limit', search: 'quota' });
+    const q = await fresh.ask({ question: '额度都用完了还能回答吗？', conversationId: null, sourceContext: 'panel' });
+    let qs = null;
+    for (let i = 0; i < 50 && q.ok; i++) {
+      const s = await fresh.getTask(q.data.taskId);
+      if (s.ok && ['succeeded', 'failed', 'cancelled'].includes(s.data.status)) {
+        qs = s.data;
+        break;
+      }
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    check('C 替身：直答与搜索都额度受限 → failed + QUOTA_EXHAUSTED（不做无来源的通用聊天）', qs?.status === 'failed' && qs?.error?.code === 'QUOTA_EXHAUSTED' && qs.answerProvider === null, `${qs?.status} / ${qs?.error?.code}`);
+    await control({ zhihuDirect: 'ok', search: 'ok' });
   }
 
   const usage = await client.usage();

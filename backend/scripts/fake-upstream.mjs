@@ -7,10 +7,17 @@
  * 用法：node scripts/fake-upstream.mjs [port]（默认 18931），然后以
  *   KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
  *   ZHIHU_ACCESS_SECRET=<任意测试值> DEEPSEEK_API_KEY=<任意测试值> 启动后端。
- * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty","hot":"ok|error|empty"}
+ * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty|quota","hot":"ok|error|empty|quota"}
+ *       quota = 返回 30001（模拟额度耗尽 / 频率限制；真实额度不应为测试而主动耗尽）
  *       GET /__stats 查看各接口被调用次数。
  */
+import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
+
+// 经典问题清单里是真实问题 ID；替身按标题返回同一个 ID，否则题包生成会因 ID 不符而全部淘汰。
+const classicIds = new Map(
+  [...readFileSync(new URL('../src/features/high-vote-game/classics.ts', import.meta.url), 'utf8').matchAll(/title: '([^']+)', questionId: '(\d+)'/g)].map((m) => [m[1], m[2]]),
+);
 
 const port = Number(process.argv[2] ?? 18931);
 const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok' };
@@ -37,7 +44,7 @@ function hotItems() {
 function searchItems(query) {
   let h = 0;
   for (const ch of query) h = (h * 31 + ch.codePointAt(0)) >>> 0;
-  const qid = 800000 + (h % 100000);
+  const qid = classicIds.get(query.trim()) ?? String(800000 + (h % 100000));
   const title = `${query.replace(/\s+/g, ' ').trim()} - 知乎`;
   const votes = [[1848, 34, 0], [27, 17, 8], [65, 19, 2], [12, 9, 3]][h % 4];
   const answers = votes.map((v, i) => ({
@@ -46,7 +53,7 @@ function searchItems(query) {
     ContentType: 'Answer',
     ContentID: `-${h}${i}123456789`,
     ContentText: `［测试替身］关于“${query.slice(0, 20)}”的第 ${i + 1} 条回答摘录，<em>高亮</em>部分只用于验证标签清洗，正文足够长以通过摘录长度校验。`,
-    Url: `https://www.zhihu.com/question/${qid}/answer/${qid * 10 + i}?utm_medium=openapi_platform&utm_source=fake`,
+    Url: `https://www.zhihu.com/question/${qid}/answer/${qid}${i}?utm_medium=openapi_platform&utm_source=fake`,
     CommentCount: 3,
     VoteUpCount: v,
     AuthorName: i === 2 ? '' : `测试答主${i + 1}`,
@@ -112,11 +119,13 @@ createServer(async (req, res) => {
     bump('hot_list');
     if (!req.headers['x-request-timestamp']) return send(res, 200, { Code: 20001, Message: 'missing timestamp' });
     if (mode.hot === 'error') return send(res, 200, { Code: 90001, Message: 'internal' });
+    if (mode.hot === 'quota') return send(res, 200, { Code: 30001, Message: 'rate limit exceeded' });
     return ok(res, { Total: 30, Items: mode.hot === 'empty' ? [] : hotItems() });
   }
   if (url.pathname === '/api/v1/content/zhihu_search') {
     bump('zhihu_search');
     if (mode.search === 'error') return send(res, 200, { Code: 90001, Message: 'internal' });
+    if (mode.search === 'quota') return send(res, 200, { Code: 30001, Message: 'rate limit exceeded' });
     const q = url.searchParams.get('Query') ?? '';
     return ok(res, { HasMore: false, SearchHashId: 'fake', Items: mode.search === 'empty' ? null : searchItems(q) });
   }
