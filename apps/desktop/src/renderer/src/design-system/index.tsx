@@ -1,9 +1,10 @@
 /** 通用组件（F4）。业务请求不进入基础组件。 */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { DataMode, SourceCard as SourceCardData, ZhihuEvidence } from '../../../shared/api/types';
 import { author, count, dataModeLabel, hhmm } from '../lib/format';
 import { IconBack, IconCheck, IconClose, IconExternal } from './icons';
 import { PetStill } from './PetStill';
+import { HeaderSnow } from './winter';
 import type { PetAction } from '../../../shared/pet/animation';
 
 type Variant = 'primary' | 'secondary' | 'text' | 'link' | 'danger' | 'play';
@@ -228,11 +229,17 @@ export function ProgressTimeline({ steps }: { steps: TimelineStep[] }) {
   );
 }
 
-/** 面板页面骨架：标题栏 56 高（返回 · 标题 · 数据标签 · 关闭）+ 滚动内容 + 可选底栏。 */
-export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement> }) {
+/**
+ * 面板页面骨架：标题栏 56 高（返回 · 标题 · 数据标签 · 关闭）+ 滚动内容 + 可选底栏。
+ * enter：页面进入方向（前进从右、返回从左）；切换同一功能内的子视图时，调用方给 PanelPage 换 key 并传方向。
+ */
+export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef, enter }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement>; enter?: 'forward' | 'back' }) {
+  const routeDir = usePageDirection();
+  const dir = enter ?? routeDir;
   return (
-    <section className="page" aria-label={title}>
+    <section className={dir === 'back' ? 'page page--back' : 'page'} aria-label={title}>
       <header className="page__header">
+        <HeaderSnow />
         {onBack && (
           <IconButton label="返回" onClick={onBack}>
             <IconBack />
@@ -249,3 +256,7 @@ export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyR
     </section>
   );
 }
+
+/** 面板路由的进入方向：PanelApp 根据导航历史判断是前进还是返回。 */
+export const PageDirection = createContext<'forward' | 'back'>('forward');
+export const usePageDirection = () => useContext(PageDirection);

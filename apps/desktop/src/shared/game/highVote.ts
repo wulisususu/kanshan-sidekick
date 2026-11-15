@@ -111,3 +111,22 @@ export function next(s: GameState): GameState {
 export const isFinished = (s: GameState): boolean => s.index >= s.queue.length;
 /** 每 10 题出一次本轮小结。 */
 export const shouldSummarize = (s: GameState): boolean => s.reveal === null && s.answered > 0 && s.answered % 10 === 0;
+
+export interface RoundProgress {
+  /** 本轮第几题（从 0 开始，指向当前题）。 */
+  position: number;
+  /** 本轮共几题（最多 10，题包剩得少时按实际剩余）。 */
+  total: number;
+  /** 本轮已作答几题（含当前已揭晓的题）。 */
+  done: number;
+  /** 本轮第一题对应的作答序号（answered 计数），用来对照每题对错。 */
+  roundStart: number;
+}
+
+/** 每 10 题一轮（与 shouldSummarize 一致），用于进度点。 */
+export function roundProgress(s: GameState): RoundProgress {
+  const doneBefore = s.reveal ? (s.answered - 1) % 10 : s.answered % 10;
+  const done = doneBefore + (s.reveal ? 1 : 0);
+  const total = Math.min(10, doneBefore + Math.max(0, s.queue.length - s.index));
+  return { position: doneBefore, total: Math.max(total, done), done, roundStart: s.answered - done };
+}

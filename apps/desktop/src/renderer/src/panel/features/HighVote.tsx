@@ -3,9 +3,9 @@
  * 作答前只渲染 QuestionPrompt（不含赞同数与答案），赞同数不进入 DOM、aria-label 或可访问性树。
  * 离线时使用本机已保存的题包；成绩只存本机。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { GamePack, OptionId } from '../../../../shared/api/types';
-import { answer, currentQuestion, isFinished, next, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
+import { answer, currentQuestion, isFinished, next, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
 import { bridge } from '../../lib/bridge';
 import { author, count, dateLabel, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, StateView, Tag } from '../../design-system';
@@ -32,7 +32,7 @@ function useCountUp(target: number, run: boolean): number {
     const startAt = performance.now();
     let raf = 0;
     const step = (t: number) => {
-      const p = Math.min(1, (t - startAt) / 320);
+      const p = Math.min(1, (t - startAt) / COUNT_MS);
       setV(Math.round(target * (1 - Math.pow(1 - p, 3))));
       if (p < 1) raf = requestAnimationFrame(step);
     };
@@ -42,15 +42,42 @@ function useCountUp(target: number, run: boolean): number {
   return v;
 }
 
-function Votes({ n, animate }: { n: number; animate: boolean }) {
+/** DESIGN_SPEC 2.4 count：赞同数与条形对比从 0 滚到终值。 */
+const COUNT_MS = 600;
+
+function Votes({ n, max, right, animate }: { n: number; max: number; right: boolean; animate: boolean }) {
   const v = useCountUp(n, animate);
-  return <span className="votes num">赞同 {count(v)}</span>;
+  const [grown, setGrown] = useState(!animate);
+  useEffect(() => {
+    if (!animate) return;
+    const raf = requestAnimationFrame(() => setGrown(true));
+    return () => cancelAnimationFrame(raf);
+  }, [animate]);
+  const width = max > 0 ? Math.max(3, Math.round((n / max) * 100)) : 3;
+  return (
+    <div className="vote-row">
+      <span className={right ? 'votes votes--right num' : 'votes num'}>赞同 {count(v)}</span>
+      <span className="vote-bar" aria-hidden="true">
+        <span className={right ? 'vote-bar__fill vote-bar__fill--right' : 'vote-bar__fill'} style={{ width: grown ? `${width}%` : 0 }} />
+      </span>
+    </div>
+  );
+}
+
+function Flame() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true" fill="currentColor">
+      <path d="M12 2c1 3.5 5 5.5 5 10.5A5 5 0 0 1 7 12.5c0-2 1-3.5 2-4.5 0 2 1 3 2 3 0-3-1-5.5 1-9z" />
+    </svg>
+  );
 }
 
 export function HighVote({ navigate, close, toast }: PageProps) {
   const prefs = usePanel((s) => s.prefs);
   const setPrefs = usePanel((s) => s.setPrefs);
-  const motionOff = prefs.animation === 'off';
+  const motionOff = prefs.animation === 'off' || (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  /** 每次作答的对错，按 answered 序号记录（进度点着色用）。 */
+  const results = useRef<boolean[]>([]);
   const [state, setState] = useState<GameState | null>(null);
   const [mode, setMode] = useState<{ dataMode: 'live' | 'cache' | 'mock'; offline: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -101,6 +128,7 @@ export function HighVote({ navigate, close, toast }: PageProps) {
     (opt: OptionId) => {
       if (!state || state.reveal || !q) return;
       const s = answer(state, opt);
+      results.current[s.answered - 1] = s.reveal?.isCorrect ?? false;
       setState(s);
       setLean(null);
       const played = Array.from(new Set([...prefs.playedQuestionIds, q.id])).slice(-2000);
@@ -172,6 +200,8 @@ export function HighVote({ navigate, close, toast }: PageProps) {
 
   if (!prompt || !q) return null;
   const r = state.reveal;
+  const progress = roundProgress(state);
+  const maxVotes = r ? Math.max(...r.options.map((o) => o.voteUpCount)) : 0;
 
   return (
     <PanelPage
@@ -192,11 +222,30 @@ export function HighVote({ navigate, close, toast }: PageProps) {
       }
     >
       {mode?.offline && <Banner tone="warn">现在离线，用的是本机保存的题包；“原文”联网后可用。</Banner>}
-      <p className="t-heading">{prompt.stem}</p>
-      <p className="t-meta">哪条回答的赞同更多？</p>
+      <div className="hv-progress">
+        <div className="hv-dots" role="img" aria-label={`本轮第 ${progress.position + 1} 题，共 ${progress.total} 题`}>
+          {Array.from({ length: progress.total }, (_, i) => {
+            const done = i < progress.done;
+            const ok = done && results.current[progress.roundStart + i];
+            const cls = done ? (ok ? 'hv-dot hv-dot--right' : 'hv-dot hv-dot--wrong') : i === progress.position ? 'hv-dot hv-dot--current' : 'hv-dot';
+            return <span key={i} className={cls} />;
+          })}
+        </div>
+        {state.streak >= 2 && (
+          <span key={state.streak} className="hv-streak num">
+            <Flame />
+            连对 {state.streak}
+          </span>
+        )}
+      </div>
+      <div>
+        <p className="t-meta">第 {progress.position + 1} / {progress.total} 题 · 哪条回答的赞同更多？</p>
+        <p className="t-heading" style={{ marginTop: 2 }}>{prompt.stem}</p>
+      </div>
       {prompt.options.map((o) => {
         const full = r ? r.options.find((x) => x.optionId === o.optionId)! : null;
-        const cls = r ? (o.optionId === r.correct ? 'option-card option-card--right' : 'option-card option-card--wrong') : 'option-card';
+        const shake = r && o.optionId === r.chosen && !r.isCorrect;
+        const cls = r ? (o.optionId === r.correct ? 'option-card option-card--right' : shake ? 'option-card option-card--wrong option-card--shake' : 'option-card option-card--wrong') : 'option-card';
         return (
           <button key={o.optionId} type="button" className={cls} disabled={!!r} onClick={() => choose(o.optionId)} aria-label={`选择 ${o.optionId}`}>
             <div className="row">
@@ -207,7 +256,7 @@ export function HighVote({ navigate, close, toast }: PageProps) {
             <p className={r ? '' : 'clamp-3'} style={{ margin: 0, fontSize: 13.5, lineHeight: '22px' }}>{o.excerpt}</p>
             {full && (
               <div className="row row--wrap" style={{ alignItems: 'baseline' }}>
-                <Votes n={full.voteUpCount} animate={!motionOff} />
+                <Votes n={full.voteUpCount} max={maxVotes} right={o.optionId === r!.correct} animate={!motionOff} />
                 <span className="t-meta">回答于 {dateLabel(full.createTime)}</span>
               </div>
             )}

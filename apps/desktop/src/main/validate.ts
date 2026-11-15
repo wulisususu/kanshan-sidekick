@@ -104,7 +104,7 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 }
 
 const PREF_KEYS = new Set([
-  'alwaysOnTop', 'launchAtLogin', 'animation', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
+  'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
   'selectionShortcut', 'demoMode', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'juggleBest', 'laterCards', 'briefSeenAt',
 ]);
 
@@ -117,6 +117,7 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   }
   const p = out as PrefsPatch;
   if (p.animation !== undefined && !['normal', 'reduced', 'off'].includes(p.animation)) return null;
+  if (p.theme !== undefined && !['default', 'winter'].includes(p.theme)) return null;
   if (p.quickAskShortcut !== undefined && p.quickAskShortcut !== null && !isStr(p.quickAskShortcut, 60)) return null;
   if (p.playedQuestionIds !== undefined && (!Array.isArray(p.playedQuestionIds) || p.playedQuestionIds.length > 2000)) return null;
   if (p.topics !== undefined) {

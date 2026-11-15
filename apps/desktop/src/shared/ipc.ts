@@ -11,10 +11,14 @@ import type { Rect, Size } from './geometry/panel';
 
 export type ApiMode = 'mock' | 'http';
 
+/** 界面主题（DESIGN_SPEC v1.1 §2.6）：default = 白纸墨点；winter = 「初雪」季节皮肤。 */
+export type ThemeMode = 'default' | 'winter';
+
 export interface Prefs {
   alwaysOnTop: boolean;
   launchAtLogin: boolean;
   animation: AnimationMode;
+  theme: ThemeMode;
   wander: boolean;
   reminderBubbles: boolean;
   quickAskShortcut: string | null;
@@ -35,6 +39,7 @@ export const DEFAULT_PREFS: Prefs = {
   alwaysOnTop: true,
   launchAtLogin: false,
   animation: 'normal',
+  theme: 'winter',
   wander: true,
   reminderBubbles: true,
   quickAskShortcut: 'CommandOrControl+Shift+K',

@@ -3,7 +3,7 @@
  * 知乎账号在授权安全方案确认前只显示“暂未开放”。
  */
 import { useEffect, useState } from 'react';
-import type { Prefs } from '../../../../shared/ipc';
+import type { Prefs, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import { bridge } from '../../lib/bridge';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, StateView, Switch, Tag } from '../../design-system';
@@ -120,6 +120,17 @@ export function Settings({ close, toast }: PageProps) {
             { value: 'off', label: '关闭' },
           ]}
           onChange={(v) => void apply({ animation: v, wander: v === 'normal' })}
+        />
+      </Row>
+      <Row title="主题" hint="“初雪”是冬季皮肤：深夜蓝顶栏、霜白底色、游戏里飘雪">
+        <Segmented<ThemeMode>
+          label="主题"
+          value={prefs.theme}
+          options={[
+            { value: 'default', label: '默认' },
+            { value: 'winter', label: '初雪' },
+          ]}
+          onChange={(v) => void apply({ theme: v })}
         />
       </Row>
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">

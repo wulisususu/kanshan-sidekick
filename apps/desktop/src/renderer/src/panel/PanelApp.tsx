@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import type { PanelRoute } from '../../../shared/pet/animation';
 import { bridge } from '../lib/bridge';
-import { Toast, useToast } from '../design-system';
+import { PageDirection, Toast, useToast } from '../design-system';
+import { applyAppearance } from '../lib/appearance';
 import { usePanel } from './store';
 import type { PageIntent, PageProps } from './types';
 import { QuickAsk } from './features/QuickAsk';
@@ -25,18 +26,21 @@ const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
 export function PanelApp() {
   const init = usePanel((s) => s.init);
   const motion = usePanel((s) => s.prefs.animation);
+  const theme = usePanel((s) => s.prefs.theme);
   const [route, setRoute] = useState<PanelRoute | null>(null);
+  const [dir, setDir] = useState<'forward' | 'back'>('forward');
+  const history = useRef<PanelRoute[]>([]);
   const [intent, setIntent] = useState<PageIntent>({ nonce: 0 });
   const [toastMsg, toast] = useToast();
 
   useEffect(() => init(), [init]);
-  useEffect(() => {
-    document.documentElement.dataset.motion = motion === 'off' ? 'off' : 'on';
-  }, [motion]);
+  useEffect(() => applyAppearance({ theme, animation: motion }), [theme, motion]);
 
   useEffect(() => {
     const off = bridge.panel.onOpen((req) => {
       const { route: r, ...rest } = req;
+      history.current = [r];
+      setDir('forward');
       setRoute(r);
       setIntent({ ...rest, nonce: Date.now() });
     });
@@ -46,6 +50,16 @@ export function PanelApp() {
 
   const close = useCallback(() => bridge.panel.close(), []);
   const navigate = useCallback<PageProps['navigate']>((r, i) => {
+    // 回到上一个页面算“返回”（从左滑入），其余算“前进”。
+    const h = history.current;
+    if (h.length >= 2 && h[h.length - 2] === r) {
+      h.pop();
+      setDir('back');
+    } else {
+      h.push(r);
+      if (h.length > 20) h.shift();
+      setDir('forward');
+    }
     setRoute(r);
     setIntent({ ...(i ?? {}), nonce: Date.now() });
   }, []);
@@ -63,7 +77,9 @@ export function PanelApp() {
   const Page = PAGES[route];
   return (
     <>
-      <Page key={route} intent={intent} navigate={navigate} close={close} toast={toast} />
+      <PageDirection.Provider value={dir}>
+        <Page key={route} intent={intent} navigate={navigate} close={close} toast={toast} />
+      </PageDirection.Provider>
       <Toast msg={toastMsg} />
     </>
   );

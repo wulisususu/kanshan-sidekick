@@ -2,21 +2,34 @@
  * 今日看山报（画板 10；接口规范 API-04）。
  * 主题只按本地关键词匹配（B10），不显示官方分类；“30 秒看懂”复用决策计划接口。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
 import type { ApiResult, BriefData, HotTopic } from '../../../../shared/api/types';
 import { applyTopicFilter, TOPIC_PRESETS } from '../../../../shared/brief/keywords';
 import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, Skeleton, StateView, useDelayedFlag } from '../../design-system';
-import { IconImage } from '../../design-system/icons';
+import { TextCover } from '../../design-system/winter';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 
-function Thumb({ url }: { url: string | null }) {
-  const [failed, setFailed] = useState(false);
+/** 列表缩略图：有配图就淡入显示；没有配图或加载失败时用文字封面，不留灰色空框。 */
+function Thumb({ url, rank, title }: { url: string | null; rank: number; title: string }) {
+  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  if (!url || state === 'failed') return <TextCover rank={rank} title={title} size="sm" />;
   return (
     <div className="thumb" aria-hidden="true">
-      {url && !failed ? <img src={url} alt="" onError={() => setFailed(true)} /> : failed ? <IconImage /> : null}
+      <img src={url} alt="" loading="lazy" className={state === 'loaded' ? 'img-fade is-loaded' : 'img-fade'} onLoad={() => setState('loaded')} onError={() => setState('failed')} />
+    </div>
+  );
+}
+
+/** 详情页封面：配图淡入；没有配图或加载失败时用大号文字封面。 */
+function Cover({ url, rank, title }: { url: string | null; rank: number; title: string }) {
+  const [state, setState] = useState<'loading' | 'loaded' | 'failed'>('loading');
+  if (!url || state === 'failed') return <TextCover rank={rank} title={title} size="lg" />;
+  return (
+    <div style={{ height: 150, borderRadius: 12, background: 'var(--line)', overflow: 'hidden', flexShrink: 0 }}>
+      <img src={url} alt="" className={state === 'loaded' ? 'img-fade is-loaded' : 'img-fade'} onLoad={() => setState('loaded')} onError={() => setState('failed')} style={{ width: '100%', height: '100%', objectFit: 'cover', display: 'block' }} />
     </div>
   );
 }
@@ -28,6 +41,16 @@ export function DailyBrief({ navigate, close }: PageProps) {
   const [loading, setLoading] = useState(true);
   const [active, setActive] = useState<string | null>(null);
   const [detail, setDetail] = useState<HotTopic | null>(null);
+  // 从详情返回列表时，列表从左侧滑入（DESIGN_SPEC 2.4 page）。
+  const [returned, setReturned] = useState(false);
+  const open = (it: HotTopic) => {
+    setReturned(false);
+    setDetail(it);
+  };
+  const back = () => {
+    setReturned(true);
+    setDetail(null);
+  };
   const [adding, setAdding] = useState(false);
   const [keyword, setKeyword] = useState('');
   const [bannerHidden, setBannerHidden] = useState(false);
@@ -63,10 +86,8 @@ export function DailyBrief({ navigate, close }: PageProps) {
 
   if (detail) {
     return (
-      <PanelPage title={`看山报 · 第 ${detail.rank} 条`} onBack={() => setDetail(null)} onClose={close} tag={tag}>
-        <div style={{ height: 150, borderRadius: 12, background: 'var(--line)', overflow: 'hidden', flexShrink: 0 }}>
-          {detail.thumbnailUrl && <img src={detail.thumbnailUrl} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />}
-        </div>
+      <PanelPage key="detail" enter="forward" title={`看山报 · 第 ${detail.rank} 条`} onBack={back} onClose={close} tag={tag}>
+        <Cover url={detail.thumbnailUrl} rank={detail.rank} title={detail.title} />
         <p style={{ margin: 0, fontSize: 17, fontWeight: 700, lineHeight: '26px' }}>{detail.title}</p>
         {detail.summary ? <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: '22px' }}>{detail.summary}</p> : <p className="t-meta">热榜没有提供摘要</p>}
         <p className="t-meta">抓取 {hhmm(detail.fetchedAt)}</p>
@@ -85,7 +106,7 @@ export function DailyBrief({ navigate, close }: PageProps) {
 
   const failed = res && !res.ok;
   return (
-    <PanelPage title="今日看山报" onClose={close} tag={tag}>
+    <PanelPage key="list" enter={returned ? 'back' : undefined} title="今日看山报" onClose={close} tag={tag}>
       {!failed && (
         <div className="chips" role="toolbar" aria-label="兴趣主题（本机关键词筛选）">
           <button type="button" className="chip" aria-pressed={active === null} onClick={() => setActive(null)}>全部</button>
@@ -172,16 +193,18 @@ export function DailyBrief({ navigate, close }: PageProps) {
             <StateView action="wander" title="当前主题下没有条目" text="主题按本机关键词匹配标题和摘要。" actions={<Button size="sm" onClick={() => setActive(null)}>看全部 {res.data.items.length} 条</Button>} />
           ) : (
             <div>
-              {items.map((it) => (
-                <button key={`${it.rank}-${it.url}`} type="button" className="list-item" onClick={() => setDetail(it)}>
+              <div className="sheet">
+              {items.map((it, i) => (
+                <button key={`${it.rank}-${it.url}`} type="button" className={i < 8 ? 'list-item stagger-in' : 'list-item'} style={i < 8 ? ({ '--i': i } as CSSProperties) : undefined} onClick={() => open(it)}>
                   <span className="rank num">{it.rank}</span>
                   <div className="grow">
                     <p className="clamp-2" style={{ margin: 0, fontSize: 14, fontWeight: 700, lineHeight: '21px' }}>{it.title}</p>
                     {it.summary && <p className="clamp-2" style={{ margin: '2px 0 0', fontSize: 12.5, color: 'var(--ink-2)', lineHeight: '19px' }}>{it.summary}</p>}
                   </div>
-                  <Thumb url={it.thumbnailUrl} />
+                  <Thumb url={it.thumbnailUrl} rank={it.rank} title={it.title} />
                 </button>
               ))}
+              </div>
               <p className="t-meta" style={{ marginTop: 8 }}>排序是本次列表顺序；主题按本机关键词筛选，不代表知乎官方分类。</p>
             </div>
           )}

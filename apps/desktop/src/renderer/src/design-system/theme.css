@@ -1,0 +1,81 @@
+/*
+ * 主题层与动效（DESIGN_SPEC v1.1 §2.4、§2.6）。默认主题下这里的规则只带来按压反馈、依次入场、
+ * 图片淡入等动效；「初雪」专属的装饰只在 :root[data-theme='winter'] 下出现。
+ * 装饰全部用 CSS / 内联 SVG 绘制，不打包位图。
+ */
+
+/* ---------- 按压与悬停反馈 ---------- */
+.btn, .chip, .icon-btn { transition: background var(--t-instant), border-color var(--t-instant), color var(--t-instant), transform var(--t-instant); }
+.btn:active:not(:disabled), .chip:active, .icon-btn:active { transform: scale(0.97); }
+.option-card, .game-card { transition: border-color var(--t-instant), transform var(--t-instant), box-shadow var(--t-instant); }
+.option-card:hover:not(:disabled), .game-card:hover { transform: translateY(-2px); box-shadow: var(--shadow-pop); }
+
+/* ---------- 页面方向滑动：前进从右、返回从左 ---------- */
+.page--back { animation-name: panel-back; }
+@keyframes panel-back { from { opacity: 0; transform: translateX(-12px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 列表依次入场：每条间隔 30ms，只给前 8 条设置 --i ---------- */
+.stagger-in { animation: item-in 180ms cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * var(--stagger)); }
+@keyframes item-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+
+/* ---------- 图片淡入 ---------- */
+.img-fade { opacity: 0; transition: opacity var(--t-reveal); }
+.img-fade.is-loaded { opacity: 1; }
+
+/* ---------- 骨架闪光 ---------- */
+.skeleton { background: linear-gradient(90deg, #eceff3 0%, #f6f8fa 40%, #eceff3 80%); background-size: 200% 100%; animation: shimmer 1.4s linear infinite; }
+@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+
+/* ---------- 文字封面：没有配图或图片加载失败时使用，不伪造图片 ---------- */
+.text-cover {
+  position: relative; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end;
+  background: var(--cover-bg, var(--ink)); color: #fff; box-sizing: border-box;
+}
+.text-cover__rank { font-weight: 700; line-height: 1; font-variant-numeric: tabular-nums; }
+.text-cover__words { color: var(--cover-ink-2, #c9ced6); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.text-cover--sm { width: 72px; height: 54px; border-radius: 8px; padding: 6px 8px; flex-shrink: 0; }
+.text-cover--sm .text-cover__rank { font-size: 18px; }
+.text-cover--sm .text-cover__words { font-size: 10px; line-height: 14px; margin-top: 3px; }
+.text-cover--lg { height: 150px; border-radius: 12px; padding: 16px 18px; flex-shrink: 0; }
+.text-cover--lg .text-cover__ghost { position: absolute; right: 18px; top: 10px; font-size: 64px; line-height: 72px; font-weight: 700; color: rgba(255, 255, 255, 0.12); }
+.text-cover--lg .text-cover__label { position: relative; font-size: 12px; letter-spacing: 0.1em; color: var(--cover-ink-2, #c9ced6); }
+.text-cover__chips { position: relative; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.text-cover__chips span { height: 26px; padding: 0 10px; border-radius: 13px; background: rgba(255, 255, 255, 0.12); font-size: 13px; line-height: 26px; }
+
+/* ---------- 白纸托盘：初雪主题下把列表放进纯白卡片 ---------- */
+.sheet { background: var(--surface-sheet); }
+
+/* ---------- 雪花装饰（只在初雪主题显示） ---------- */
+.winter-only { display: none; }
+.flake { position: absolute; color: var(--theme-flake, #8fb4da); pointer-events: none; }
+.page__drift { position: absolute; left: 0; right: 0; bottom: -1px; width: 100%; height: 10px; display: block; pointer-events: none; }
+
+/* ======================== 初雪 ======================== */
+:root[data-theme='winter'] .winter-only { display: block; }
+:root[data-theme='winter'] { --cover-bg: var(--theme-night); --cover-ink-2: var(--theme-on-night); }
+
+:root[data-theme='winter'] .page__header { padding-bottom: 6px; }
+:root[data-theme='winter'] .page__header > :not(.flake):not(.page__drift) { position: relative; }
+
+:root[data-theme='winter'] .chip { background: var(--paper); box-shadow: inset 0 0 0 1px var(--theme-ice); color: var(--ink-2); }
+:root[data-theme='winter'] .chip[aria-pressed='true'] { background: var(--chip-selected); box-shadow: none; color: #fff; }
+
+:root[data-theme='winter'] .sheet { border-radius: 14px; padding: 0 12px; box-shadow: 0 1px 2px rgba(27, 43, 68, 0.06); }
+:root[data-theme='winter'] .sheet > .list-item { border-bottom-color: #edf1f6; }
+:root[data-theme='winter'] .sheet > .list-item:last-of-type { border-bottom: 0; }
+
+:root[data-theme='winter'] .answer { background: var(--paper); border-radius: var(--r-card); padding: 12px 14px; box-shadow: 0 1px 2px rgba(27, 43, 68, 0.06); }
+:root[data-theme='winter'] .game-card { background: var(--paper); }
+:root[data-theme='winter'] .banner--neutral { background: var(--paper); }
+:root[data-theme='winter'] .set-row, :root[data-theme='winter'] .nav-row { border-bottom-color: var(--line); }
+:root[data-theme='winter'] .skeleton { background: linear-gradient(90deg, #dde5ee 0%, #eef3f9 40%, #dde5ee 80%); background-size: 200% 100%; }
+
+/* ---------- 减少动态 / 动画关闭：装饰性动效直接不出现 ---------- */
+:root[data-motion='off'] .stagger-in, :root[data-motion='reduced'] .stagger-in,
+:root[data-motion='off'] .skeleton, :root[data-motion='reduced'] .skeleton { animation: none; }
+:root[data-motion='off'] .btn:active, :root[data-motion='off'] .chip:active, :root[data-motion='off'] .icon-btn:active,
+:root[data-motion='off'] .option-card:hover, :root[data-motion='off'] .game-card:hover { transform: none; }
+@media (prefers-reduced-motion: reduce) {
+  .stagger-in, .skeleton { animation: none; }
+  .btn:active, .chip:active, .icon-btn:active, .option-card:hover, .game-card:hover { transform: none; }
+}

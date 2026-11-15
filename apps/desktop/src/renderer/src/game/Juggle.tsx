@@ -6,6 +6,8 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isNearBall, kick, serve, step, type Arena, type JuggleState } from '../../../shared/game/juggle';
 import type { LaterCard } from '../../../shared/ipc';
 import { bridge } from '../lib/bridge';
+import { applyAppearance, decorativeMotion } from '../lib/appearance';
+import { clearFx, createFx, drawScene, onBounceFx, onKickFx, seedSnow, updateFx, type Look } from './effects';
 
 type Phase = 'playing' | 'paused' | 'over';
 
@@ -18,7 +20,10 @@ export function Juggle() {
   const game = useRef<JuggleState | null>(null);
   const [phase, setPhase] = useState<Phase>('playing');
   const phaseRef = useRef<Phase>('playing');
-  const [hud, setHud] = useState({ combo: 0, best: 0, roundBest: 0 });
+  const [hud, setHud] = useState({ combo: 0, best: 0, roundBest: 0, wind: 0 });
+  const [burst, setBurst] = useState<{ id: number; n: number } | null>(null);
+  const fx = useRef(createFx());
+  const look = useRef<Look>({ decor: true, winter: true });
   const [drops, setDrops] = useState(0);
   const [card, setCard] = useState<(LaterCard & { cached: boolean }) | null>(null);
   const [pluses, setPluses] = useState<{ id: number; x: number; y: number }[]>([]);
@@ -42,9 +47,13 @@ export function Juggle() {
 
   const restart = useCallback(async () => {
     const prefs = await bridge.prefs.get();
+    applyAppearance(prefs);
+    look.current = { decor: decorativeMotion(prefs), winter: prefs.theme === 'winter' };
+    clearFx(fx.current);
+    if (look.current.decor && look.current.winter) seedSnow(fx.current, arena.current);
     game.current = serve(arena.current, origin(), prefs.juggleBest);
     roundBest.current = 0;
-    setHud({ combo: 0, best: prefs.juggleBest, roundBest: 0 });
+    setHud({ combo: 0, best: prefs.juggleBest, roundBest: 0, wind: 0 });
     setDrops(0);
     setCard(null);
     setPhaseBoth('playing');
@@ -97,8 +106,16 @@ export function Juggle() {
       const g = game.current;
       if (g) {
         const r = step(g, arena.current, dt);
+        if (r.bounced) {
+          const b = r.state.ball;
+          onBounceFx(fx.current, b.x - b.r <= 1 || b.x + b.r >= arena.current.width - 1 ? 'x' : 'y');
+        }
         game.current = r.missed ? { ...serve(arena.current, origin(), r.state.best), misses: r.state.misses } : r.state;
-        if (r.missed) setHud((h) => ({ ...h, combo: 0 }));
+        if (r.missed) {
+          fx.current.trail = [];
+          setHud((h) => ({ ...h, combo: 0, wind: 0 }));
+        }
+        updateFx(fx.current, dt, arena.current, game.current.ball, look.current);
         draw();
       }
       raf = requestAnimationFrame(loop);
@@ -118,19 +135,7 @@ export function Juggle() {
     }
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, arena.current.width, arena.current.height);
-    const b = g.ball;
-    ctx.beginPath();
-    ctx.arc(b.x, b.y, b.r, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.shadowColor = 'rgba(22,24,29,.2)';
-    ctx.shadowBlur = 6;
-    ctx.shadowOffsetY = 3;
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.lineWidth = 2.5;
-    ctx.strokeStyle = '#16181d';
-    ctx.stroke();
+    drawScene(ctx, arena.current, g.ball, fx.current, look.current);
   }
 
   // 穿透：只有球附近、HUD、卡片接收鼠标
@@ -159,8 +164,14 @@ export function Juggle() {
     const r = kick(game.current, e.clientX, e.clientY);
     if (!r.hit) return;
     game.current = r.state;
+    if (look.current.decor) onKickFx(fx.current, r.state.ball, r.milestone !== null);
     roundBest.current = Math.max(roundBest.current, r.state.combo);
-    setHud({ combo: r.state.combo, best: r.state.best, roundBest: roundBest.current });
+    setHud({ combo: r.state.combo, best: r.state.best, roundBest: roundBest.current, wind: r.state.wind });
+    if (r.milestone) {
+      const bid = Date.now();
+      setBurst({ id: bid, n: r.milestone });
+      window.setTimeout(() => setBurst((b) => (b?.id === bid ? null : b)), 1200);
+    }
     const id = Date.now() + Math.random();
     setPluses((p) => [...p.slice(-6), { id, x: e.clientX + 12, y: e.clientY - 20 }]);
     window.setTimeout(() => setPluses((p) => p.filter((x) => x.id !== id)), 650);
@@ -206,8 +217,14 @@ export function Juggle() {
         <div ref={hudRef} className="hud" role="toolbar" aria-label="颠球">
           <span className="hud__combo num">连击 {hud.combo}</span>
           <span className="t-meta num">最佳 {hud.best}</span>
+          {hud.wind !== 0 && <span className="hud__wind" aria-label={hud.wind < 0 ? '起风了，风往左吹' : '起风了，风往右吹'}>起风 {hud.wind < 0 ? '←' : '→'}</span>}
           <button type="button" className="btn btn--sm" onClick={() => setPhaseBoth('paused')}>暂停</button>
           <button type="button" className="btn btn--sm" onClick={end}>结束</button>
+        </div>
+      )}
+      {burst && phase === 'playing' && (
+        <div key={burst.id} className="milestone" role="status">
+          {burst.n} 连击！
         </div>
       )}
       {pluses.map((p) => (
