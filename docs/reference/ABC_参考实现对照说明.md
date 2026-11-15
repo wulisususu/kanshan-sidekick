@@ -115,5 +115,13 @@ E2E_BASE=http://127.0.0.1:8788 E2E_UPSTREAM=http://127.0.0.1:18931 npx tsx scrip
 - 代码：`backend/src/core/decision/`（`engine.ts` / `planner.ts` / `evidence.ts` / `report.ts`），在 `app.ts` 中只有知乎和 DeepSeek 都配置时接入；路由与深入分析前置检查仍在 `features/decision/routes.ts`。口径与失败矩阵见 [决策台 README](../../backend/src/features/decision/README.md)。
 - 契约**没有改动**。发现并按契约修正的一处前端偏差：桌面端检索计划页允许删到只剩 1 个角度、主进程 IPC 校验也接受 1 个，而规范 / OpenAPI 要求 2–3 个（少于 2 个服务端返回 400）。已改为至少保留 2 个。
 - 测试：`test/core/decision-engine.test.ts`（26 条）；`chatJson` 截断输出的回归测试在 `upstream-adapters.test.ts`（修复前失败）。测试替身 E2E 40/40，真实联调见[联调记录第 9 节](真实知乎联调记录_2026-11-15.md)。
+- 独立评审修复（1 个 P1、4 个 P2）：
+  - 去重不再只比较前 60 字，开头相同、结论不同的回答都保留；
+  - 命中搜索缓存时桌面端显示“缓存”；
+  - 长问题的检索角度保留首尾限定条件；
+  - 证据不完整时不提示深入分析；
+  - 取消在没有其他等待者时中止知乎搜索。
+
+  复核中另外加了 30001 重试一次。见[联调记录第 10 节](真实知乎联调记录_2026-11-15.md)。契约仍未改动；建议给任务快照增加 `evidenceComplete`，待契约确认后再做。
 - 仍未完成：部署、OAuth、桌面端会话 token 持久化、双平台真机；决策台的可选 `question_answers` 扩展、语义核验（P1）、相似回答聚合。
 
