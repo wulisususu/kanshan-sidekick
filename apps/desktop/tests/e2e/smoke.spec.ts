@@ -72,8 +72,9 @@ test('关闭面板不取消任务，重新打开按 task_id 恢复', async () =>
   await panel.getByLabel('继续追问').fill('那什么时候该用 RAG？');
   await panel.getByRole('button', { name: '发送' }).click();
   await expect(panel.getByText('停止生成')).toBeVisible();
-  await panel.getByRole('button', { name: '关闭面板' }).click();
-  await expect.poll(() => app.windows().filter((p) => p.url().includes('panel.html')).length).toBe(0);
+  // 关闭按钮会立即销毁面板窗口，Playwright 的 click 在窗口关闭后才返回会报“页面已关闭”，这里以窗口确实消失为准。
+  await panel.getByRole('button', { name: '关闭面板' }).click().catch(() => undefined);
+  await expect.poll(() => app.windows().filter((p) => p.url().includes('panel.html') && !p.isClosed()).length).toBe(0);
   const statusWhileClosed = await pet.evaluate(async () => (await window.kanshan.tasks.list()).filter((t) => t.kind === 'ask').map((t) => t.status));
   expect(statusWhileClosed).not.toContain('cancelled');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
@@ -105,24 +106,36 @@ test('今日看山报：列表、本地关键词筛选、详情', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
   const panel = await windowByPath('panel');
-  await expect(panel.getByText(/止痛药/)).toBeVisible({ timeout: 10_000 });
+  // 没有配图的条目会用标题关键词做文字封面，所以同一关键词可能出现两次，取标题那一处。
+  await expect(panel.locator('.list-item .clamp-2', { hasText: '止痛药' })).toBeVisible({ timeout: 10_000 });
   await panel.getByRole('button', { name: '职场' }).click();
   await panel.screenshot({ path: join(SHOTS, '07-brief.png') });
   await panel.getByText(/大厂还是创业公司/).first().click();
   await expect(panel.getByRole('button', { name: '30 秒看懂大家在聊什么' })).toBeVisible();
 });
 
-test('高赞猜猜猜：作答前 DOM 不含赞同数', async () => {
+test('高赞猜猜猜：展开不作答、主动选择才揭晓，“我更认同”存本机', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'high-vote' }));
   const panel = await windowByPath('panel');
-  await expect(panel.getByRole('button', { name: '选择 A' })).toBeVisible({ timeout: 10_000 });
-  const html = await panel.content();
-  expect(html).not.toMatch(/赞同 \d/);
+  await expect(panel.getByRole('button', { name: '选 A' })).toBeVisible({ timeout: 10_000 });
+  // 作答前：DOM 里没有赞同数，卡片本身不是按钮
+  expect(await panel.locator('.hv-votes').count()).toBe(0);
+  expect(await panel.content()).not.toMatch(/高赞 · |赞同 \d/);
   await panel.screenshot({ path: join(SHOTS, '08-highvote-question.png') });
-  await panel.getByRole('button', { name: '选择 A' }).click();
-  await expect(panel.getByText(/赞同 [\d.]+k?/).first()).toBeVisible();
+  // 展开全文只展开，不作答
+  await panel.locator('[data-card="A"]').getByRole('button', { name: '展开全文' }).click();
+  await expect(panel.getByText(/这是题包里的摘录（最多 280 字）/)).toBeVisible();
+  expect(await panel.locator('.hv-sheet').count()).toBe(0);
+  expect(await panel.locator('.hv-votes').count()).toBe(0);
+  // 主动选择才揭晓
+  await panel.getByRole('button', { name: '选 A' }).click();
+  await expect(panel.locator('.hv-verdict__title')).toHaveText(/猜对了！|差一点！/);
   await expect(panel.getByText(/高赞不等于正确/)).toBeVisible();
+  expect(await panel.locator('.hv-votes').count()).toBe(2);
+  // 我更认同：写入本机偏好（按题目 id）
+  await panel.getByRole('radio', { name: 'B' }).click();
+  await expect.poll(async () => Object.values((await panel.evaluate(() => window.kanshan.prefs.get())).highVoteLeans)).toContain('B');
   await panel.screenshot({ path: join(SHOTS, '09-highvote-reveal.png') });
 });
 
