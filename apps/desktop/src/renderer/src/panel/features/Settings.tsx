@@ -13,6 +13,27 @@ import type { PageProps } from '../types';
 
 type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'about';
 
+function useSystemReducedMotion(): boolean {
+  const [reduced, setReduced] = useState(() => {
+    try {
+      return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    } catch {
+      return false;
+    }
+  });
+  useEffect(() => {
+    try {
+      const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+      const on = () => setReduced(mq.matches);
+      mq.addEventListener('change', on);
+      return () => mq.removeEventListener('change', on);
+    } catch {
+      return undefined;
+    }
+  }, []);
+  return reduced;
+}
+
 const isMac = navigator.userAgent.includes('Mac');
 const pretty = (accel: string | null) =>
   (accel ?? '未设置')
@@ -53,6 +74,8 @@ export function Settings({ close, toast }: PageProps) {
   const [sub, setSub] = useState<Sub>('home');
   const [error, setError] = useState<string | null>(null);
 
+  // 只读取系统“减少动态效果”用于提示，不覆盖它（DESIGN_SPEC 2.4 reduced）。
+  const systemReduced = useSystemReducedMotion();
   const apply = async (patch: Parameters<typeof setPrefs>[0]) => {
     const msg = await setPrefs(patch);
     setError(msg);
@@ -110,7 +133,14 @@ export function Settings({ close, toast }: PageProps) {
       <Row title="总在最前面" hint="关闭后看山会被其他窗口挡住">
         <Switch label="总在最前面" checked={prefs.alwaysOnTop} onChange={(v) => void apply({ alwaysOnTop: v })} />
       </Row>
-      <Row title="动画" hint="“少一点”= 不闲逛；“关闭”= 只显示静帧">
+      <Row
+        title="动画"
+        hint={
+          systemReduced
+            ? '系统关闭了动画效果：雪景、页面切换和游戏特效都不显示。可在 Windows 设置 › 辅助功能 › 视觉效果 › 动画效果 中打开。'
+            : '“少一点”= 不闲逛、不放雪景和特效；“关闭”= 只显示静帧'
+        }
+      >
         <Segmented<AnimationMode>
           label="动画"
           value={prefs.animation}

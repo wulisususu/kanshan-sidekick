@@ -6,10 +6,15 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isNearBall, kick, serve, step, type Arena, type JuggleState } from '../../../shared/game/juggle';
 import type { LaterCard } from '../../../shared/ipc';
 import { bridge } from '../lib/bridge';
-import { applyAppearance, decorativeMotion } from '../lib/appearance';
-import { clearFx, createFx, drawScene, onBounceFx, onKickFx, seedSnow, updateFx, type Look } from './effects';
+import { applyAppearance, decorativeMotion, motionBlocker } from '../lib/appearance';
+import { clearFx, createFx, drawScene, onBounceFx, onKickFx, onMissFx, seedSnow, updateFx, type Look } from './effects';
 
 type Phase = 'playing' | 'paused' | 'over';
+
+const BLOCKER_TEXT = {
+  system: '系统关闭了动画效果，雪景和踢球特效不显示。可在 Windows 设置 › 辅助功能 › 视觉效果 › 动画效果 中打开。',
+  app: '设置里“动画”不是“正常”，雪景和踢球特效不显示。',
+} as const;
 
 export function Juggle() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -17,11 +22,16 @@ export function Juggle() {
   const cardRef = useRef<HTMLDivElement>(null);
   const qRef = useRef<HTMLDivElement>(null);
   const arena = useRef<Arena>({ width: window.innerWidth, height: window.innerHeight });
+  const workArea = useRef<{ width: number; height: number } | null>(null);
+  const [arenaBox, setArenaBox] = useState<Arena>({ width: window.innerWidth, height: window.innerHeight });
   const game = useRef<JuggleState | null>(null);
   const [phase, setPhase] = useState<Phase>('playing');
   const phaseRef = useRef<Phase>('playing');
   const [hud, setHud] = useState({ combo: 0, best: 0, roundBest: 0, wind: 0 });
   const [burst, setBurst] = useState<{ id: number; n: number } | null>(null);
+  /** 装饰动效被系统或应用设置关闭时的提示（开局显示 6 秒，暂停卡里一直显示）。 */
+  const [blocker, setBlocker] = useState<'system' | 'app' | null>(null);
+  const [blockerShown, setBlockerShown] = useState(true);
   const fx = useRef(createFx());
   const look = useRef<Look>({ decor: true, winter: true });
   const [drops, setDrops] = useState(0);
@@ -49,6 +59,9 @@ export function Juggle() {
     const prefs = await bridge.prefs.get();
     applyAppearance(prefs);
     look.current = { decor: decorativeMotion(prefs), winter: prefs.theme === 'winter' };
+    setBlocker(motionBlocker(prefs));
+    setBlockerShown(true);
+    window.setTimeout(() => setBlockerShown(false), 6000);
     clearFx(fx.current);
     if (look.current.decor && look.current.winter) seedSnow(fx.current, arena.current);
     game.current = serve(arena.current, origin(), prefs.juggleBest);
@@ -63,7 +76,23 @@ export function Juggle() {
     void restart();
     void bridge.game.laterCards().then((c) => (cards.current = c));
     const off = bridge.game.onPause(() => phaseRef.current === 'playing' && setPhaseBoth('paused'));
-    const onResize = () => (arena.current = { width: window.innerWidth, height: window.innerHeight });
+    // 游戏区 = 主进程给出的显示器工作区（不含任务栏）。窗口实际尺寸偶尔会比工作区大（Windows 跨 DPI），
+    // 这时按工作区绘制，保证雪堆、漏接线和卡片都在任务栏上方。
+    const fit = () => {
+      const wa = workArea.current;
+      const w = wa ? Math.min(window.innerWidth, wa.width) : window.innerWidth;
+      const h = wa ? Math.min(window.innerHeight, wa.height) : window.innerHeight;
+      if (wa && (window.innerHeight > wa.height + 1 || window.innerWidth > wa.width + 1)) {
+        console.warn(`颠球窗口比工作区大：窗口 ${window.innerWidth}×${window.innerHeight}，工作区 ${wa.width}×${wa.height}，按工作区绘制`);
+      }
+      arena.current = { width: w, height: h };
+      setArenaBox({ width: w, height: h });
+    };
+    const onResize = () => fit();
+    void bridge.game.arena().then((wa) => {
+      workArea.current = wa;
+      fit();
+    });
     window.addEventListener('resize', onResize);
     // 失焦超过 3 秒自动暂停
     const onBlur = () => {
@@ -112,10 +141,10 @@ export function Juggle() {
         }
         game.current = r.missed ? { ...serve(arena.current, origin(), r.state.best), misses: r.state.misses } : r.state;
         if (r.missed) {
-          fx.current.trail = [];
+          if (look.current.decor) onMissFx(fx.current, r.state.ball.x, arena.current);
           setHud((h) => ({ ...h, combo: 0, wind: 0 }));
         }
-        updateFx(fx.current, dt, arena.current, game.current.ball, look.current);
+        updateFx(fx.current, dt, arena.current, game.current.ball, look.current, { combo: game.current.combo, wind: game.current.wind });
         draw();
       }
       raf = requestAnimationFrame(loop);
@@ -135,7 +164,7 @@ export function Juggle() {
     }
     const ctx = c.getContext('2d')!;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawScene(ctx, arena.current, g.ball, fx.current, look.current);
+    drawScene(ctx, arena.current, g.ball, fx.current, look.current, { combo: g.combo, wind: g.wind });
   }
 
   // 穿透：只有球附近、HUD、卡片接收鼠标
@@ -211,7 +240,7 @@ export function Juggle() {
   }, [leave]);
 
   return (
-    <div style={{ position: 'absolute', inset: 0 }} onPointerDown={onPointerDown}>
+    <div style={{ position: 'absolute', left: 0, top: 0, width: arenaBox.width, height: arenaBox.height }} onPointerDown={onPointerDown}>
       <canvas ref={canvasRef} className="arena" aria-label="颠球游戏区域" />
       {phase === 'playing' && (
         <div ref={hudRef} className="hud" role="toolbar" aria-label="颠球">
@@ -222,6 +251,7 @@ export function Juggle() {
           <button type="button" className="btn btn--sm" onClick={end}>结束</button>
         </div>
       )}
+      {blocker && blockerShown && phase === 'playing' && <p className="hud-note" role="status">{BLOCKER_TEXT[blocker]}</p>}
       {burst && phase === 'playing' && (
         <div key={burst.id} className="milestone" role="status">
           {burst.n} 连击！
@@ -244,6 +274,7 @@ export function Juggle() {
         <div ref={cardRef} className="card-center" role="dialog" aria-label="已暂停">
           <p className="t-heading">已暂停</p>
           <p className="t-meta num">连击 {hud.combo} · 球停在原地</p>
+          {blocker && <p className="t-meta" style={{ textAlign: 'center', maxWidth: 230 }}>{BLOCKER_TEXT[blocker]}</p>}
           <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn--play" autoFocus onClick={() => setPhaseBoth('playing')}>继续</button>
             <button type="button" className="btn" onClick={end}>结束</button>
