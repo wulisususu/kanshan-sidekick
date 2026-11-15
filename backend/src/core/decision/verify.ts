@@ -103,7 +103,7 @@ export interface Applied {
 }
 
 /** 按核对结果改写报告：删掉不支持的观点、标注 supported / uncertain、收窄 evidenceIds；分歧剩不到两方就整条去掉。 */
-export function applyVerdicts(body: ReportBody, refs: ClaimRef[], verdicts: Map<string, Verdict>): Applied {
+export function applyVerdicts(body: ReportBody, refs: ClaimRef[], verdicts: Map<string, Verdict>, groupKey: (id: string) => string = (id) => id): Applied {
   let removed = 0;
   let uncertain = 0;
   const decide = (ref: ClaimRef, minSupport: number): Claim | null => {
@@ -112,7 +112,8 @@ export function applyVerdicts(body: ReportBody, refs: ClaimRef[], verdicts: Map<
       removed++;
       return null;
     }
-    const supported = v.verdict === 'supported' && v.supporting.length >= minSupport;
+    // 共识按不同来源计数：内容几乎相同的两条只算一条。
+    const supported = v.verdict === 'supported' && new Set(v.supporting.map(groupKey)).size >= minSupport;
     if (supported) {
       const keep = ref.claim.evidenceIds.filter((id) => v.supporting.includes(id));
       return { ...ref.claim, evidenceIds: keep, verification: 'supported' };

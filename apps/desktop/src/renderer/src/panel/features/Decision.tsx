@@ -338,6 +338,8 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
   const searchEmpty = t.status === 'succeeded' && t.evidence.length === 0 && !t.report;
   // 证据来自搜索缓存或父任务时显示“缓存”，不能因为任务是 live 就标成实时。
   const dataTag = evidenceDataTag(t);
+  // 内容几乎相同的证据组（报告给出）：每张卡注明与哪几张相同，只算一条来源。
+  const similarOf = (id: string) => t.report?.evidenceGroups?.find((g) => g.includes(id))?.filter((x) => x !== id);
   const cancel = () => void bridge.tasks.cancel(t.taskId).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
   const valid = (id: string) => evidenceIds.has(id);
   const chooseLean = (label: string) => {
@@ -496,7 +498,7 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
             <span className="t-meta">摘录不是全文</span>
           </div>
           {t.evidence.map((e) => (
-            <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} />
+            <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
           ))}
         </div>
       )}
@@ -513,7 +515,7 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
             </div>
             <div className="drawer__body">
               {t.evidence.filter((e) => e.evidenceId === drawer).map((e) => (
-                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} />
+                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
               ))}
             </div>
           </div>

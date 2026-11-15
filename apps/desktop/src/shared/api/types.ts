@@ -263,6 +263,8 @@ export interface DecisionReport {
   evidenceRefs: string[];
   createdAt: string;
   verification?: ReportVerification;
+  /** V1.1 内容几乎相同的证据组（转载 / 搬运），组内只算一条来源。 */
+  evidenceGroups?: string[][];
 }
 
 /** 暂定：随手问来源卡，字段只来自知乎搜索结果。 */

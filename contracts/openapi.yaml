@@ -1104,6 +1104,16 @@ components:
           format: date-time
         verification:
           $ref: '#/components/schemas/ReportVerification'
+        evidenceGroups:
+          type: array
+          description: >-
+            V1.1 内容几乎相同的证据组（转载、搬运后小改；可选，只列至少 2 条的组）。组内每条证据仍保留自己的 ID 和链接，
+            但只能算一条独立来源：共识至少来自 2 个不同来源。缺失表示没有这样的组。
+          items:
+            type: array
+            minItems: 2
+            items:
+              type: string
     ReportVerification:
       type: object
       description: >-

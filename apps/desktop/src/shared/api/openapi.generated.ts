@@ -529,6 +529,8 @@ export interface components {
             /** Format: date-time */
             createdAt: string;
             verification?: components["schemas"]["ReportVerification"];
+            /** @description V1.1 内容几乎相同的证据组（转载、搬运后小改；可选，只列至少 2 条的组）。组内每条证据仍保留自己的 ID 和链接， 但只能算一条独立来源：共识至少来自 2 个不同来源。缺失表示没有这样的组。 */
+            evidenceGroups?: string[][];
         };
         /** @description V1.1 报告级语义核对状态（可选，缺失 = 未核对的旧报告）。checked：每条观点都对照其引用的回答核对过； unavailable：核对没有完成（模型不可用、额度不足、超时或输出不合格），观点仅按结构校验，不能当作已核对。 摘要是整体归纳，不逐句核对。 */
         ReportVerification: {

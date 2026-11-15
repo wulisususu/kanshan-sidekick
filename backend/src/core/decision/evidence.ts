@@ -10,6 +10,9 @@
  *   再给出相反结论）是不同的证据，必须都保留，否则会丢掉反方观点；
  * - capturedAt 是这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间）；
  * - evidenceId 按进入证据集的顺序编号 E1、E2…，一次任务内稳定，报告只能引用这些 ID。
+ * - 同一来源（同一路径、同一回答 / 文章 ID，只是链接参数不同）只算一条；
+ * - 不同作者 / 链接但内容几乎相同（转载、搬运后小改）的证据都保留，但由 similarGroups 标成一组，
+ *   报告里只能算一条独立来源（共识至少要 2 组）。分组只看内容重合度且阈值很高，拿不准时不分组。
  * 相关性只依赖知乎搜索自身的排序与上述过滤，没有做语义相关性判断（V1.2 §4.2.5 把语义核验列为 P1）。
  */
 import { plainText, truncate } from '../text.js';
@@ -114,6 +117,7 @@ function sameContent(shorter: string, longer: string): boolean {
 export class EvidenceSet {
   private readonly urls = new Set<string>();
   private readonly answers = new Set<string>();
+  private readonly articles = new Set<string>();
   private readonly texts: string[] = [];
   readonly entries: EvidenceEntry[] = [];
 
@@ -140,15 +144,76 @@ export class EvidenceSet {
       const e = toEvidence(item, `E${this.entries.length + 1}`, capturedAt);
       if (!e) continue;
       const key = textKey(e.excerpt);
-      if (this.urls.has(e.url) || (e.answerId && this.answers.has(e.answerId)) || this.sameText(key)) continue;
-      this.urls.add(e.url);
+      // 同一来源：只比较主机 + 路径（链接参数不同也是同一条），以及回答 / 文章 ID。
+      const path = sourcePath(e.url);
+      const articleId = parseZhihuRef(e.url).articleId;
+      if (this.urls.has(path) || (e.answerId && this.answers.has(e.answerId)) || (articleId && this.articles.has(articleId)) || this.sameText(key)) continue;
+      this.urls.add(path);
       if (e.answerId) this.answers.add(e.answerId);
+      if (articleId) this.articles.add(articleId);
       this.texts.push(key);
       this.entries.push({ evidence: e, angle });
       added.push(e);
     }
     return added;
   }
+}
+
+function sourcePath(url: string): string {
+  const u = new URL(url);
+  return `${u.hostname}${u.pathname.replace(/\/+$/, '')}`;
+}
+
+/** 内容几乎相同才分到一组（字符三元组 Jaccard 相似度）。0.8 很保守：只共享背景、结论不同的回答远低于这个值。 */
+export const SIMILAR_THRESHOLD = 0.8;
+/** 太短的摘录不参与分组（几十个字时相似度不可靠）。 */
+const SIMILAR_MIN_CHARS = 40;
+
+function shingles(text: string): Set<string> {
+  const chars = Array.from(text.replace(/…$/, '').replace(/[\s\p{P}\p{S}]/gu, ''));
+  const out = new Set<string>();
+  for (let i = 0; i + 3 <= chars.length; i++) out.add(chars.slice(i, i + 3).join(''));
+  return out;
+}
+
+export function textSimilarity(a: string, b: string): number {
+  const sa = shingles(a);
+  const sb = shingles(b);
+  if (!sa.size || !sb.size) return 0;
+  let inter = 0;
+  for (const x of sa) if (sb.has(x)) inter++;
+  return inter / (sa.size + sb.size - inter);
+}
+
+/**
+ * 内容几乎相同的证据分组（只返回至少 2 条的组，组内按编号排序）。每条证据仍保留自己的 ID 和链接，
+ * 分组只用于“不能当成多条独立来源”。传递式合并：A≈B、B≈C 则三者一组。
+ */
+export function similarGroups(evidence: ZhihuEvidence[], threshold = SIMILAR_THRESHOLD): string[][] {
+  const items = evidence.filter((e) => Array.from(e.excerpt).length >= SIMILAR_MIN_CHARS);
+  const parent = new Map(items.map((e) => [e.evidenceId, e.evidenceId]));
+  const find = (x: string): string => {
+    let r = x;
+    while (parent.get(r) !== r) r = parent.get(r)!;
+    parent.set(x, r);
+    return r;
+  };
+  for (let i = 0; i < items.length; i++) {
+    for (let j = i + 1; j < items.length; j++) {
+      if (textSimilarity(items[i]!.excerpt, items[j]!.excerpt) >= threshold) parent.set(find(items[j]!.evidenceId), find(items[i]!.evidenceId));
+    }
+  }
+  const groups = new Map<string, string[]>();
+  for (const e of items) groups.set(find(e.evidenceId), [...(groups.get(find(e.evidenceId)) ?? []), e.evidenceId]);
+  const num = (id: string) => Number(id.replace(/\D/g, '')) || 0;
+  return [...groups.values()].filter((g) => g.length > 1).map((g) => g.sort((a, b) => num(a) - num(b)));
+}
+
+/** evidenceId → 所在组的代表（组内第一个 ID）；不在任何组里的证据代表自己。 */
+export function groupKeyOf(groups: string[][]): (id: string) => string {
+  const m = new Map<string, string>();
+  for (const g of groups) for (const id of g) m.set(id, g[0]!);
+  return (id) => m.get(id) ?? id;
 }
 
 /** 父任务快照里的证据（深入分析复用）：只接受结构完整的条目，防御快照被改坏。 */

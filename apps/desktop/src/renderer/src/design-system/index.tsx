@@ -165,7 +165,7 @@ export function ExternalLink({ url, children, onOpen }: { url: string; children:
   );
 }
 
-export function EvidenceCard({ e, onOpenUrl, compact, highlighted }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean }) {
+export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[] }) {
   return (
     <article className="card" id={`ev-${e.evidenceId}`} style={highlighted ? { borderColor: 'var(--accent)' } : undefined}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -175,6 +175,7 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted }: { e: ZhihuE
       </div>
       {!compact && e.questionTitle && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>回答 · {e.questionTitle}</p>}
       <p className={compact ? 'clamp-2' : 'clamp-3'} style={{ margin: 0, fontSize: 13, lineHeight: '21px' }}>{e.excerpt}</p>
+      {similarTo && similarTo.length > 0 && <p className="t-meta">与 {similarTo.join('、')} 内容几乎相同（转载或搬运），只算一条来源</p>}
       {!compact && e.featuredComments.length > 0 && (
         <p className="t-meta clamp-2" style={{ background: 'var(--paper-sub)', borderRadius: 8, padding: '6px 8px', color: 'var(--ink-2)' }}>
           精选评论 · {author(e.featuredComments[0].authorName)}：{e.featuredComments[0].content}

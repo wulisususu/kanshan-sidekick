@@ -818,3 +818,78 @@ describe('语义核对：结构校验之后逐条对照观点与引用的回答'
     expect(model.verifyCalls).toHaveLength(2);
   });
 });
+
+// ---------- 相似证据（计划任务 4） ----------
+
+describe('相似证据：同一来源去重、搬运内容分组、立场不同不合并', async () => {
+  const { similarGroups, textSimilarity } = await import('../../src/core/decision/evidence.js');
+  const { applyVerdicts, collectClaims } = await import('../../src/core/decision/verify.js');
+  const at = '2026-11-14T06:00:00.000Z';
+  const long = '［测试替身］我第一份工作去了大厂，前两年基本在做边缘业务，组里流程很重，能学到规范但接触不到核心系统。第三年换到核心组之后才真正成长，所以关键还是能不能进对团队。';
+
+  it('同一回答 / 文章只是链接参数不同：只算一条', () => {
+    const set = new EvidenceSet();
+    const added = set.add(
+      [
+        item(1, 1, { url: 'https://www.zhihu.com/question/501/answer/101?share_code=abc' }),
+        item(1, 2, { url: 'https://www.zhihu.com/question/501/answer/101?share_code=xyz&s_r=0', contentText: '［测试替身］同一个回答的另一种分享链接，摘录内容略有不同，但还是同一条回答。' }),
+        item(1, 3, { contentType: 'Article', url: 'https://zhuanlan.zhihu.com/p/777?share=1', contentText: '［测试替身］一篇专栏文章的摘录，长度足够，用来验证文章去重。' }),
+        item(1, 4, { contentType: 'Article', url: 'https://zhuanlan.zhihu.com/p/777/?from=timeline', contentText: '［测试替身］同一篇专栏文章换了个来源参数，摘录被截在不同位置。' }),
+      ],
+      0,
+      at,
+    );
+    expect(added.map((e) => e.url)).toEqual(['https://www.zhihu.com/question/501/answer/101?share_code=abc', 'https://zhuanlan.zhihu.com/p/777?share=1']);
+  });
+
+  it('不同作者搬运后小改：两条都保留（各有 ID 和链接），但分到同一组；立场相反的回答不分组', () => {
+    const set = new EvidenceSet();
+    set.add(
+      [
+        item(1, 1, { contentText: long, authorName: '原作者' }),
+        item(2, 1, { contentText: long.replace('所以关键还是', '所以说到底关键还是'), authorName: '搬运号' }),
+        item(3, 1, { contentText: long.replace('第三年换到核心组之后才真正成长，所以关键还是能不能进对团队。', '后来我发现大厂的边缘业务完全浪费时间，三年都没学到东西，强烈建议应届生直接去创业公司。') }),
+      ],
+      0,
+      at,
+    );
+    const ev = set.entries.map((e) => e.evidence);
+    expect(ev).toHaveLength(3);
+    expect(similarGroups(ev)).toEqual([['E1', 'E2']]);
+    expect(textSimilarity(ev[0]!.excerpt, ev[2]!.excerpt)).toBeLessThan(0.8);
+  });
+
+  it('共识只引用同一组的两条：结构校验不通过（要求修复）；核对时同组两条也只算一条支持', () => {
+    const groupKey = (id: string) => (id === 'E2' ? 'E1' : id);
+    const raw = JSON.parse(goodReport(['E1', 'E2', 'E3']));
+    const r = parseReport(JSON.stringify(raw), new Set(['E1', 'E2', 'E3']), 'compact', groupKey);
+    expect(r.body).toBeNull();
+    expect(r.problems.join()).toMatch(/E1、E2 内容几乎相同，只能算一条来源/);
+    const ok = parseReport(goodReport(['E1', 'E3', 'E2']), new Set(['E1', 'E2', 'E3']), 'compact', groupKey);
+    expect(ok.body).not.toBeNull();
+    const body = { ...ok.body!, consensus: [{ text: 'x', evidenceIds: ['E1', 'E2'], confidence: 'high' as const }] };
+    const refs = collectClaims(body);
+    const verdicts = new Map(refs.map((c) => [c.id, { verdict: 'supported' as const, supporting: c.claim.evidenceIds }]));
+    expect(applyVerdicts(body, refs, verdicts, groupKey).body.consensus[0]!.verification).toBe('uncertain');
+  });
+
+  it('引擎：搬运内容进了证据集 → 告诉模型 same_as；模型把两份副本当共识 → 修复一次；报告带 evidenceGroups', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      if (angle === 1) return [item(1, 1, { contentText: long }), item(1, 2, { contentText: long.replace('所以关键还是', '所以说到底关键还是'), authorName: '搬运号' })];
+      return [item(angle, 1)];
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [goodReport(['E1', 'E2', 'E3']), goodReport(['E1', 'E3', 'E4'])];
+    const taskId = await decide(s);
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap.status).toBe('succeeded');
+    const evidenceJson = JSON.parse(model.calls[0]![1]!.content.split('<evidence>\n')[1]!.split('\n</evidence>')[0]!) as { id: string; same_as?: string }[];
+    expect(evidenceJson.find((e) => e.id === 'E2')?.same_as).toBe('E1');
+    expect(model.calls).toHaveLength(2); // 第一次把副本当共识被退回修复
+    expect(model.calls[1]!.at(-1)!.content).toMatch(/内容几乎相同/);
+    expect(snap.report.evidenceGroups).toEqual([['E1', 'E2']]);
+    expect(snap.evidence).toHaveLength(4); // 副本仍作为独立证据卡保留，可以分别查看
+  });
+});

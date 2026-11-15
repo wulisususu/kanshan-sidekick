@@ -25,7 +25,7 @@ import type { TaskContext } from '../tasks/types.js';
 import type { DecisionDepth, DecisionReport, SearchAngle, ZhihuEvidence } from '../types.js';
 import type { DecisionEnginePort, DecisionTaskInput } from '../engines.js';
 import { CachedZhihuSearch } from '../zhihu/search.js';
-import { EvidenceSet, reusableEvidence, type EvidenceEntry } from './evidence.js';
+import { EvidenceSet, groupKeyOf, reusableEvidence, similarGroups, type EvidenceEntry } from './evidence.js';
 import { DecisionPlanner, type PlanInput } from './planner.js';
 import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type ReportBody } from './report.js';
 import { applyVerdicts, collectClaims, parseVerdicts, verifyMessages } from './verify.js';
@@ -157,34 +157,37 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     const { question, depth } = ctx.input;
     const chosen = selectForAnalysis(entries, depth);
     const allowed = new Set(chosen.map((e) => e.evidenceId));
+    // 内容几乎相同的证据（转载 / 搬运）只算一条来源：告诉模型，并在校验与核对时按来源计数。
+    const groups = similarGroups(chosen);
+    const groupKey = groupKeyOf(groups);
     ctx.emit('analysis.stage', { stage: STAGE_COMPARE });
 
-    const messages = analysisMessages(question, depth, chosen);
+    const messages = analysisMessages(question, depth, chosen, groupKey);
     let raw = await this.callModel(ctx, messages);
     if (raw === null) return;
     ctx.emit('analysis.stage', { stage: STAGE_RISK });
-    let result = parseReport(raw, allowed, depth);
+    let result = parseReport(raw, allowed, depth, groupKey);
     if (!result.body) {
       this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report failed validation, repairing once');
       raw = await this.callModel(ctx, repairMessages(messages, raw, result.problems));
       if (raw === null) return;
-      result = parseReport(raw, allowed, depth);
+      result = parseReport(raw, allowed, depth, groupKey);
     }
     if (!result.body) {
       this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report rejected after repair');
       throw new AppError('UPSTREAM_UNAVAILABLE', { message: '分析结果没有通过引用核对，已找到的回答保留着，可以稍后重新分析', retryable: true });
     }
     if (ctx.signal.aborted) return;
-    const verified = await this.verify(ctx, question, depth, result.body, chosen);
+    const verified = await this.verify(ctx, question, depth, result.body, chosen, groupKey);
     if (!verified) return; // 核对中被取消
-    ctx.emit('decision.report', { report: this.report(question, depth, verified, chosen, entries.length, meta) });
+    ctx.emit('decision.report', { report: { ...this.report(question, depth, verified, chosen, entries.length, meta), ...(groups.length ? { evidenceGroups: groups } : {}) } });
   }
 
   /**
    * 语义核对（verify.ts）：再调一次模型逐条对照观点与引用的回答。任何失败都不让任务失败，
    * 只把报告标为“未完成核对”（status=unavailable），观点保持结构校验后的样子。取消时返回 null。
    */
-  private async verify(ctx: TaskContext<DecisionTaskInput>, question: string, depth: DecisionDepth, body: ReportBody, evidence: ZhihuEvidence[]): Promise<Verified | null> {
+  private async verify(ctx: TaskContext<DecisionTaskInput>, question: string, depth: DecisionDepth, body: ReportBody, evidence: ZhihuEvidence[], groupKey: (id: string) => string): Promise<Verified | null> {
     const refs = collectClaims(body);
     if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0 } };
     const unavailable = (reason: string): Verified => {
@@ -210,7 +213,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     }
     const verdicts = parseVerdicts(raw, refs);
     if (!verdicts) return unavailable('核对结果格式不对');
-    const applied = applyVerdicts(body, refs, verdicts);
+    const applied = applyVerdicts(body, refs, verdicts, groupKey);
     return { body: applied.body, verification: { status: 'checked', removed: applied.removed, uncertain: applied.uncertain } };
   }
 
