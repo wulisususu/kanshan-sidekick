@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { coreMigrations, openDatabase, runMigrations } from '../../src/core/db.js';
 import { QuotaManager } from '../../src/core/quota.js';
-import { parseChatChunk, parseHotItem, parseSearchItem } from '../../src/core/zhihu/http.js';
+import { parseChatFrame, parseHotItem, parseSearchItem } from '../../src/core/zhihu/http.js';
 import type { ZhihuChatChunk, ZhihuSearchItem } from '../../src/core/zhihu/port.js';
 import { mapHotList } from '../../src/features/daily-brief/mapper.js';
 import { extractSameQuestionAnswers, pairAnswers } from '../../src/features/high-vote-game/builder.js';
@@ -189,7 +189,7 @@ describe.skipIf(!hasRaw)('（仅本地）spike/raw 真实响应解析', () => {
       for (const line of lines) {
         const payload = line.replace(/^[\d.]+\t/, '');
         if (!payload.startsWith('data: ') || payload.includes('[DONE]')) continue;
-        chunks.push(...parseChatChunk(payload.slice(6)));
+        chunks.push(...parseChatFrame(payload.slice(6)).chunks);
       }
       const text = chunks.map((c) => (c.type === 'answer' ? c.text : '')).join('');
       expect(text.length, model).toBeGreaterThan(500);

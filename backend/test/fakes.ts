@@ -140,3 +140,17 @@ export function sse(lines: string[], status = 200): Response {
   });
   return new Response(stream, { status, headers: { 'content-type': 'text/event-stream' } });
 }
+
+/**
+ * 发完 lines 后连接不关闭（模拟上游收尾慢或连接悬挂）。与真实 fetch 一样，请求 signal 中止时流以 AbortError 结束。
+ */
+export function hangingSse(lines: string[], signal: AbortSignal | null | undefined): Response {
+  const enc = new TextEncoder();
+  const stream = new ReadableStream<Uint8Array>({
+    start(controller) {
+      for (const l of lines) controller.enqueue(enc.encode(l));
+      signal?.addEventListener('abort', () => controller.error(new DOMException('aborted', 'AbortError')), { once: true });
+    },
+  });
+  return new Response(stream, { status: 200, headers: { 'content-type': 'text/event-stream' } });
+}

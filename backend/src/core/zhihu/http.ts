@@ -112,29 +112,31 @@ export function parseQuestionAnswer(raw: unknown): ZhihuQuestionAnswer | null {
 }
 
 /** 直答流的一条 data 负载 → 片段。只取 content；reasoning_content 只告诉调用方“正在思考”，不带原文。 */
-export function parseChatChunk(payload: string): ZhihuChatChunk[] {
+/**
+ * 解析直答 SSE 的一帧。chunks 只含正文 / 推理标记；finish 表示这一帧是否带结束原因：
+ * stop = 正常结束；incomplete = length（被截断）、content_filter 等非正常结束；null = 没有结束原因。
+ * 同一帧可能同时带正文和结束原因，调用方必须先产出 chunks 再处理 finish（否则会丢掉最后一段正文）。
+ */
+export function parseChatFrame(payload: string): { chunks: ZhihuChatChunk[]; finish: 'stop' | 'incomplete' | null } {
   let json: unknown;
   try {
     json = JSON.parse(payload);
   } catch {
     throw new UpstreamError('zhihu', 'invalid_response', null, '直答流数据无法解析');
   }
-  if (!isObj(json)) return [];
+  if (!isObj(json)) return { chunks: [], finish: null };
   const choice = Array.isArray(json.choices) ? json.choices[0] : undefined;
   if (isObj(json.error) || (isObj(choice) && choice.finish_reason === 'error')) {
     throw new UpstreamError('zhihu', 'unavailable', null, '直答流中途出错');
   }
-  if (!isObj(choice)) return [];
-  const out: ZhihuChatChunk[] = [];
+  if (!isObj(choice)) return { chunks: [], finish: null };
+  const chunks: ZhihuChatChunk[] = [];
   const delta = isObj(choice.delta) ? choice.delta : {};
-  if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) out.push({ type: 'reasoning' });
-  if (typeof delta.content === 'string' && delta.content) out.push({ type: 'answer', text: delta.content });
-  // 只有 stop 是正常结束；length（被截断）、content_filter 等都不能当成完整回答。
-  if (typeof choice.finish_reason === 'string' && choice.finish_reason) {
-    if (choice.finish_reason !== 'stop') throw new UpstreamError('zhihu', 'invalid_response', null, '直答没有正常结束');
-    out.push({ type: 'done' });
-  }
-  return out;
+  if (typeof delta.reasoning_content === 'string' && delta.reasoning_content) chunks.push({ type: 'reasoning' });
+  if (typeof delta.content === 'string' && delta.content) chunks.push({ type: 'answer', text: delta.content });
+  const reason = choice.finish_reason;
+  const finish = typeof reason === 'string' && reason ? (reason === 'stop' ? 'stop' : 'incomplete') : null;
+  return { chunks, finish };
 }
 
 export class HttpZhihuAdapter implements ZhihuPort {
@@ -226,22 +228,22 @@ export class HttpZhihuAdapter implements ZhihuPort {
         await res.body?.cancel().catch(() => undefined);
         throw new UpstreamError('zhihu', httpStatusKind(res.status), res.status, `直答 HTTP ${res.status}`);
       }
-      // 正常结束 = 收到 finish_reason=stop 或 [DONE]；连接直接断开时不能补一个“完成”（会把半句话当成完整回答）。
+      // 正常结束 = 收到 finish_reason=stop 或 [DONE]，收到后立即停止读取（上游可能不马上关连接，
+      // 继续等会被误判为超时）。连接直接断开时不能补一个“完成”（会把半句话当成完整回答）。
       let finished = false;
-      let doneYielded = false;
       try {
         for await (const payload of sseData(res.body)) {
           if (payload === SSE_DONE) {
             finished = true;
             break;
           }
-          for (const chunk of parseChatChunk(payload)) {
-            if (chunk.type === 'done') {
-              finished = true;
-              if (doneYielded) continue;
-              doneYielded = true;
-            }
-            yield chunk;
+          const frame = parseChatFrame(payload);
+          // 先产出本帧正文，再处理结束原因：length 帧里的最后一段文字也要保留给用户。
+          for (const chunk of frame.chunks) yield chunk;
+          if (frame.finish === 'incomplete') throw new UpstreamError('zhihu', 'invalid_response', null, '直答没有正常结束');
+          if (frame.finish === 'stop') {
+            finished = true;
+            break;
           }
         }
       } catch (err) {
@@ -252,7 +254,7 @@ export class HttpZhihuAdapter implements ZhihuPort {
       }
       if (signal?.aborted) return;
       if (!finished) throw new UpstreamError('zhihu', 'unavailable', null, '直答流提前结束');
-      if (!doneYielded) yield { type: 'done' };
+      yield { type: 'done' };
     } finally {
       done();
     }

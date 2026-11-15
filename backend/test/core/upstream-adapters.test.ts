@@ -8,7 +8,7 @@ import { Secret } from '../../src/core/config.js';
 import { UpstreamError } from '../../src/core/errors.js';
 import { DeepSeekModel } from '../../src/core/model/deepseek.js';
 import { sseData } from '../../src/core/upstream.js';
-import { HttpZhihuAdapter, optTime, parseChatChunk } from '../../src/core/zhihu/http.js';
+import { HttpZhihuAdapter, optTime, parseChatFrame } from '../../src/core/zhihu/http.js';
 import { fakeFetch, json, sse } from '../fakes.js';
 
 const SECRET = 'zhihu-test-secret-should-never-leak-0001';
@@ -206,12 +206,12 @@ describe('HttpZhihuAdapter', () => {
     expect(() => mk('http://127.0.0.1:9999')).not.toThrow();
   });
 
-  it('工具函数：optTime 兼容秒 / 毫秒，0 与非法值为 null；parseChatChunk 对坏 JSON 报 invalid_response', () => {
+  it('工具函数：optTime 兼容秒 / 毫秒，0 与非法值为 null；parseChatFrame 对坏 JSON 报 invalid_response', () => {
     expect(optTime(1794228932)).toBe('2026-11-09T12:55:32Z');
     expect(optTime(1794228932000)).toBe('2026-11-09T12:55:32Z');
     expect(optTime(0)).toBeNull();
     expect(optTime('abc')).toBeNull();
-    expect(() => parseChatChunk('{oops')).toThrow(UpstreamError);
+    expect(() => parseChatFrame('{oops')).toThrow(UpstreamError);
   });
 
   it('sseData：多行 data 拼接、注释和 event 行跳过', async () => {

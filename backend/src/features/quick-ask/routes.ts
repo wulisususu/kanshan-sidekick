@@ -11,18 +11,18 @@ import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
 import type { AskRequest, AskTaskCreated } from '../../core/types.js';
 import { ConversationStore } from './conversations.js';
-import { mapSources } from './sources.js';
+import { selectSources } from './sources.js';
 import { normalizeQuestion } from './validate.js';
 
 /** 只含来源卡映射的钩子（不带追问上下文；测试与 Mock 引擎使用）。 */
 export const quickAskHooks: QuickAskHooks = {
-  mapSources: (items, question, capturedAt) => mapSources(items, question, capturedAt),
+  selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),
 };
 
 /** 队友 C 提供给引擎的业务钩子：来源卡映射 + 追问上下文（按会话读取、回答完成后记录）。 */
 export function createQuickAskHooks(conversations: ConversationStore): QuickAskHooks {
   return {
-    mapSources: (items, question, capturedAt) => mapSources(items, question, capturedAt),
+    selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),
     history: (conversationId) => conversations.history(conversationId),
     recordTurn: (turn) => conversations.recordTurn(turn),
   };

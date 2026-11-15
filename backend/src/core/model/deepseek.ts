@@ -89,8 +89,9 @@ export class DeepSeekModel implements ModelPort {
         await res.body?.cancel().catch(() => undefined);
         throw new UpstreamError('deepseek', kindOf(res.status), res.status, `通用模型 HTTP ${res.status}`);
       }
-      // 正常结束 = 收到 finish_reason=stop 或 [DONE]。连接在半句话处直接断开时迭代也会结束，
-      // 这里必须报错，否则调用方会把半句话当成完整回答（并存进追问上下文）。
+      // 正常结束 = 收到 finish_reason=stop 或 [DONE]，收到后立即停止读取（上游可能不马上关连接，
+      // 继续等会被误判为超时）。连接在半句话处直接断开时迭代也会结束，这里必须报错，
+      // 否则调用方会把半句话当成完整回答（并存进追问上下文）。
       let finished = false;
       try {
         for await (const payload of sseData(res.body)) {
@@ -114,6 +115,7 @@ export class DeepSeekModel implements ModelPort {
             // length（达到 max_tokens 被截断）、content_filter 等都不是完整回答。
             if (reason !== 'stop') throw new UpstreamError('deepseek', 'invalid_response', null, '通用模型没有正常结束');
             finished = true;
+            break;
           }
         }
       } catch (err) {

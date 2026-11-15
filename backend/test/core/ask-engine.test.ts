@@ -270,11 +270,15 @@ describe('评审回归：提前断流与降级来源', () => {
     for (const i of [4, 5]) expect(prompt).not.toContain(`第${i}条来源`);
   });
 
-  it('grounding：卡片找不到原始条目时用卡片自己的摘录；没有摘录的卡跳过', () => {
-    const cards = [
-      { title: 'A', url: 'https://www.zhihu.com/question/1', authorName: null, voteUpCount: null, excerpt: '卡片摘录', capturedAt: null },
-      { title: 'B', url: 'https://www.zhihu.com/question/2', authorName: null, voteUpCount: null, excerpt: null, capturedAt: null },
+  it('grounding：正文取自生成卡片的那一条结果；没有正文的卡保留编号（excerpt=null）', () => {
+    const card = (title: string, url: string) => ({ title, url, authorName: null, voteUpCount: null, excerpt: null, capturedAt: null });
+    const picks = [
+      { card: card('A', 'https://www.zhihu.com/question/1'), item: searchItem({ contentText: '<p>A 的正文</p>' }) },
+      { card: card('B - 知乎', 'https://www.zhihu.com/question/2'), item: searchItem({ contentText: null }) },
     ];
-    expect(LiveQuickAskEngine.grounding(cards, [])).toEqual([{ title: 'A', excerpt: '卡片摘录' }]);
+    expect(LiveQuickAskEngine.grounding(picks)).toEqual([
+      { title: 'A', excerpt: 'A 的正文' },
+      { title: 'B', excerpt: null },
+    ]);
   });
 });

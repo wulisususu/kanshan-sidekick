@@ -21,11 +21,11 @@ import type { QuotaManager } from '../quota.js';
 import type { TaskContext } from '../tasks/types.js';
 import { charLength, plainText, truncate } from '../text.js';
 import type { AnswerProvider, SourceCard } from '../types.js';
-import type { AskTaskInput, AskTurn, QuickAskEnginePort, QuickAskHooks } from '../engines.js';
-import type { ZhihuDirectModel, ZhihuPort, ZhihuSearchItem } from '../zhihu/port.js';
+import type { AskTaskInput, AskTurn, QuickAskEnginePort, QuickAskHooks, SourcePick } from '../engines.js';
+import type { ZhihuDirectModel, ZhihuPort } from '../zhihu/port.js';
 import { CachedZhihuSearch, SEARCH_QUERY_MAX } from '../zhihu/search.js';
 import { zhihuConfigured } from '../zhihu/unconfigured.js';
-import { sanitizeZhihuUrl, stripZhihuTitleSuffix } from '../zhihu/url.js';
+import { stripZhihuTitleSuffix } from '../zhihu/url.js';
 
 /** 搜索词里给上一轮问题留的最小空间；更少时上下文没有意义，干脆不带。 */
 const MIN_CONTEXT_CHARS = 8;
@@ -47,8 +47,11 @@ export interface LiveAskOptions {
 }
 
 type SourceOutcome =
-  | { status: 'available' | 'empty'; cards: SourceCard[]; items: ZhihuSearchItem[] }
-  | { status: 'failed'; cards: []; items: []; quota: boolean };
+  | { status: 'available' | 'empty'; cards: SourceCard[]; picks: SourcePick[] }
+  | { status: 'failed'; cards: []; picks: []; quota: boolean };
+
+/** 降级回答的一条依据：与第 index+1 张来源卡对应；excerpt 为 null 表示这张卡没有可用正文。 */
+export type Grounding = { title: string; excerpt: string | null };
 
 type AnswerOutcome = { status: 'completed' | 'failed'; provider: Exclude<AnswerProvider, null> | null; text: string; quota: boolean };
 
@@ -149,11 +152,12 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
     let outcome: SourceOutcome;
     try {
       const r = await this.o.search.search(LiveQuickAskEngine.sourceQuery(ctx.input.question, history), 10, ctx.signal);
-      const cards = hooks.mapSources(r.items, ctx.input.question, iso(r.storedAt)).slice(0, this.sourceLimit);
-      outcome = { status: cards.length ? 'available' : 'empty', cards, items: r.items };
+      const picks = hooks.selectSources(r.items, ctx.input.question, iso(r.storedAt)).slice(0, this.sourceLimit);
+      const cards = picks.map((p) => p.card);
+      outcome = { status: cards.length ? 'available' : 'empty', cards, picks };
     } catch (err) {
-      if (isAbort(err, ctx.signal)) return { status: 'failed', cards: [], items: [], quota: false };
-      outcome = { status: 'failed', cards: [], items: [], quota: isQuota(err) };
+      if (isAbort(err, ctx.signal)) return { status: 'failed', cards: [], picks: [], quota: false };
+      outcome = { status: 'failed', cards: [], picks: [], quota: isQuota(err) };
     }
     ctx.emit('ask.sources', { sources: outcome.cards, sourceStatus: outcome.status });
     return outcome;
@@ -234,8 +238,9 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
     if (!modelConfigured(this.o.model)) return fail(directQuota);
     const sources = await sourcesP;
     if (ctx.signal.aborted) return fail(false);
-    const grounding = sources.status === 'available' ? LiveQuickAskEngine.grounding(sources.cards, sources.items) : [];
-    if (!grounding.length) return fail(directQuota);
+    const grounding = sources.status === 'available' ? LiveQuickAskEngine.grounding(sources.picks) : [];
+    // 至少一张来源卡有正文才降级；只有标题不足以作答。
+    if (!grounding.some((g) => g.excerpt)) return fail(directQuota);
     try {
       this.o.quota.consume({ resource: 'generalModel' });
     } catch (err) {
@@ -264,27 +269,22 @@ export class LiveQuickAskEngine implements QuickAskEnginePort {
   }
 
   /**
-   * 降级回答的依据 = **用户看得到的来源卡**，一一对应、顺序相同（[来源1] 就是第 1 张卡）。
-   * 模型不能用界面上没有展示的搜索结果，否则用户无法从来源卡核对回答。
-   * 每张卡用对应搜索结果的较长摘录（纯文本，最多 500 字）；找不到原始条目时退回卡片自己的短摘录。
+   * 降级回答的依据 = **用户看得到的来源卡**，一一对应、顺序相同（[来源N] 就是第 N 张卡）。
+   * - 正文取自生成这张卡的那一条搜索结果（selectSources 带回），不按 URL 回查，
+   *   避免用到被来源卡过滤掉的重复条目；
+   * - 没有正文的卡也保留编号（excerpt=null），不跳过，否则后面的编号会和来源卡错位。
    */
-  static grounding(cards: SourceCard[], items: ZhihuSearchItem[]): { title: string; excerpt: string }[] {
-    const byUrl = new Map<string, ZhihuSearchItem>();
-    for (const it of items) {
-      const url = sanitizeZhihuUrl(it.url);
-      if (url && !byUrl.has(url)) byUrl.set(url, it);
-    }
-    const out: { title: string; excerpt: string }[] = [];
-    for (const card of cards) {
-      const excerpt = plainText(byUrl.get(card.url)?.contentText) ?? card.excerpt;
-      if (!excerpt) continue;
-      out.push({ title: truncate(stripZhihuTitleSuffix(card.title), 80), excerpt: truncate(excerpt, 500) });
-    }
-    return out;
+  static grounding(picks: SourcePick[]): Grounding[] {
+    return picks.map(({ card, item }) => {
+      const text = plainText(item.contentText);
+      return { title: truncate(stripZhihuTitleSuffix(card.title), 80), excerpt: text ? truncate(text, 500) : null };
+    });
   }
 
-  private generalMessages(question: string, history: AskTurn[], grounding: { title: string; excerpt: string }[]): ModelMessage[] {
-    const sources = grounding.map((g, i) => `[来源${i + 1}] 标题：${g.title}\n摘录：${g.excerpt}`).join('\n\n');
+  private generalMessages(question: string, history: AskTurn[], grounding: Grounding[]): ModelMessage[] {
+    const sources = grounding
+      .map((g, i) => `[来源${i + 1}] 标题：${g.title}\n摘录：${g.excerpt ?? '（这条来源没有可用摘录，不要据此作答）'}`)
+      .join('\n\n');
     return [
       { role: 'system', content: GENERAL_MODEL_SYSTEM_PROMPT },
       ...history.flatMap((t): ModelMessage[] => [
