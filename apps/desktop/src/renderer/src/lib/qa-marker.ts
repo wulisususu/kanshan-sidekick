@@ -24,10 +24,11 @@ export function writeQaMarker(m: QaConvMarker): void {
   }
 }
 
-export function clearQaMarker(): void {
+export function clearQaMarker(): boolean {
   try {
     localStorage.removeItem(QA_CONV_KEY);
+    return true;
   } catch {
-    /* 无需处理 */
+    return false;
   }
 }

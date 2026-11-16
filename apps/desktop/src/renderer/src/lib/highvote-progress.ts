@@ -53,10 +53,11 @@ export function saveHighVoteProgress(state: GameState, results: boolean[]): void
   }
 }
 
-export function clearHighVoteProgress(): void {
+export function clearHighVoteProgress(): boolean {
   try {
     localStorage.removeItem(HIGHVOTE_PROGRESS_KEY);
+    return true;
   } catch {
-    /* 无需处理 */
+    return false;
   }
 }

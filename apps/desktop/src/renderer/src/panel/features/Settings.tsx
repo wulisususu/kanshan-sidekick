@@ -383,11 +383,34 @@ function Shortcuts({ prefs, apply, error, onBack, close, selectionSupported }: {
   );
 }
 
+type ClearKey = 'memory' | 'games' | 'topics' | 'later' | 'resume' | 'drafts' | 'history';
+
+const CLEAR_LABELS: Record<ClearKey, string> = {
+  memory: '看山记得',
+  games: '游戏记录',
+  topics: '关注主题和看山报偏好',
+  later: '“稍后看”的问题卡',
+  drafts: '未提交的草稿',
+  history: '随手问历史',
+  resume: '重启后恢复任务用的记录',
+};
+
+const EMPTY_CLEAR_SELECTION: Record<ClearKey, boolean> = {
+  memory: false,
+  games: false,
+  topics: false,
+  later: false,
+  resume: false,
+  drafts: false,
+  history: false,
+};
+
 function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: (p: Partial<Prefs>) => Promise<boolean>; onBack: () => void; close: () => void; toast: PageProps['toast'] }) {
   const [drawer, setDrawer] = useState(false);
   const [memCount, setMemCount] = useState<number | null>(null);
   const info = usePanel((s) => s.info);
-  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false, history: false });
+  const [sel, setSel] = useState<Record<ClearKey, boolean>>({ ...EMPTY_CLEAR_SELECTION });
+  const [failed, setFailed] = useState<ClearKey[]>([]);
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     void bridge.memory.list().then((r) => setMemCount(r.ok ? r.data.length : null));
@@ -396,33 +419,85 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
 
   const run = async () => {
     setConfirm(false);
-    if (sel.memory) {
-      const r = await bridge.memory.clearAll();
-      if (!r.ok) toast('看山记得没能清除：系统安全存储不可用');
-    }
-    const patch: Partial<Prefs> = {};
-    if (sel.games) Object.assign(patch, { playedQuestionIds: [], highVoteBest: { bestStreak: 0, answered: 0, correct: 0 }, highVoteLeans: {}, juggleBest: 0 });
-    if (sel.topics) patch.topics = { followed: [], customKeywords: [] };
-    if (sel.later) patch.laterCards = [];
-    if (Object.keys(patch).length) await apply(patch);
-    if (sel.resume) await bridge.tasks.forgetLocal();
-    if (sel.drafts) await bridge.drafts.clearAll();
-    if (sel.history) {
-      await bridge.qaHistory.clearAll();
-      clearQaMarker();
-      await usePanel.getState().refreshTasks();
-    }
-    if (sel.games) {
-      clearHighVoteProgress();
+    setFailed([]);
+    let okCount = 0;
+    const failedKeys: ClearKey[] = [];
+    const finish = (key: ClearKey, ok: boolean) => {
+      if (ok) okCount += 1;
+      else failedKeys.push(key);
+    };
+    const tryApply = async (patch: Partial<Prefs>): Promise<boolean> => {
       try {
-        localStorage.removeItem('kanshan.highvote.pack');
+        return await apply(patch);
       } catch {
-        /* 无需处理 */
+        return false;
+      }
+    };
+
+    if (sel.memory) {
+      try {
+        const r = await bridge.memory.clearAll();
+        finish('memory', r.ok);
+        if (r.ok) setMemCount(0);
+      } catch {
+        finish('memory', false);
       }
     }
-    setDrawer(false);
-    setSel({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false, history: false });
-    toast(`已清除 ${n} 项`);
+    if (sel.games) {
+      let ok = await tryApply({ playedQuestionIds: [], highVoteBest: { bestStreak: 0, answered: 0, correct: 0 }, highVoteLeans: {}, juggleBest: 0 });
+      if (ok) {
+        const progressOk = clearHighVoteProgress();
+        let packOk = true;
+        try {
+          localStorage.removeItem('kanshan.highvote.pack');
+        } catch {
+          packOk = false;
+        }
+        ok = progressOk && packOk;
+      }
+      finish('games', ok);
+    }
+    if (sel.topics) finish('topics', await tryApply({ topics: { followed: [], customKeywords: [] } }));
+    if (sel.later) finish('later', await tryApply({ laterCards: [] }));
+    if (sel.resume) {
+      try {
+        await bridge.tasks.forgetLocal();
+        finish('resume', true);
+      } catch {
+        finish('resume', false);
+      }
+    }
+    if (sel.drafts) {
+      try {
+        await bridge.drafts.clearAll();
+        finish('drafts', true);
+      } catch {
+        finish('drafts', false);
+      }
+    }
+    if (sel.history) {
+      let ok = false;
+      try {
+        await bridge.qaHistory.clearAll();
+        ok = clearQaMarker();
+        if (ok) await usePanel.getState().refreshTasks();
+      } catch {
+        ok = false;
+      }
+      finish('history', ok);
+    }
+
+    if (failedKeys.length === 0) {
+      setDrawer(false);
+      setSel({ ...EMPTY_CLEAR_SELECTION });
+      toast(`已清除 ${okCount} 项`);
+      return;
+    }
+    const nextSel = { ...EMPTY_CLEAR_SELECTION };
+    for (const key of failedKeys) nextSel[key] = true;
+    setSel(nextSel);
+    setFailed(failedKeys);
+    toast(okCount > 0 ? `已清除 ${okCount} 项，${failedKeys.length} 项失败` : `清除失败，${failedKeys.length} 项未清除`);
   };
 
   return (
@@ -447,21 +522,34 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
           <div className="drawer" role="dialog" aria-label="清除本地记录">
             <div className="drawer__body">
               <p className="t-heading">清除本地记录</p>
+              {failed.length > 0 && (
+                <Banner tone="err">
+                  没能清除：{failed.map((key) => CLEAR_LABELS[key]).join('、')}。这些项目仍然保留，已保持勾选，可以重试。
+                </Banner>
+              )}
               {(
                 [
-                  ['memory', '看山记得', memCount === null ? '系统安全存储不可用' : `${memCount} 条记忆`],
-                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”和本轮进度'],
-                  ['topics', '关注主题和看山报偏好', ''],
-                  ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
-                  ['drafts', '未提交的草稿', '随手问 / 帮我拿主意 / 记忆表单没有发出去的文字（加密保存，30 天自动过期）'],
-                  ['history', '随手问历史', info?.safeStorageAvailable === false ? '系统安全存储不可用：只在本次运行保留' : '最近 20 段问答（加密保存）'],
-                  ['resume', '重启后恢复任务用的记录', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务。正在进行的任务会继续，但重启后不再恢复'],
-                ] as [keyof typeof sel, string, string][]
-              ).map(([k, label, hint]) => (
+                  ['memory', memCount === null ? '系统安全存储不可用' : `${memCount} 条记忆`],
+                  ['games', '颠球最佳、答题记录、已玩题目、高赞“我更认同”和本轮进度'],
+                  ['topics', ''],
+                  ['later', `${prefs.laterCards.length} 张`],
+                  ['drafts', '随手问 / 帮我拿主意 / 记忆表单没有发出去的文字（加密保存，30 天自动过期）'],
+                  ['history', info?.safeStorageAvailable === false ? '系统安全存储不可用：只在本次运行保留' : '最近 20 段问答（加密保存）'],
+                  ['resume', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务。正在进行的任务会继续，但重启后不再恢复'],
+                ] as [ClearKey, string][]
+              ).map(([k, hint]) => (
                 <label key={k} className="ck">
-                  <input type="checkbox" checked={sel[k]} disabled={k === 'memory' && memCount === null} onChange={(e) => setSel({ ...sel, [k]: e.target.checked })} />
+                  <input
+                    type="checkbox"
+                    checked={sel[k]}
+                    disabled={k === 'memory' && memCount === null}
+                    onChange={(e) => {
+                      setSel({ ...sel, [k]: e.target.checked });
+                      setFailed((list) => list.filter((key) => key !== k));
+                    }}
+                  />
                   <span>
-                    <b>{label}</b>
+                    <b>{CLEAR_LABELS[k]}</b>
                     {hint && <span className="t-meta" style={{ display: 'block' }}>{hint}</span>}
                   </span>
                 </label>
