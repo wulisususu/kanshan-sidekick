@@ -7,6 +7,7 @@ import type { Prefs, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
+import { clearHighVoteProgress } from '../../lib/highvote-progress';
 import { clearQaMarker } from '../../lib/qa-marker';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, Switch, Tag } from '../../design-system';
 import { IconChevron } from '../../design-system/icons';
@@ -412,6 +413,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       await usePanel.getState().refreshTasks();
     }
     if (sel.games) {
+      clearHighVoteProgress();
       try {
         localStorage.removeItem('kanshan.highvote.pack');
       } catch {
@@ -448,7 +450,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
               {(
                 [
                   ['memory', '看山记得', memCount === null ? '系统安全存储不可用' : `${memCount} 条记忆`],
-                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”'],
+                  ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”和本轮进度'],
                   ['topics', '关注主题和看山报偏好', ''],
                   ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
                   ['drafts', '未提交的草稿', '随手问 / 帮我拿主意 / 记忆表单没有发出去的文字（加密保存，30 天自动过期）'],

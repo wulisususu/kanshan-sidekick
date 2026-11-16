@@ -5,8 +5,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { GamePack, OptionId } from '../../../../shared/api/types';
-import { answer, currentQuestion, isFinished, keyAction, next, recordLean, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
+import { answer, currentQuestion, isFinished, isResumable, keyAction, next, recordLean, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
 import { bridge } from '../../lib/bridge';
+import { clearHighVoteProgress, readHighVoteProgress, saveHighVoteProgress, type HighVoteProgress } from '../../lib/highvote-progress';
 import { decorativeMotion } from '../../lib/appearance';
 import { author, count, dateLabel, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, StateView, Tag } from '../../design-system';
@@ -126,6 +127,9 @@ export function HighVote({ navigate, close, toast }: PageProps) {
   /** 每次作答的对错，按 answered 序号记录（进度点着色用）。 */
   const results = useRef<boolean[]>([]);
   const [state, setState] = useState<GameState | null>(null);
+  const [pack, setPack] = useState<GamePack | null>(null);
+  const [pendingResume, setPendingResume] = useState<HighVoteProgress | null>(null);
+  const [resumed, setResumed] = useState(false);
   const [mode, setMode] = useState<{ dataMode: 'live' | 'cache' | 'mock'; offline: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
@@ -138,40 +142,90 @@ export function HighVote({ navigate, close, toast }: PageProps) {
   const sheetRef = useRef<HTMLElement>(null);
 
   const begin = useCallback(
-    (pack: GamePack) => {
-      const s = startGame(pack, new Set(prefs.playedQuestionIds));
+    (nextPack: GamePack) => {
+      clearHighVoteProgress();
+      results.current = [];
+      const s = startGame(nextPack, new Set(prefs.playedQuestionIds));
       if (s.skipped > 0) toast(`跳过了 ${s.skipped} 道数据不完整的题`);
       setEmpty(s.queue.length === 0);
-      setState(s);
+      setPendingResume(null);
+      setResumed(false);
       setSummary(false);
+      setState(s);
     },
     [prefs.playedQuestionIds, toast],
   );
 
   useEffect(() => {
     void (async () => {
+      const saved = readHighVoteProgress();
       const r = await bridge.api.highVotePack(20);
       setLoading(false);
+      let current: GamePack | null = null;
       if (r.ok) {
-        if (r.data.questions.length > 0) {
+        current = r.data;
+        setPack(current);
+        if (current.questions.length > 0) {
           try {
-            localStorage.setItem(PACK_KEY, JSON.stringify(r.data));
+            localStorage.setItem(PACK_KEY, JSON.stringify(current));
           } catch {
             /* 本机题包缓存失败不影响本局 */
           }
         }
         setMode({ dataMode: r.meta.dataMode, offline: false });
-        begin(r.data);
+      } else {
+        const cached = readCachedPack();
+        if (cached && cached.questions.length > 0) {
+          current = cached;
+          setPack(cached);
+          setMode({ dataMode: 'cache', offline: true });
+        }
+      }
+      if (saved && isResumable(saved.state)) {
+        setPendingResume(saved);
+        if (!current) setMode({ dataMode: 'cache', offline: true });
         return;
       }
-      const cached = readCachedPack();
-      if (cached && cached.questions.length > 0) {
-        setMode({ dataMode: 'cache', offline: true });
-        begin(cached);
-      } else setEmpty(true);
+      clearHighVoteProgress();
+      if (current) begin(current);
+      else setEmpty(true);
     })();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // 本轮进度 + 每题对错随状态落盘；结束或新开局时清除，历史最佳仍由 prefs 保存。
+  useEffect(() => {
+    if (!state) return;
+    if (isResumable(state)) saveHighVoteProgress(state, results.current);
+    else clearHighVoteProgress();
+  }, [state]);
+
+  const resumeGame = () => {
+    if (!pendingResume) return;
+    results.current = pendingResume.results.slice();
+    setState(pendingResume.state);
+    setSummary(shouldSummarize(pendingResume.state));
+    setEmpty(false);
+    setPendingResume(null);
+    setResumed(true);
+  };
+
+  const restartGame = () => {
+    const saved = pendingResume;
+    clearHighVoteProgress();
+    results.current = [];
+    setPendingResume(null);
+    setResumed(false);
+    if (pack && pack.questions.length > 0) {
+      begin(pack);
+      return;
+    }
+    if (saved) {
+      setState({ ...saved.state, index: 0, answered: 0, correct: 0, streak: 0, bestStreak: 0, reveal: null, preferences: {} });
+      setSummary(false);
+      setEmpty(false);
+    } else setEmpty(true);
+  };
 
   const q = state ? currentQuestion(state) : null;
   const prompt = useMemo(() => (q ? toPrompt(q) : null), [q]);
@@ -237,12 +291,38 @@ export function HighVote({ navigate, close, toast }: PageProps) {
     return () => window.removeEventListener('keydown', onKey);
   });
 
-  const tag = mode ? (mode.offline ? <Tag tone="cache">离线 · 题包 {hhmm(state?.capturedAt)}</Tag> : <DataTag mode={mode.dataMode} at={state?.capturedAt} />) : undefined;
+  const tag = resumed && state
+    ? <Tag tone="cache">继续上次 · 题包 {hhmm(state.capturedAt)}</Tag>
+    : mode
+      ? mode.offline
+        ? <Tag tone="cache">离线 · 题包 {hhmm(state?.capturedAt)}</Tag>
+        : <DataTag mode={mode.dataMode} at={state?.capturedAt} />
+      : undefined;
 
   if (loading) {
     return (
       <PanelPage title="高赞猜猜猜" onBack={() => navigate('playground')} onClose={close}>
         <p className="t-meta">正在取题包…</p>
+      </PanelPage>
+    );
+  }
+
+  if (pendingResume) {
+    const s = pendingResume.state;
+    const best = Math.max(prefs.highVoteBest.bestStreak, s.bestStreak);
+    return (
+      <PanelPage title="高赞猜猜猜" onBack={() => navigate('playground')} onClose={close}>
+        <div className="state">
+          <p className="t-meta">上次挑战还没结束</p>
+          <p className="t-display num" style={{ color: 'var(--play-text)' }}>{s.correct} / {s.answered}</p>
+          <p className="muted" style={{ margin: 0 }}>当前连对 {s.streak} · 最长连对 {s.bestStreak} · 历史最佳 {best}</p>
+          <p className="t-meta">{s.capturedAt ? `上次题包 ${dateLabel(s.capturedAt)} ${hhmm(s.capturedAt)}` : '上次题包'}</p>
+          <p className="t-meta">继续会回到上次的答题位置；重新开始会使用当前题包从第一题开始。</p>
+          <div className="state__actions">
+            <Button variant="play" onClick={resumeGame}>继续上次挑战</Button>
+            <Button onClick={restartGame}>重新开始</Button>
+          </div>
+        </div>
       </PanelPage>
     );
   }

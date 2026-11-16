@@ -7,6 +7,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { DesktopBridge } from '../../src/shared/ipc';
+import { HIGHVOTE_PROGRESS_KEY } from '../../src/renderer/src/lib/highvote-progress';
 
 declare global {
   interface Window {
@@ -179,6 +180,8 @@ test('跨功能衔接：看山报 → 30 秒看懂（检索计划）；高赞 �
   // 只生成了计划，没有开始分析
   await expect(panel.getByRole('button', { name: '开始分析' })).toBeVisible();
 
+  // 上一个高赞测试留下了本轮进度；这里清掉，验证跨功能带入时从新对局开始。
+  await panel.evaluate((key) => localStorage.removeItem(key), HIGHVOTE_PROGRESS_KEY);
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'high-vote' }));
   await expect(panel.getByRole('button', { name: '选 B' })).toBeVisible({ timeout: 10_000 });
   const stem = (await panel.locator('.t-heading').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';

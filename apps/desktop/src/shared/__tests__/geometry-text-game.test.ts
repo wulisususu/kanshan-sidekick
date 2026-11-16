@@ -3,7 +3,7 @@ import { placePanel, clampIntoWorkArea } from '../geometry/panel';
 import { prepareText, checkQuestion } from '../text/limit';
 import { applyTopicFilter } from '../brief/keywords';
 import { MOCK_PACK, MOCK_TOPICS } from '../mock/fixtures';
-import { answer, isPlayable, startGame, toPrompt, currentQuestion } from '../game/highVote';
+import { answer, isPlayable, isResumable, startGame, toPrompt, currentQuestion } from '../game/highVote';
 import { kick, serve, step } from '../game/juggle';
 import { dilate, hit, maskFromAlpha } from '../pet/hitmap';
 import { addDays, dueReminders, groupOf, type KanshanMemory } from '../memory';
@@ -93,6 +93,14 @@ describe('高赞猜猜猜（API-05）', () => {
     s = answer(s, q.correctOptionId);
     expect(s.streak).toBe(1);
     expect(s.reveal?.isCorrect).toBe(true);
+  });
+  it('只有已答且未结束的对局才提供继续上次挑战', () => {
+    const fresh = startGame(MOCK_PACK, new Set());
+    expect(isResumable(fresh)).toBe(false);
+    const one = answer(fresh, currentQuestion(fresh)!.correctOptionId);
+    expect(isResumable(one)).toBe(true);
+    expect(isResumable({ ...one, index: one.queue.length })).toBe(false);
+    expect(isResumable(null)).toBe(false);
   });
 });
 

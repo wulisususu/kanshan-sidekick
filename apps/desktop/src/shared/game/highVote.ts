@@ -109,6 +109,8 @@ export function next(s: GameState): GameState {
 }
 
 export const isFinished = (s: GameState): boolean => s.index >= s.queue.length;
+/** 有已答进度且未结束时才值得“继续上次挑战”。 */
+export const isResumable = (s: GameState | null): s is GameState => !!s && s.queue.length > 0 && s.answered > 0 && !isFinished(s);
 /** 每 10 题出一次本轮小结。 */
 export const shouldSummarize = (s: GameState): boolean => s.reveal === null && s.answered > 0 && s.answered % 10 === 0;
 
