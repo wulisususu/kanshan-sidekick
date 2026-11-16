@@ -327,12 +327,35 @@ export class WindowManager {
     return this.box.x + BOX / 2 >= b.x + b.width / 2 ? 'right' : 'left';
   }
 
+  /**
+   * 等渲染进程把下一帧真正画出来再加显示。
+   * React 收到 panel:open 之后要提交一次、再画一帧，直接 show() 会先露出一个空白白板（实测约 40–100ms）。
+   */
+  private async afterPaint(win: BrowserWindow, timeoutMs = 250): Promise<void> {
+    const js = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))';
+    await Promise.race([
+      win.webContents.executeJavaScript(js, true).catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  }
+
   private revealPanel(): void {
     if (!this.panel || this.panel.isDestroyed()) return;
-    const wasVisible = this.panel.isVisible();
-    this.panel.show();
-    this.panel.focus();
-    if (!wasVisible) this.hooks.onPanelOpenChanged(true);
+    const win = this.panel;
+    if (win.isVisible()) {
+      win.focus();
+      return;
+    }
+    // 先在完全透明状态下显示：内容没好之前用户看不到白板；画好后淡入。
+    // Windows 上 show 之后要重新声明一次 skipTaskbar，否则窗口首次拿到焦点后任务栏会再给它一个图标。
+    win.setOpacity(0);
+    win.show();
+    win.focus();
+    win.setSkipTaskbar(true);
+    this.hooks.onPanelOpenChanged(true);
+    void this.afterPaint(win).then(() => {
+      if (!win.isDestroyed()) win.setOpacity(1);
+    });
   }
 
   private createPanel(): void {
@@ -357,6 +380,8 @@ export class WindowManager {
       webPreferences: secureWebPreferences(),
     });
     harden(win);
+    // 面板是“先建好、后显示”的（预热），创建即透明，显示时再淡入，避免露出空白白板
+    win.setOpacity(0);
     this.panel = win;
     this.panelReady = false;
     this.pendingOpen = null;
@@ -459,6 +484,8 @@ export class WindowManager {
       win.setBounds(wa as Rectangle);
       win.show();
       win.focus();
+      // 同上：显示后重新声明一次，避免任务栏多出图标
+      win.setSkipTaskbar(true);
     });
     // 覆盖窗口被系统或其他途径关闭（没有走 endGame）时也要恢复桌宠和面板，不能留下穿透状态。
     win.on('closed', () => {

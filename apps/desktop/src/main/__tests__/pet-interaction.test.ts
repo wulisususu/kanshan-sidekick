@@ -26,6 +26,8 @@ class FakeWindow {
     send: (channel: string, payload: unknown) => this.sent.push({ channel, payload }),
     setWindowOpenHandler: () => undefined,
     on: () => undefined,
+    // 面板“先透明显示、画好再淡入”要在渲染进程里等一帧：替身直接当作已经画好
+    executeJavaScript: () => Promise.resolve(true),
   };
   constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
     this.bounds = { x: opts.x ?? 0, y: opts.y ?? 0, width: opts.width ?? 100, height: opts.height ?? 100 };
@@ -54,6 +56,10 @@ class FakeWindow {
   setMinimumSize() {}
   setMaximumSize() {}
   setFocusable() {}
+  setSkipTaskbar() {}
+  private opacity = 1;
+  setOpacity(v: number) { this.opacity = v; }
+  getOpacity() { return this.opacity; }
 }
 
 vi.mock('electron', () => ({

@@ -386,6 +386,8 @@ function createTray(): void {
 // ---------- 启动 ----------
 
 app.whenReady().then(() => {
+  // Windows 任务栏分组与图标：不设 AppUserModelID 时，窗口一被聚焦就可能冒出 Electron 默认图标。
+  if (process.platform === 'win32') app.setAppUserModelId('cn.kanshan.sidekick');
   const userData = app.getPath('userData');
   prefs = new PrefsStore(userData);
   const deviceId = loadDeviceId(userData);
