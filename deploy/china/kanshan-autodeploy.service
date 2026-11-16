@@ -1,0 +1,11 @@
+[Unit]
+Description=Kanshan auto deploy (poll GitHub dev branch, deploy on new commit)
+After=network-online.target kanshan-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kanshan-autodeploy
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

@@ -96,7 +96,40 @@ ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /o
 
 `/var/lib/kanshan` 与 `/etc/kanshan` 不在覆盖范围内，升级不会丢数据或密钥。
 
+## 自动部署（推送到开发分支即上线）
+
+推送到 `codex/competition-development-plan` 后，服务器最多 1 分钟内自动部署，不需要人工登录。
+
+| 组件 | 说明 |
+|---|---|
+| `kanshan-autodeploy.timer` | 每 60 秒跑一次 `kanshan-autodeploy.service` |
+| `/usr/local/bin/kanshan-autodeploy` | 轮询分支最新提交 → 与 `/opt/kanshan-sidekick/.deployed-commit` 比对 → 有变化就下载 tarball 并调用 `deploy-from-ci.sh` |
+| `deploy/china/deploy-from-ci.sh` | 快照 → rsync → `npm ci` → `npm run build` → 重启 → 健康检查；失败自动回滚，回滚后仍不健康则退出非 0 |
+| 凭据 | `/etc/kanshan/github-token`（600 root，只读权限即可）；不需要 webhook、不开放入站端口 |
+| 防抖 | `flock` 单实例；同一提交连续失败 3 次后停止重试，推送新提交自动恢复 |
+| 快照 | `/var/backups/kanshan-deploy/pre-*.tar.gz`，保留最近 5 份 |
+
+查看与手动触发：
+
+```bash
+journalctl -u kanshan-autodeploy -n 50 -o cat     # 有变更才输出，正常情况下是静的
+systemctl start kanshan-autodeploy.service        # 立刻检查一次（不用等 60 秒）
+cat /opt/kanshan-sidekick/.deployed-commit        # 当前线上提交
+systemctl list-timers kanshan-autodeploy
+journalctl -t kanshan-backend -n 20 -o cat        # 部署后服务的启动日志
+```
+
+回滚一次部署：
+
+```bash
+ls -t /var/backups/kanshan-deploy/*.tar.gz | head -1
+# 解回 /opt 后重新构建并重启（脚本里 rollback() 就是这套动作）
+```
+
+**为什么是轮询而不是 GitHub Actions**：本机/服务器的 PAT 没有 `workflow` scope，推送 `.github/workflows/*` 会被 GitHub 拒绝（`refusing to allow a Personal Access Token to create or update workflow ... without workflow scope`）。因此工作流文件保留在 `deploy/china/github-workflow-deploy-china.yml`（未启用），runner `afu-kanshan` 已注册并在线；给 PAT 补上 `workflow` scope 后，把该文件复制到 `.github/workflows/deploy-china.yml` 即可切换到 Actions 触发。
+
 ## 已知边界
+
 
 - 上游密钥缺失时服务仍会启动，`/api/v1/health` 返回 `status=degraded`，随手问 / 帮我拿主意 / 看山报会按“能力未开放”返回，不会伪造数据。
 - 知乎账号绑定默认关闭（`ZHIHU_OAUTH_ENABLED=false`）：官方回调不返 `state`，本项目默认要求 `state` 一致，真实授权会因缺 `state` 被拒。开启前必须确认协议并登记回调地址。
