@@ -774,9 +774,24 @@ describe('语义核对：结构校验之后逐条对照观点与引用的回答'
     expect(r2.summary).toBe('［测试替身］多数回答认为关键在于能否接触核心业务，但样本有限。');
   });
 
-  it('被删观点和某条保留观点意思相同：摘要提到它不算复述被删观点', () => {
-    expect(settleSummary('［测试替身］有人带比公司规模更重要', { verdict: 'consistent', revised: '' }, ['有人带比公司规模更重要'], ['［测试替身］有人带比公司规模更重要']).state).toBe('checked');
-    expect(settleSummary('［测试替身］有人带比公司规模更重要', { verdict: 'consistent', revised: '' }, ['有人带比公司规模更重要'], []).state).toBe('withheld');
+  it('被删观点和某条保留观点文字完全相同：摘要提到它不算复述被删观点；只是相似不算', () => {
+    const ok = { verdict: 'consistent' as const, revised: '' };
+    expect(settleSummary('有人带比公司规模更重要', ok, ['有人带比公司规模更重要'], ['有人带，比公司规模更重要。']).state).toBe('checked');
+    expect(settleSummary('有人带比公司规模更重要', ok, ['有人带比公司规模更重要'], []).state).toBe('withheld');
+    // 评审回归：保留的是相反观点，字面很像也不能替被删观点“作保”
+    const r = settleSummary('多数回答建议立即辞职。', ok, ['建议立即辞职'], ['不建议立即辞职']);
+    expect(r.state).toBe('withheld');
+    expect(r.summary).not.toContain('建议立即辞职');
+  });
+
+  it.each([
+    ['网址', '回答更看重核心业务，详见 https://fake.example/path'],
+    ['域名', '回答更看重核心业务，参考 fake.example.com'],
+    ['超长', '回答更看重核心业务。'.repeat(60)],
+  ])('改写的摘要和原报告用同一套内容规则（%s）：不合格就不展示', (_name, revised) => {
+    const r = settleSummary('多数回答建议立即辞职。', { verdict: 'inconsistent', revised }, ['建议立即辞职'], []);
+    expect(r.state).toBe('withheld');
+    expect(r.summary).not.toContain('fake.example');
   });
 
   it('全部支持：报告标 checked，每条观点标 supported；多一次模型调用、多扣 1 次额度', async () => {
@@ -949,6 +964,20 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
     expect(similarGroups(ev).flat()).not.toContain('E4');
     // 搬运时加几个无关字：仍是同一立场
     expect(sameStance(long, long.replace('所以关键还是', '所以说到底关键还是'))).toBe(true);
+  });
+
+  it('评审回归：结论用词不在任何词表里（“适合我 / 折磨我”）：换了字就不当作同一来源', () => {
+    const bg = '［测试替身］我在一家五百人的公司做了三年后端，前两年加班很多但带教认真，第三年开始独立负责一个模块，薪资涨了两次，年终也按时发。说到底这份工作';
+    const a = toEvidence(item(1, 1, { contentText: `${bg}适合我。` }), 'E1', at)!;
+    const b = toEvidence(item(2, 1, { contentText: `${bg}折磨我。` }), 'E2', at)!;
+    expect(textSimilarity(a.excerpt, b.excerpt)).toBeGreaterThanOrEqual(0.9);
+    expect(sameStance(a.excerpt, b.excerpt)).toBe(false);
+    expect(similarGroups([a, b])).toEqual([]);
+    // 只是一边多了字（转载尾注、截断位置不同）且没有否定 / 立场词：仍算同一来源
+    const c = toEvidence(item(3, 1, { contentText: `${bg}适合我。转载自我的公众号` }), 'E3', at)!;
+    expect(similarGroups([a, c])).toEqual([['E1', 'E3']]);
+    // 插入的字带了否定词：不算
+    expect(sameStance(`${bg}适合我`, `${bg}并不适合我`)).toBe(false);
   });
 
   it('共识只引用同一组的两条：不算共识，挪到少数派（不让整份报告作废）；核对时同组两条也只算一条支持', () => {

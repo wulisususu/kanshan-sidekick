@@ -57,6 +57,8 @@ export interface TaskView {
   evidenceComplete: boolean | null;
   /** 最近一次快照查询返回 404，最新进度无法确认。 */
   notFound: boolean;
+  /** 应用重启后从恢复记录里恢复的任务（可能在应用关闭期间已经结束）。 */
+  restored?: boolean;
 }
 
 export interface NewTaskInput {

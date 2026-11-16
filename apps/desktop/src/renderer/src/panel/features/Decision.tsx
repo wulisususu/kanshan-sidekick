@@ -37,6 +37,9 @@ interface Origin {
 
 const PREF_KEY = (taskId: string) => `kanshan.decision.lean.${taskId}`;
 
+/** 用户已经看过或关掉过提示的决策任务（面板存活期间）：晚到的任务看过一次就不再自动切过去。 */
+const seenTasks = new Set<string>();
+
 export function Decision({ intent, navigate, close, toast }: PageProps) {
   const tasks = usePanel((s) => s.tasks);
   const now = usePanel((s) => s.now);
@@ -50,12 +53,15 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   const [offer, setOffer] = useState<string | null>(null);
   /** 本次进入页面后用户是否动过（输入、生成计划、从任务页退出）。 */
   const touched = useRef(false);
-  /** 用户关掉过提示 / 刚从里面退出来的任务，不再自动切过去。 */
-  const dismissed = useRef<string | null>(null);
+  /** 本次进入页面后用户关掉过提示 / 刚从里面退出来的任务，不再自动切过去。 */
+  const dismissed = useRef(new Set<string>());
   const leaveTask = () => {
     touched.current = true;
-    if (view.kind === 'task') dismissed.current = view.taskId;
+    if (view.kind === 'task') dismissed.current.add(view.taskId);
   };
+  useEffect(() => {
+    if (view.kind === 'task') seenTasks.add(view.taskId);
+  }, [view]);
 
   const makePlan = async (q: string, o: Origin) => {
     touched.current = true;
@@ -78,7 +84,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   // 进入页面：按 task_id 恢复；同一时间只允许一个决策任务
   useEffect(() => {
     touched.current = !!(intent.prefill || intent.handoff);
-    dismissed.current = null;
+    dismissed.current = new Set();
     setOffer(null);
     const running = Object.values(tasks).find((t) => t.kind === 'decision' && !isTerminal(t.status));
     if (intent.taskId && tasks[intent.taskId]) {
@@ -119,7 +125,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       return;
     }
     const pristine = view.kind === 'input' && !busy && !touched.current && question.trim() === '';
-    const a = lateDecisionTask(tasks, { intentTaskId: intent.taskId ?? null, pristine, dismissed: dismissed.current });
+    const a = lateDecisionTask(tasks, { intentTaskId: intent.taskId ?? null, pristine, dismissed: dismissed.current, seen: seenTasks });
     if (a?.kind === 'switch') setView({ kind: 'task', taskId: a.taskId });
     setOffer(a?.kind === 'offer' ? a.taskId : null);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -137,7 +143,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
               size="sm"
               variant="text"
               onClick={() => {
-                dismissed.current = offer;
+                dismissed.current.add(offer);
+                seenTasks.add(offer);
                 setOffer(null);
               }}
             >
@@ -146,7 +153,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
           </>
         }
       >
-        上次没完成的分析已经恢复，还在进行：{tasks[offer]!.question}
+        {isTerminal(tasks[offer]!.status) ? '上次的分析在看山关闭期间已经结束：' : '上次没完成的分析已经恢复，还在进行：'}
+        {tasks[offer]!.question}
       </Banner>
     ) : null;
 

@@ -243,4 +243,33 @@ describe('SessionRecorder（评审回归：清除恢复记录后不能被自动�
     expect(loaded.ok && loaded.state.tasks.map((t) => t.taskId)).toEqual(['tsk_ask_2']);
     expect(loaded.ok && loaded.state.token).toBe('tok-old-abcdefghijklmnop');
   });
+
+  it('评审回归：清除前已经提交、清除后才拿到任务编号的任务，不能当成清除后的新任务写回', () => {
+    const { rec, setTasks, file } = setupRec();
+    setTasks([]);
+    const stamp = rec.stamp(); // 用户提交问题，请求还在路上
+    rec.forget(); // 这时清除
+    rec.adopt(stamp, 'tsk_ask_9'); // 服务端返回任务编号
+    setTasks([task({ taskId: 'tsk_ask_9', question: '［测试替身］清除前提交的问题' })]);
+    rec.persist(true);
+    rec.setToken('tok-renewed-abcdefghijklm');
+    expect(existsSync(file)).toBe(false);
+    // 清除之后才发起的请求：正常保存
+    const s2 = rec.stamp();
+    rec.adopt(s2, 'tsk_ask_10');
+    setTasks([task({ taskId: 'tsk_ask_9' }), task({ taskId: 'tsk_ask_10' })]);
+    rec.persist(true);
+    expect(existsSync(file)).toBe(true);
+  });
+
+  it('启动时还在恢复中的任务（清除时还没登记）：属于清除前的记录，不写回', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-rec-'));
+    const store = new SessionStore(dir, fakeCipher());
+    let tasks: PersistedTask[] = [];
+    const rec = new SessionRecorder(store, { token: 'tok-old-abcdefghijklmnop', tasks: [task({ taskId: 'tsk_restoring' })] }, () => tasks, 800, manualTimers());
+    rec.forget();
+    tasks = [task({ taskId: 'tsk_restoring' })]; // 恢复流程这时才把它登记进来
+    rec.persist(true);
+    expect(existsSync(join(dir, 'session.bin'))).toBe(false);
+  });
 });

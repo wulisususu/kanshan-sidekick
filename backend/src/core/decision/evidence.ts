@@ -185,28 +185,72 @@ export function textSimilarity(a: string, b: string): number {
   return inter / (sa.size + sb.size - inter);
 }
 
-/** 表示立场或否定的字词：两条摘录的不同之处里这些字词的数量对不上，就当作立场可能不同。 */
+/** 插入 / 删除的文字里出现这些字词，就当作可能改变了立场。 */
 const STANCE_MARKERS = ['不', '没', '别', '勿', '未', '非', '无', '推荐', '值得', '后悔', '劝', '坑', '避雷', '反对', '支持', '赞成', '建议', '千万', '划算', '浪费', '喜欢', '讨厌', '满意', '失望', '好', '差'];
 
 const normChars = (t: string) => Array.from(t.replace(/…$/, '').replace(/[\s\p{P}\p{S}]/gu, ''));
 const countOf = (text: string, m: string) => text.split(m).length - 1;
 
+/** 两段文字的逐字对齐（最长公共子序列）：返回不一致的片段，每段是 [a 这边的字, b 这边的字, a 中位置, b 中位置]。 */
+function diffHunks(a: string[], b: string[]): [string, string, number, number][] {
+  const n = a.length;
+  const m = b.length;
+  const w = m + 1;
+  const dp = new Uint16Array((n + 1) * w);
+  for (let i = n - 1; i >= 0; i--) {
+    for (let j = m - 1; j >= 0; j--) {
+      dp[i * w + j] = a[i] === b[j] ? dp[(i + 1) * w + j + 1]! + 1 : Math.max(dp[(i + 1) * w + j]!, dp[i * w + j + 1]!);
+    }
+  }
+  const hunks: [string, string, number, number][] = [];
+  let i = 0;
+  let j = 0;
+  let cur: [string, string, number, number] | null = null;
+  const flush = () => {
+    if (cur) hunks.push(cur);
+    cur = null;
+  };
+  while (i < n || j < m) {
+    if (i < n && j < m && a[i] === b[j]) {
+      flush();
+      i++;
+      j++;
+    } else if (j < m && (i === n || dp[i * w + j + 1]! >= dp[(i + 1) * w + j]!)) {
+      cur ??= ['', '', i, j];
+      cur[1] += b[j++];
+    } else {
+      cur ??= ['', '', i, j];
+      cur[0] += a[i++];
+    }
+  }
+  flush();
+  return hunks;
+}
+
 /**
- * 文字几乎相同的两条摘录，结论是否也一致（评审回归：经历相同、结尾“强烈推荐”与“强烈不推荐”相似度也会超过阈值）。
- * 去掉共同的开头和结尾，只看中间不同的那一段：两边这一段里否定词、立场词的数量对不上，就判为立场可能不同。
- * 搬运时加几个无关字（“所以说到底”）不受影响；判断不了的情况一律当作不同，保留为独立来源。
+ * 文字几乎相同的两条摘录，能否放心当作同一来源（评审回归：经历相同、结论“强烈推荐 / 强烈不推荐”
+ * “适合我 / 折磨我”的回答相似度都会超过阈值）。
+ *
+ * 逐字对齐后看每一处不同：
+ *   - 有任何一处是“换了字”（两边都有不同的字）→ 结论可能不同，不当作同一来源。立场词不可能列全，所以不靠词表判断替换；
+ *   - 只是一边多了几个字（搬运时加的“所以说到底”、转载尾注、截断位置不同）→ 多出来的字里没有否定词 / 立场词才算同一来源
+ *     （“强烈推荐”→“强烈不推荐”是插入了“不”）。
+ * 判断不了的一律当作不同，保留为独立来源。
  */
 export function sameStance(a: string, b: string): boolean {
   const ca = normChars(a);
   const cb = normChars(b);
-  let p = 0;
-  while (p < ca.length && p < cb.length && ca[p] === cb[p]) p++;
-  let q = 0;
-  while (q < ca.length - p && q < cb.length - p && ca[ca.length - 1 - q] === cb[cb.length - 1 - q]) q++;
-  // 前后共享的字可能正好是立场词的一部分（“推荐”/“不推荐”）：把差异段两边各扩一个字再数。
-  const da = ca.slice(Math.max(0, p - 1), ca.length - q + 1).join('');
-  const db = cb.slice(Math.max(0, p - 1), cb.length - q + 1).join('');
-  return STANCE_MARKERS.every((m) => countOf(da, m) === countOf(db, m));
+  for (const [da, db, ia, ib] of diffHunks(ca, cb)) {
+    if (da && db) return false;
+    // 多出来的字连同前后各一个字一起查：两字的立场词可能一半在插入的字里（“不”+“推荐”，“值”+“得”）。
+    const side = da ? ca : cb;
+    const at = da ? ia : ib;
+    const ins = da || db;
+    const prev = side[at - 1] ?? '';
+    const next = side[at + Array.from(ins).length] ?? '';
+    if (STANCE_MARKERS.some((m) => countOf(prev + ins + next, m) > countOf(prev + next, m))) return false;
+  }
+  return true;
 }
 
 /**

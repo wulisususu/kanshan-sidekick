@@ -120,7 +120,18 @@ export function repairMessages(original: ModelMessage[], previous: string, probl
   ];
 }
 
-const URL_RE = /https?:\/\/|www\.|zhihu\.com|\.com\b|\.cn\b/i;
+export const URL_RE = /https?:\/\/|www\.|zhihu\.com|\.com\b|\.cn\b/i;
+
+/** 摘要的内容规则（原报告和核对后的改写共用）：不能为空、不能拿赞同数当论据、不能出现网址或域名。 */
+export function summaryProblems(text: string): string[] {
+  const out: string[] = [];
+  if (!text.trim()) out.push('缺少 summary');
+  else {
+    if (VOTE_RE.test(text)) out.push('summary 用赞同数或点赞作为论据');
+    if (URL_RE.test(text)) out.push('输出里出现了网址或域名');
+  }
+  return out;
+}
 /** “1800 赞”“高赞”“点赞最多”这类拿票数当论据的说法；“赞成”“赞扬”等不算。 */
 export const VOTE_RE = /\d+\s*(?:个|位|多|万|千)?\s*(?:赞同|点赞|赞(?![成扬美叹许]))|高赞|赞同数|点赞数|获赞|赞数|点赞最多|赞同最多/;
 
@@ -174,8 +185,7 @@ export function parseReport(
   };
 
   const summaryRaw = obj.summary;
-  if (typeof summaryRaw !== 'string' || !summaryRaw.trim()) problems.push('缺少 summary');
-  else if (VOTE_RE.test(summaryRaw)) problems.push('summary 用赞同数或点赞作为论据');
+  problems.push(...summaryProblems(typeof summaryRaw === 'string' ? summaryRaw : ''));
   // 共识引用的证据如果都来自同一来源（内容几乎相同的副本），不能算“多人共识”：挪到少数派（只有一个来源），
   // 不要求模型修复——整份报告不该因为这一条作废。
   const consensusAll = claims('consensus', '共识', 2);

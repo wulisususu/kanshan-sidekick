@@ -217,22 +217,28 @@ function registerIpc(): void {
   h(IPC.taskAsk, async (_e, raw: unknown) => {
     const req = v.askRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    const stamp = recorder?.stamp() ?? 0;
     const r = service.observe(await client().ask(req));
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'ask', question: req.question }, r.meta.dataMode));
   });
   h(IPC.taskDecide, async (_e, raw: unknown) => {
     const req = v.decisionRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
+    const stamp = recorder?.stamp() ?? 0;
     const r = service.observe(await client().decide(req));
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId }, r.meta.dataMode));
   });
   h(IPC.taskDeepen, async (_e, taskId: unknown) => {
     if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     const parent = runtime.get(taskId);
+    const stamp = recorder?.stamp() ?? 0;
     const r = service.observe(await client().deepen(taskId, 'full'));
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(
       r,
       runtime.track(r.data, { kind: 'decision', question: parent?.question ?? '', depth: 'full', parentTaskId: taskId, angles: parent?.angles, evidence: parent?.evidence }, r.meta.dataMode),

@@ -21,7 +21,7 @@
 import type { ModelMessage } from '../model/port.js';
 import { truncate } from '../text.js';
 import type { Claim, DecisionDepth, ZhihuEvidence } from '../types.js';
-import { DEPTH_LIMITS, SUMMARY_MAX, VOTE_RE, type ReportBody } from './report.js';
+import { DEPTH_LIMITS, SUMMARY_MAX, summaryProblems, type ReportBody } from './report.js';
 
 /** 单次核对最多处理多少条观点；超出的标为 uncertain（深入档极端情况下才会触发）。 */
 export const VERIFY_MAX_CLAIMS = 40;
@@ -212,18 +212,23 @@ const WITHHELD = (removed: number) =>
     : '原来的总结没能和核对后的观点对上，这里不再显示。请直接看下面的观点和来源。';
 
 /**
- * 让摘要和核对后的观点保持一致。removedTexts 是被删掉的观点，keptTexts 是保留下来的观点
- * （被删观点如果和某条保留观点意思相同，摘要提到它不算问题）。
+ * 让摘要和核对后的观点保持一致。removedTexts 是被删掉的观点，keptTexts 是保留下来的观点。
+ *
+ * 被删观点只有在某条保留观点和它**文字完全相同**（去掉空白和标点后）时才不算问题——这是同一观点出现了两次、
+ * 只删了引用不对的那一次。只是相似不算：“不建议立即辞职”和“建议立即辞职”字面很像，意思相反（评审回归）。
+ * 摘要里出现了被删观点的说法（哪怕是以否定的形式），就不能标“已核对”：宁可不展示，也不展示可能被否定的结论。
+ * 改写和原报告用同一套内容规则（summaryProblems：不能为空、不能拿赞同数当论据、不能有网址）。
  */
 export function settleSummary(summary: string, verdict: SummaryVerdict | null, removedTexts: string[], keptTexts: string[]): { summary: string; state: SummaryState } {
-  const banned = removedTexts.filter((r) => !keptTexts.some((k) => echoes(k, r)));
+  const kept = new Set(keptTexts.map(norm));
+  const banned = removedTexts.filter((r) => !kept.has(norm(r)));
   const repeatsRemoved = (t: string) => banned.some((r) => echoes(t, r));
-  const usable = (t: string) => t.length > 0 && !VOTE_RE.test(t) && !repeatsRemoved(t);
+  const usable = (t: string) => summaryProblems(t).length === 0 && Array.from(t).length <= SUMMARY_MAX && !repeatsRemoved(t);
   if (!verdict) {
     if (removedTexts.length === 0) return { summary, state: 'unchecked' };
     return { summary: WITHHELD(removedTexts.length), state: 'withheld' };
   }
   if (verdict.verdict === 'consistent' && !repeatsRemoved(summary)) return { summary, state: 'checked' };
-  if (usable(verdict.revised)) return { summary: truncate(verdict.revised, SUMMARY_MAX), state: 'revised' };
+  if (usable(verdict.revised)) return { summary: verdict.revised, state: 'revised' };
   return { summary: WITHHELD(removedTexts.length), state: 'withheld' };
 }
