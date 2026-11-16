@@ -210,6 +210,28 @@ function registerIpc(): void {
     service.observeUsage(r);
     return r;
   });
+  // 知乎账号绑定与收藏：token 只在服务端；绑定入口由主进程校验后交给系统浏览器，渲染进程拿不到入口地址以外的任何凭据。
+  const bad = (message: string) => ({ ok: false as const, error: { code: 'VALIDATION_ERROR' as const, message, retryable: false }, status: 400 });
+  h(IPC.apiZhihuAccount, () => client().zhihuAccount());
+  h(IPC.apiZhihuBind, async () => {
+    const r = await client().zhihuBind();
+    if (!r.ok) return r;
+    let opened = false;
+    if (r.data.openUrl !== null) {
+      if (!v.isBindOpenUrl(r.data.openUrl)) return { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '服务返回的绑定地址不安全，已拒绝打开', retryable: false }, status: null };
+      opened = await windows.openExternal(r.data.openUrl);
+    }
+    return { ...r, data: { ...r.data, opened } };
+  });
+  h(IPC.apiZhihuConfirm, (_e, attemptId: unknown, accept: unknown) =>
+    v.isAttemptId(attemptId) && typeof accept === 'boolean' ? client().zhihuConfirm(attemptId, accept) : bad('请求不合法'),
+  );
+  h(IPC.apiZhihuUnbind, () => client().zhihuUnbind());
+  h(IPC.apiZhihuFavlists, () => client().zhihuFavlists());
+  h(IPC.apiZhihuFavlistItems, (_e, favlistId: unknown, offset: unknown) =>
+    v.isFavlistId(favlistId) && v.isOffset(offset) ? client().zhihuFavlistItems(favlistId, offset) : bad('请求不合法'),
+  );
+  h(IPC.apiZhihuRecent, () => client().zhihuRecent());
   h(IPC.apiPlan, async (_e, raw: unknown) => {
     const req = v.planRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };

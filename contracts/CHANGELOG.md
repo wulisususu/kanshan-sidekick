@@ -1,5 +1,13 @@
 # API Contract Changelog
 
+## 2026-11-16 — V1.2（知乎账号绑定与收藏夹）
+- 新增 tag `Zhihu Account`：`GET/DELETE /api/v1/zhihu/account`、`POST /api/v1/zhihu/account/bind`、`POST /api/v1/zhihu/account/confirm`、公开的 `GET /api/v1/zhihu/oauth/begin`（302）与 `GET /api/v1/zhihu/oauth/callback`（HTML）、`GET /api/v1/zhihu/favlists`、`GET /api/v1/zhihu/favlists/{favlistId}/items`、`GET /api/v1/zhihu/collections/recent`。
+- 新组件：`ZhihuAccountStatus`、`ZhihuAccount`、`ZhihuAccountData`（含 `lastFailure`、`remoteRevoke`）、`ZhihuBindStart`、`ZhihuConfirmRequest`、`ZhihuFavlist(s)Data`、`ZhihuFavItem`、`ZhihuFavItemsData`；响应 `ZhihuNotBound`。
+- `ApiErrorCode` 增加 `ZHIHU_NOT_BOUND`、`ZHIHU_AUTH_EXPIRED`（均 409，不复用 401，避免客户端误以为应用会话失效而重新领取会话）。
+- `FeatureFlags.oauth`：Mock 服务为 true（示意数据，`contracts/mock/fixtures/zhihu-favorites.json`）；live 服务只有配置齐全并 `ZHIHU_OAUTH_ENABLED=true` 才为 true。
+- 收藏夹 ID（官方 Int64 `UrlToken`）与分页偏移以字符串传递，避免精度丢失。
+- 向后兼容：旧客户端不调用新路由即可；新增错误码只出现在新路由上。
+
 ## 2026-11-16 — V1.1（参赛功能完善）
 - 决策报告语义核对：`Claim.verification?: supported | uncertain`；`DecisionReport.verification?: { status: checked | unavailable, removed, uncertain }`。核对判定不支持的观点直接删除；`verification.summary?: checked | revised | withheld | unchecked` 表示顶部摘要与核对后观点是否一致（用到被删观点时改写或不展示，见 ReportVerification）；缺失字段表示未核对（旧报告或核对未完成），前端不得显示为已核对。均为可选字段，向后兼容。
 - `DecisionReport.evidenceGroups?: string[][]`：内容几乎相同（转载、搬运后小改）的证据组；组内每条仍保留自己的 ID 和链接，但只算一条独立来源，共识至少来自 2 个不同来源。缺失表示没有这样的组。

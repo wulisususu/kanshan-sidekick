@@ -43,6 +43,10 @@ export function errorText(code: string | undefined, fallback?: string): string {
       return '连接已过期，正在重新连接。';
     case 'VALIDATION_ERROR':
       return fallback || '内容不太对，检查一下再提交。';
+    case 'ZHIHU_NOT_BOUND':
+      return '还没有绑定知乎账号（或还没确认），到 设置 › 知乎账号 完成绑定。';
+    case 'ZHIHU_AUTH_EXPIRED':
+      return '知乎授权已过期，到 设置 › 知乎账号 重新授权。';
     default:
       return fallback || '出了点问题，稍后再试。';
   }

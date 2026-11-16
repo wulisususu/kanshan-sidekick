@@ -14,6 +14,10 @@ import type {
   TaskEventEnvelope,
   TaskSnapshot,
   UsageData,
+  ZhihuAccountData,
+  ZhihuBindStart,
+  ZhihuFavItemsData,
+  ZhihuFavlistsData,
 } from '../../shared/api/types';
 import type { ApiMode } from '../../shared/ipc';
 
@@ -40,6 +44,13 @@ export interface ApiClient {
   getTask(taskId: string): Promise<ApiResult<TaskSnapshot>>;
   cancel(taskId: string): Promise<ApiResult<CancelResult>>;
   streamEvents(taskId: string, lastEventId: string | null, signal: AbortSignal, handlers: EventStreamHandlers): Promise<StreamEnd>;
+  zhihuAccount(): Promise<ApiResult<ZhihuAccountData>>;
+  zhihuBind(): Promise<ApiResult<ZhihuBindStart>>;
+  zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>>;
+  zhihuUnbind(): Promise<ApiResult<ZhihuAccountData>>;
+  zhihuFavlists(): Promise<ApiResult<ZhihuFavlistsData>>;
+  zhihuFavlistItems(favlistId: string, offset: string | null): Promise<ApiResult<ZhihuFavItemsData>>;
+  zhihuRecent(): Promise<ApiResult<ZhihuFavItemsData>>;
 }
 
 export const networkError = (message = '网络连接失败'): ApiErrorBody => ({ code: 'NETWORK_ERROR', message, retryable: true });

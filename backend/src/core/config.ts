@@ -81,6 +81,21 @@ export interface AppConfig {
     model: string;
     apiKey: Secret | null;
   };
+  /**
+   * 知乎账号绑定（OAuth）。默认关闭：官方回调实测不返 state、没有撤销 / 刷新接口，需要显式开启。
+   * 开启后还要求 App ID / App Key / 已登记的 HTTPS 回调 / token 加密密钥 / Access Secret 齐全才对外开放。
+   */
+  zhihuOAuth: {
+    enabled: boolean;
+    appId: string | null;
+    appKey: Secret | null;
+    /** 赛事页面登记的回调地址；路径必须以 /api/v1/zhihu/oauth/callback 结尾（可以带反向代理前缀）。 */
+    redirectUri: string | null;
+    /** 授权页、token 交换、用户基础信息所在域（默认 https://openapi.zhihu.com）。 */
+    baseUrl: string;
+    /** 用户 OAuth token 落库加密用的 32 字节密钥（base64）。 */
+    tokenKey: Secret | null;
+  };
   /** 帮我拿主意：语义核对单次调用的超时（毫秒）。 */
   decision: {
     verifyTimeoutMs: number;
@@ -201,6 +216,59 @@ function trustedProxies(env: Env): string[] {
   });
 }
 
+/** 回调路径固定挂在本服务的 /api/v1/zhihu/oauth/callback；反向代理可以加前缀，但必须原样转发这一段。 */
+export const OAUTH_CALLBACK_SUFFIX = '/api/v1/zhihu/oauth/callback';
+
+function oauthAppId(env: Env): string | null {
+  const v = env.ZHIHU_OAUTH_APP_ID?.trim();
+  if (!v) return null;
+  if (!/^[A-Za-z0-9_.-]{1,128}$/.test(v)) throw new ConfigError('ZHIHU_OAUTH_APP_ID 格式不正确');
+  return v;
+}
+
+function redirectUri(env: Env, nodeEnv: string): string | null {
+  const v = env.ZHIHU_OAUTH_REDIRECT_URI?.trim();
+  if (!v) return null;
+  let url: URL;
+  try {
+    url = new URL(v);
+  } catch {
+    throw new ConfigError('ZHIHU_OAUTH_REDIRECT_URI 不是合法的 URL');
+  }
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname);
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback && nodeEnv !== 'production')) {
+    throw new ConfigError('ZHIHU_OAUTH_REDIRECT_URI 必须是 https（仅开发 / 测试的本机回环地址允许 http）');
+  }
+  if (url.username || url.password || url.hash) throw new ConfigError('ZHIHU_OAUTH_REDIRECT_URI 不能包含账号信息或 #片段');
+  if (!url.pathname.endsWith(OAUTH_CALLBACK_SUFFIX)) throw new ConfigError(`ZHIHU_OAUTH_REDIRECT_URI 的路径必须以 ${OAUTH_CALLBACK_SUFFIX} 结尾`);
+  // 原样保存：构造授权地址和交换 token 必须用与登记值完全相同的字符串（含尾部斜杠、固定 query）。
+  return v;
+}
+
+function tokenKey(env: Env): Secret | null {
+  const v = env.ZHIHU_OAUTH_TOKEN_KEY?.trim();
+  if (!v) return null;
+  const buf = Buffer.from(v, 'base64');
+  if (buf.length !== 32) throw new ConfigError('ZHIHU_OAUTH_TOKEN_KEY 必须是 32 字节随机数的 base64（例如 openssl rand -base64 32）');
+  return new Secret(v);
+}
+
+/** 账号绑定还缺哪些配置（只返回变量名，不含值）。 */
+export function oauthMissing(c: AppConfig): string[] {
+  const o = c.zhihuOAuth;
+  const out: string[] = [];
+  if (!o.enabled) out.push('ZHIHU_OAUTH_ENABLED');
+  if (!o.appId) out.push('ZHIHU_OAUTH_APP_ID');
+  if (!o.appKey) out.push('ZHIHU_OAUTH_APP_KEY');
+  if (!o.redirectUri) out.push('ZHIHU_OAUTH_REDIRECT_URI');
+  if (!o.tokenKey) out.push('ZHIHU_OAUTH_TOKEN_KEY');
+  if (!c.zhihu.accessSecret) out.push('ZHIHU_ACCESS_SECRET');
+  return out;
+}
+
+/** live 模式下账号绑定是否对外开放。 */
+export const oauthReady = (c: AppConfig): boolean => c.mode === 'live' && oauthMissing(c).length === 0;
+
 export function loadConfig(env: Env = process.env): AppConfig {
   const nodeEnv = str(env, 'NODE_ENV', 'development');
   if (!['development', 'test', 'production'].includes(nodeEnv)) throw new ConfigError('NODE_ENV 必须是 development、test 或 production');
@@ -250,6 +318,14 @@ export function loadConfig(env: Env = process.env): AppConfig {
       model: str(env, 'DEEPSEEK_MODEL', 'deepseek-flash'),
       apiKey: secret(env, 'DEEPSEEK_API_KEY'),
     },
+    zhihuOAuth: {
+      enabled: bool(env, 'ZHIHU_OAUTH_ENABLED', false),
+      appId: oauthAppId(env),
+      appKey: secret(env, 'ZHIHU_OAUTH_APP_KEY'),
+      redirectUri: redirectUri(env, nodeEnv),
+      baseUrl: upstreamBase(env, 'ZHIHU_OAUTH_BASE', OFFICIAL_ZHIHU_OAUTH_BASE),
+      tokenKey: tokenKey(env),
+    },
     decision: {
       verifyTimeoutMs: int(env, 'DECISION_VERIFY_TIMEOUT_MS', 45_000, 1_000, 120_000),
     },
@@ -266,7 +342,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
   }
   if (config.env === 'production') {
     // 本机 http 只给测试替身用；替身数据一旦进了生产库，就会以 live / cache 的名义返回给用户。
-    for (const [key, base] of [['ZHIHU_API_BASE', config.zhihu.baseUrl], ['DEEPSEEK_API_BASE', config.deepseek.baseUrl]] as const) {
+    for (const [key, base] of [['ZHIHU_API_BASE', config.zhihu.baseUrl], ['DEEPSEEK_API_BASE', config.deepseek.baseUrl], ['ZHIHU_OAUTH_BASE', config.zhihuOAuth.baseUrl]] as const) {
       if (!base.startsWith('https://')) throw new ConfigError(`生产环境的 ${key} 必须使用 https：本机 http 地址只用于开发和测试替身`);
     }
   }
@@ -275,6 +351,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
 
 export const OFFICIAL_ZHIHU_BASE = 'https://developer.zhihu.com';
 export const OFFICIAL_DEEPSEEK_BASE = 'https://api.deepseek.com';
+export const OFFICIAL_ZHIHU_OAUTH_BASE = 'https://openapi.zhihu.com';
 
 /**
  * live 模式下能力不完整时的启动提示（只说缺什么、影响什么，不含密钥值）。mock 模式返回空数组。
@@ -291,6 +368,8 @@ export function liveWarnings(c: AppConfig): string[] {
   if (c.zhihu.baseUrl !== OFFICIAL_ZHIHU_BASE) out.push('ZHIHU_API_BASE 不是知乎开放平台官方地址：返回的数据只能用于开发联调');
   if (c.deepseek.baseUrl !== OFFICIAL_DEEPSEEK_BASE) out.push('DEEPSEEK_API_BASE 不是 DeepSeek 官方地址：只能用于开发联调');
   if (!c.jobs.enabled) out.push('BACKGROUND_JOBS 已关闭：高赞题包不会自动刷新，额度不会与官方校准');
+  if (c.zhihuOAuth.enabled && !oauthReady(c)) out.push(`知乎账号绑定已开启但缺少配置（${oauthMissing(c).join('、')}），绑定入口保持关闭`);
+  if (c.zhihuOAuth.baseUrl !== OFFICIAL_ZHIHU_OAUTH_BASE) out.push('ZHIHU_OAUTH_BASE 不是知乎官方地址：只能用于开发联调');
   return out;
 }
 
@@ -309,6 +388,7 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
     allowDemoSessions: c.allowDemoSessions,
     zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
+    zhihuOAuth: oauthReady(c) ? 'ready' : c.zhihuOAuth.enabled ? 'incomplete' : 'off',
     quotaTimeZone: c.quota.timeZone,
     backgroundJobs: c.jobs.enabled,
   };

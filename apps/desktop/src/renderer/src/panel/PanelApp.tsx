@@ -12,6 +12,7 @@ import { Playground } from './features/Playground';
 import { HighVote } from './features/HighVote';
 import { Memory } from './features/Memory';
 import { Settings } from './features/Settings';
+import { Favorites } from './features/Favorites';
 
 const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
   'quick-ask': QuickAsk,
@@ -21,6 +22,7 @@ const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
   'high-vote': HighVote,
   memory: Memory,
   settings: Settings,
+  favorites: Favorites,
 };
 
 /** 一个页面实例。id 只在路由变化（或面板重新出现）时递增，同一路由带新意图时不重建页面。 */

@@ -21,6 +21,10 @@ import type {
   TaskEventEnvelope,
   TaskSnapshot,
   UsageData,
+  ZhihuAccountData,
+  ZhihuBindStart,
+  ZhihuFavItemsData,
+  ZhihuFavlistsData,
 } from '../../shared/api/types';
 import { SseParser } from '../../shared/task/sse';
 import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
@@ -143,6 +147,14 @@ export class HttpApiClient implements ApiClient {
   deepen = (taskId: string, depth: DecisionDepth) => this.call<TaskCreated>('POST', `/decision/${encodeURIComponent(taskId)}/deepen`, { depth }, true);
   getTask = (taskId: string) => this.call<TaskSnapshot>('GET', `/tasks/${encodeURIComponent(taskId)}`);
   cancel = (taskId: string) => this.call<CancelResult>('POST', `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
+  zhihuAccount = () => this.call<ZhihuAccountData>('GET', '/zhihu/account');
+  zhihuBind = () => this.call<ZhihuBindStart>('POST', '/zhihu/account/bind', {});
+  zhihuConfirm = (attemptId: string, accept: boolean) => this.call<ZhihuAccountData>('POST', '/zhihu/account/confirm', { attemptId, accept });
+  zhihuUnbind = () => this.call<ZhihuAccountData>('DELETE', '/zhihu/account');
+  zhihuFavlists = () => this.call<ZhihuFavlistsData>('GET', '/zhihu/favlists?limit=50');
+  zhihuFavlistItems = (favlistId: string, offset: string | null) =>
+    this.call<ZhihuFavItemsData>('GET', `/zhihu/favlists/${encodeURIComponent(favlistId)}/items?limit=20${offset ? `&offset=${encodeURIComponent(offset)}` : ''}`);
+  zhihuRecent = () => this.call<ZhihuFavItemsData>('GET', '/zhihu/collections/recent?limit=30');
 
   async streamEvents(taskId: string, lastEventId: string | null, signal: AbortSignal, handlers: EventStreamHandlers): Promise<StreamEnd> {
     const s = await this.ensureSession();

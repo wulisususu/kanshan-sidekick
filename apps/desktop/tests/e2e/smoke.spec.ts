@@ -233,3 +233,44 @@ test('极光套装：设置里切换后桌宠立即换装，6 个动作都能完
   }
   await pet.evaluate((o) => window.kanshan.prefs.set({ outfit: o }), before);
 });
+
+test('知乎账号（演示）：绑定需确认 → 我的收藏 → 选一篇带去随手问导读；解除绑定后收藏不可读', async () => {
+  const pet = await windowByPath('pet');
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
+  const panel = await windowByPath('panel');
+  await panel.getByRole('button', { name: /知乎账号/ }).click();
+  await panel.getByRole('button', { name: '绑定知乎账号' }).click();
+  // 回调成功后必须由用户确认账号
+  await expect(panel.getByText('授权得到的是这个知乎账号，是你本人吗？')).toBeVisible();
+  await expect(panel.getByText('［示意］演示账号')).toBeVisible();
+  await expect(panel.getByText(/演示数据/).first()).toBeVisible();
+  await panel.getByRole('button', { name: '是我，确认绑定' }).click();
+  await expect(panel.getByRole('button', { name: '解除绑定' })).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '14-zhihu-account.png') });
+
+  await panel.getByRole('button', { name: '打开我的收藏' }).click();
+  await expect(panel.getByText('我的知乎收藏')).toBeVisible();
+  const first = panel.locator('.list-item:has(.clamp-2)').first();
+  await expect(first).toBeVisible({ timeout: 10_000 });
+  await panel.screenshot({ path: join(SHOTS, '15-favorites.png') });
+
+  await panel.getByRole('radiogroup', { name: '收藏视图' }).getByRole('radio', { name: '收藏夹' }).click();
+  await panel.getByRole('button', { name: /［示意］空收藏夹/ }).click();
+  await expect(panel.getByText('这里没有可以显示的内容')).toBeVisible();
+  await panel.getByRole('button', { name: '返回' }).click();
+  await panel.getByRole('button', { name: /［示意］学习资料/ }).click();
+  await panel.locator('.list-item:has(.clamp-2)').first().click();
+  await expect(panel.getByRole('button', { name: /让看山导读/ })).toBeVisible();
+  await panel.getByRole('button', { name: /让看山导读/ }).click();
+  // 只带入输入框，不自动发送
+  await expect(panel.getByRole('textbox', { name: /输入问题|继续追问/ })).toHaveValue(/^帮我导读这篇知乎/);
+
+  // 解除绑定
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
+  await panel.getByRole('button', { name: /知乎账号/ }).click();
+  await panel.getByRole('button', { name: '解除绑定' }).click();
+  await panel.getByRole('alertdialog').getByRole('button', { name: '解除绑定' }).click();
+  await expect(panel.getByRole('button', { name: '绑定知乎账号' })).toBeVisible();
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'favorites' }));
+  await expect(panel.getByText('还没有绑定知乎账号')).toBeVisible();
+});

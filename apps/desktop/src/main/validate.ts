@@ -6,7 +6,7 @@ import type { PanelRoute } from '../shared/pet/animation';
 import { TEXT_LIMIT } from '../shared/text/limit';
 
 const isStr = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length <= max;
-const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings'];
+const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings', 'favorites'];
 
 export const isTaskId = (v: unknown): v is string => isStr(v, 200) && /^[\w:.-]+$/.test(v);
 
@@ -136,3 +136,27 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   }
   return p;
 }
+
+/**
+ * 绑定入口地址（服务端返回、由主进程用系统浏览器打开）：只接受 https（开发 / 测试允许本机回环 http）、
+ * 路径以 /api/v1/zhihu/oauth/begin 结尾、query 只有一次性 k。其他地址一律不打开。
+ */
+export function isBindOpenUrl(v: unknown): v is string {
+  if (!isStr(v, 1000)) return false;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return false;
+  }
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) return false;
+  if (u.username || u.password || u.hash) return false;
+  if (!u.pathname.endsWith('/api/v1/zhihu/oauth/begin')) return false;
+  const keys = [...u.searchParams.keys()];
+  return keys.length === 1 && keys[0] === 'k' && /^[A-Za-z0-9_-]{20,64}$/.test(u.searchParams.get('k') ?? '');
+}
+
+export const isAttemptId = (v: unknown): v is string => isStr(v, 80) && /^zat_[A-Za-z0-9_-]{8,64}$/.test(v);
+export const isFavlistId = (v: unknown): v is string => isStr(v, 20) && /^[0-9]{1,20}$/.test(v);
+export const isOffset = (v: unknown): v is string | null => v === null || (isStr(v, 19) && /^[0-9]{1,19}$/.test(v));

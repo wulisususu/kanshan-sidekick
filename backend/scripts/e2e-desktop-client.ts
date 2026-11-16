@@ -1,7 +1,8 @@
 /**
  * 端到端验证：用桌面端真实的 HttpApiClient（apps/desktop/src/main/api/http-client.ts）连接 live 模式的后端，
  * 依次走 A（看山报）/ B（题包）/ C（随手问 SSE、追问、取消、降级）/ D（帮我拿主意：计划、证据先行、断线续传、
- * 报告引用核对、深入分析复用证据、30 秒看懂入口）。每个响应和 SSE 事件都按 OpenAPI 校验。
+ * 报告引用核对、深入分析复用证据、30 秒看懂入口）/ E（知乎账号绑定与收藏，只在测试替身 + 后端开启 OAuth 时）。
+ * 每个响应和 SSE 事件都按 OpenAPI 校验。
  *
  * 上游是 scripts/fake-upstream.mjs（测试替身）时，可以通过 E2E_UPSTREAM 切换故障场景；
  * 连接真实知乎时不设 E2E_UPSTREAM，脚本只跑正常路径，以免为了构造故障浪费真实额度。
@@ -282,6 +283,65 @@ async function main(): Promise<void> {
     const empty = await run('替身：知乎上完全搜不到的问题');
     check('D 替身：搜不到回答 → succeeded，没有证据也没有报告', empty?.snapshot?.status === 'succeeded' && empty.snapshot.evidence.length === 0 && empty.snapshot.report === null);
     await control({ search: 'ok' });
+  }
+
+  // ---------- E 知乎账号绑定与收藏（只对测试替身跑：真实授权需要用户本人在知乎完成） ----------
+  const acc0 = await client.zhihuAccount();
+  if (!upstream || (!acc0.ok && acc0.error.code === 'FEATURE_DISABLED')) {
+    console.log(`SKIP  E 知乎账号：${upstream ? '后端未开启 OAuth（FEATURE_DISABLED）' : '连接真实知乎时不自动授权'}`);
+  } else {
+    check('E 初始未绑定，符合契约', acc0.ok && acc0.data.status === 'unbound' && valid('ZhihuAccountData', acc0.data));
+    const bind = await client.zhihuBind();
+    check('E 发起绑定 → 浏览器入口', bind.ok && valid('ZhihuBindStart', bind.data) && bind.data.openUrl !== null);
+    if (bind.ok && bind.data.openUrl) {
+      // 模拟系统浏览器：手动跟随跳转并携带 Cookie
+      const r1 = await fetch(bind.data.openUrl, { redirect: 'manual' });
+      const cookie = (r1.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const r2 = await fetch(r1.headers.get('location') ?? '', { redirect: 'manual' });
+      const cb = r2.headers.get('location') ?? '';
+      check('E 入口下发 HttpOnly 关联 Cookie 并跳转知乎授权页（替身不回传 state）', r1.status === 302 && /HttpOnly/.test(r1.headers.get('set-cookie') ?? '') && r2.status === 302 && cb.includes('authorization_code=') && !cb.includes('state='));
+      const noCookie = await fetch(cb);
+      check('E 不带 Cookie 的回调被拒绝', noCookie.status === 400);
+      const done = await fetch(cb, { headers: { cookie } });
+      const html = await done.text();
+      check('E 带 Cookie 回调 → 授权完成页，不含授权码', done.status === 200 && html.includes('授权完成') && !html.includes(new URL(cb).searchParams.get('authorization_code') ?? '#'));
+      const replay = await fetch(cb, { headers: { cookie } });
+      check('E 同一回调重放被拒绝', replay.status === 400);
+      const waiting = await client.zhihuAccount();
+      check('E 待确认，显示授权得到的账号', waiting.ok && waiting.data.status === 'awaiting_confirm' && waiting.data.account?.name === '［测试替身］知乎用户' && valid('ZhihuAccountData', waiting.data));
+      const early = await client.zhihuFavlists();
+      check('E 确认前读收藏 → 409 ZHIHU_NOT_BOUND', !early.ok && early.status === 409 && early.error.code === 'ZHIHU_NOT_BOUND');
+      const ok = await client.zhihuConfirm(bind.data.attemptId, true);
+      check('E 确认后已绑定', ok.ok && ok.data.status === 'bound');
+      const lists = await client.zhihuFavlists();
+      check('E 收藏夹：64 位 ID 不丢精度，符合契约', lists.ok && valid('ZhihuFavlistsData', lists.data) && lists.data.items[0]?.favlistId === '9007199254740993123' && lists.meta.dataMode === 'live');
+      if (lists.ok && lists.data.items[0]) {
+        const id = lists.data.items[0].favlistId;
+        let offset: string | null = null;
+        let pages = 0;
+        let total = 0;
+        do {
+          const page = await client.zhihuFavlistItems(id, offset);
+          if (!page.ok || !valid('ZhihuFavItemsData', page.data)) break;
+          pages++;
+          total += page.data.items.length;
+          offset = page.data.isEnd ? null : page.data.nextOffset;
+        } while (offset !== null && pages < 10);
+        check('E 收藏夹内容按 nextOffset 分页读完', total === 25 && pages === 2, `${pages} 页 / ${total} 条`);
+      }
+      const recent = await client.zhihuRecent();
+      check('E 近期收藏（无分页）', recent.ok && valid('ZhihuFavItemsData', recent.data) && recent.data.isEnd && recent.data.nextOffset === null);
+      const stats = (await (await fetch(`${upstream}/__stats`)).json()) as { stats: Record<string, number> };
+      check('E 从未发出不带用户 token 的用户数据请求（不回退到开发者本人）', !stats.stats.user_data_without_oauth_token);
+      await control({ oauthTokens: 'revoked' });
+      const revoked = await client.zhihuFavlists();
+      const after = await client.zhihuAccount();
+      check('E 知乎拒绝 token → 409 ZHIHU_AUTH_EXPIRED，状态 expired', !revoked.ok && revoked.error.code === 'ZHIHU_AUTH_EXPIRED' && after.ok && after.data.status === 'expired');
+      await control({ oauthTokens: 'ok' });
+      const off = await client.zhihuUnbind();
+      const gone = await client.zhihuFavlists();
+      check('E 解除绑定后收藏不可读', off.ok && off.data.status === 'unbound' && off.data.remoteRevoke === false && !gone.ok && gone.error.code === 'ZHIHU_NOT_BOUND');
+    }
   }
 
   const usage = await client.usage();

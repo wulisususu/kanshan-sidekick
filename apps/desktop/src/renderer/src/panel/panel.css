@@ -131,3 +131,7 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 .verify--warn { background: var(--warn-soft); color: var(--warn); }
 .brief-interest { display: flex; align-items: center; gap: 8px; font-size: 12px; line-height: 18px; color: var(--ink-2); }
 .brief-reason { display: inline-block; margin-top: 4px; font-size: 11px; line-height: 17px; padding: 0 6px; border-radius: 5px; background: var(--accent-soft); color: var(--accent-pressed); }
+/* 知乎账号卡片（设置 › 知乎账号） */
+.zh-account { display: flex; gap: 12px; align-items: center; padding: 12px; border: 1px solid var(--line); border-radius: var(--r-card, 10px); margin: 8px 0; }
+.zh-account__avatar { width: 40px; height: 40px; border-radius: 50%; object-fit: cover; flex-shrink: 0; background: var(--paper-sub); }
+.zh-account__name { margin: 0; font-size: 15px; font-weight: 700; line-height: 22px; }

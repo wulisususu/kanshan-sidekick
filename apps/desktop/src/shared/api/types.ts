@@ -30,6 +30,10 @@ export type ApiErrorCode =
   | 'UPSTREAM_UNAVAILABLE'
   | 'BRIEF_UNAVAILABLE'
   | 'INTERNAL_ERROR'
+  /** 未绑定知乎账号 / 尚未确认（契约 V1.2）。 */
+  | 'ZHIHU_NOT_BOUND'
+  /** 知乎授权已过期或被拒，需要重新授权（契约 V1.2）。 */
+  | 'ZHIHU_AUTH_EXPIRED'
   /** 仅客户端：请求未到达服务器（离线、DNS、连接被拒）。 */
   | 'NETWORK_ERROR';
 
@@ -343,3 +347,69 @@ export interface CancelResult {
 
 export const TERMINAL_STATUSES: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
 export const isTerminal = (s: TaskStatus): boolean => TERMINAL_STATUSES.includes(s);
+
+// ---------- 知乎账号绑定与收藏夹（契约 V1.2） ----------
+
+export type ZhihuAccountStatus = 'unbound' | 'pending' | 'awaiting_confirm' | 'bound' | 'expired';
+export type ZhihuBindFailure = 'denied' | 'mismatch' | 'expired' | 'exchange_failed' | 'profile_failed';
+
+export interface ZhihuAccount {
+  name: string;
+  headline: string | null;
+  avatarUrl: string | null;
+}
+
+export interface ZhihuAccountData {
+  status: ZhihuAccountStatus;
+  account: ZhihuAccount | null;
+  boundAt: string | null;
+  tokenExpiresAt: string | null;
+  attempt: { attemptId: string; expiresAt: string } | null;
+  lastFailure: { reason: ZhihuBindFailure; at: string } | null;
+  /** 知乎是否提供远端撤销授权；当前恒为 false。 */
+  remoteRevoke: boolean;
+}
+
+export interface ZhihuBindStart {
+  attemptId: string;
+  /** 用系统浏览器打开的服务端入口；Mock 模式为 null。 */
+  openUrl: string | null;
+  expiresAt: string;
+}
+
+export interface ZhihuFavlist {
+  favlistId: string;
+  title: string;
+  description: string | null;
+  isPublic: boolean;
+  url: string;
+}
+
+export interface ZhihuFavlistsData {
+  items: ZhihuFavlist[];
+  capturedAt: string;
+}
+
+export type ZhihuContentType = 'answer' | 'article' | 'zvideo' | 'pin' | 'question' | 'unknown';
+
+export interface ZhihuFavItem {
+  title: string;
+  url: string;
+  contentType: ZhihuContentType;
+  summary: string | null;
+  createdAt: string | null;
+  favTime: string | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  favoriteCount: number | null;
+  author: { name: string; url: string | null } | null;
+  favlists: { favlistId: string | null; title: string }[];
+}
+
+export interface ZhihuFavItemsData {
+  items: ZhihuFavItem[];
+  isEnd: boolean;
+  nextOffset: string | null;
+  total: number | null;
+  capturedAt: string;
+}

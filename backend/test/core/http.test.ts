@@ -139,7 +139,7 @@ describe('匿名会话（API-01）', () => {
     expectContract(app, a, 'SessionData');
     expect(a.json().data.sessionToken).not.toBe(b.json().data.sessionToken);
     expect(a.json().data.sessionToken.length).toBeGreaterThanOrEqual(40);
-    expect(a.json().data.features).toEqual({ dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: false });
+    expect(a.json().data.features).toEqual({ dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true });
     expect(a.json().meta.dataMode).toBe('mock');
   });
 

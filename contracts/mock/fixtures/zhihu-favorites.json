@@ -1,0 +1,180 @@
+{
+  "meta": {
+    "dataMode": "mock",
+    "note": "演示数据：账号、收藏夹与收藏内容都是示意，不来自任何真实知乎账号"
+  },
+  "account": {
+    "name": "［示意］演示账号",
+    "headline": "演示数据，不是真实知乎账号",
+    "avatarUrl": null
+  },
+  "favlists": [
+    {
+      "favlistId": "1000000000000000001",
+      "title": "［示意］学习资料",
+      "description": "机器学习、写作和效率相关",
+      "isPublic": true,
+      "url": "https://www.zhihu.com/collection/1000000000000000001"
+    },
+    {
+      "favlistId": "1000000000000000002",
+      "title": "［示意］生活经验",
+      "description": null,
+      "isPublic": true,
+      "url": "https://www.zhihu.com/collection/1000000000000000002"
+    },
+    {
+      "favlistId": "1000000000000000003",
+      "title": "［示意］空收藏夹",
+      "description": "用来展示空状态",
+      "isPublic": false,
+      "url": "https://www.zhihu.com/collection/1000000000000000003"
+    }
+  ],
+  "items": [
+    {
+      "title": "［示意］如何在一年内系统地学会机器学习？",
+      "url": "https://www.zhihu.com/question/90000000",
+      "contentType": "answer",
+      "summary": "从线性代数、概率和优化开始，再用小项目把理论串起来……",
+      "createdAt": "2026-10-03T08:00:00Z",
+      "favTime": "2026-11-14T12:00:00Z",
+      "likeCount": 1200,
+      "commentCount": 80,
+      "favoriteCount": 900,
+      "author": {
+        "name": "示意作者甲",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000001",
+          "title": "［示意］学习资料"
+        }
+      ]
+    },
+    {
+      "title": "［示意］RAG 系统里检索质量比模型更重要",
+      "url": "https://www.zhihu.com/question/90000001",
+      "contentType": "article",
+      "summary": "检索召回率决定了上限，重排和切块策略是最便宜的提升手段……",
+      "createdAt": "2026-10-04T08:00:00Z",
+      "favTime": "2026-11-13T12:05:00Z",
+      "likeCount": 1070,
+      "commentCount": 73,
+      "favoriteCount": 810,
+      "author": {
+        "name": "示意作者乙",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000002",
+          "title": "［示意］生活经验"
+        }
+      ]
+    },
+    {
+      "title": "［示意］工作三年想转行做产品经理，现实吗？",
+      "url": "https://www.zhihu.com/question/90000002",
+      "contentType": "answer",
+      "summary": "先在现在的岗位上做需求相关的事，积累可证明的产出……",
+      "createdAt": "2026-10-05T08:00:00Z",
+      "favTime": "2026-11-12T12:10:00Z",
+      "likeCount": 940,
+      "commentCount": 66,
+      "favoriteCount": 720,
+      "author": {
+        "name": "示意作者丙",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000001",
+          "title": "［示意］学习资料"
+        }
+      ]
+    },
+    {
+      "title": "［示意］有哪些让你相见恨晚的时间管理方法？",
+      "url": "https://www.zhihu.com/question/90000003",
+      "contentType": "question",
+      "summary": null,
+      "createdAt": "2026-10-06T08:00:00Z",
+      "favTime": "2026-11-11T12:15:00Z",
+      "likeCount": 810,
+      "commentCount": 59,
+      "favoriteCount": 630,
+      "author": null,
+      "favlists": [
+        {
+          "favlistId": "1000000000000000002",
+          "title": "［示意］生活经验"
+        }
+      ]
+    },
+    {
+      "title": "［示意］五分钟看懂 Transformer 的注意力机制",
+      "url": "https://www.zhihu.com/question/90000004",
+      "contentType": "zvideo",
+      "summary": "用一个查字典的比喻讲清楚 Q、K、V 的含义……",
+      "createdAt": "2026-10-07T08:00:00Z",
+      "favTime": "2026-11-10T12:20:00Z",
+      "likeCount": 680,
+      "commentCount": 52,
+      "favoriteCount": 540,
+      "author": {
+        "name": "示意作者丁",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000001",
+          "title": "［示意］学习资料"
+        }
+      ]
+    },
+    {
+      "title": "［示意］今天把书房重新整理了一遍",
+      "url": "https://www.zhihu.com/question/90000005",
+      "contentType": "pin",
+      "summary": "把常用的东西放在伸手可及的地方……",
+      "createdAt": "2026-10-08T08:00:00Z",
+      "favTime": "2026-11-09T12:25:00Z",
+      "likeCount": 550,
+      "commentCount": 45,
+      "favoriteCount": 450,
+      "author": {
+        "name": "示意作者戊",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000002",
+          "title": "［示意］生活经验"
+        }
+      ]
+    },
+    {
+      "title": "［示意］租房时有哪些容易忽略的坑？",
+      "url": "https://www.zhihu.com/question/90000006",
+      "contentType": "answer",
+      "summary": "看房要看水压、采光和隔音，合同里写清维修责任……",
+      "createdAt": "2026-10-09T08:00:00Z",
+      "favTime": "2026-11-08T12:30:00Z",
+      "likeCount": 420,
+      "commentCount": 38,
+      "favoriteCount": 360,
+      "author": {
+        "name": "示意作者己",
+        "url": null
+      },
+      "favlists": [
+        {
+          "favlistId": "1000000000000000001",
+          "title": "［示意］学习资料"
+        }
+      ]
+    }
+  ]
+}

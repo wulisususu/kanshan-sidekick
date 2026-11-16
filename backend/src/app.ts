@@ -21,6 +21,8 @@ import { SnapshotStore } from './core/cache.js';
 import type { AppServices, LiveEngines } from './core/services.js';
 import { TaskRuntime } from './core/tasks/runtime.js';
 import type { ZhihuPort } from './core/zhihu/port.js';
+import type { FetchLike } from './core/upstream.js';
+import { oauthReady } from './core/config.js';
 import { HttpZhihuAdapter } from './core/zhihu/http.js';
 import { CachedZhihuSearch } from './core/zhihu/search.js';
 import { UnconfiguredZhihuAdapter, zhihuConfigured } from './core/zhihu/unconfigured.js';
@@ -34,10 +36,18 @@ import { createLiveBriefService, dailyBriefRoutes } from './features/daily-brief
 import { buildQuestionPack, highVoteRoutes, highVoteMigrations, PackStore } from './features/high-vote-game/index.js';
 import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.js';
 import { decisionRoutes } from './features/decision/index.js';
+import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
 
 export const MOCK_SCENARIO_HEADER = 'x-kanshan-mock-scenario';
+
+/** 日志里的请求地址：知乎授权相关路径去掉 query（授权码、一次性入口凭据）。 */
+export function scrubUrl(url: string): string {
+  const i = url.indexOf('?');
+  if (i < 0 || !url.slice(0, i).includes('/zhihu/oauth/')) return url;
+  return `${url.slice(0, i)}?[redacted]`;
+}
 
 /** V1.2 §5.3：决策证据集按查询缓存 6 小时。 */
 const DECISION_SEARCH_TTL_MS = 6 * 3600_000;
@@ -52,6 +62,8 @@ export interface BuildOptions {
   migrations?: Migration[];
   /** 日志输出流（测试用于检查日志脱敏）。 */
   logStream?: NodeJS.WritableStream;
+  /** 知乎 OAuth / 用户数据接口的 fetch（测试替身）。 */
+  zhihuAccountFetch?: FetchLike;
 }
 
 /** live 模式且配置了 Access Secret 时接入真实知乎；mock 模式绝不构造真实适配器（避免演示数据混入真实调用）。 */
@@ -73,13 +85,17 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   mock.profile(config.mockScenario); // 启动时校验默认场景名
 
   const db = openDatabase(config.databasePath);
-  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...(opts.migrations ?? [])]);
+  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...(opts.migrations ?? [])]);
 
   const app = Fastify({
     logger: {
       level: config.logLevel,
       ...(opts.logStream ? { stream: opts.logStream } : {}),
       redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'headers.authorization'], censor: '[redacted]' },
+      // 知乎授权回调的 query 里有授权码、浏览器入口里有一次性 k：这两类地址的 query 一律不进日志。
+      serializers: {
+        req: (req: { method: string; url: string; hostname?: string; ip?: string }) => ({ method: req.method, url: scrubUrl(req.url), hostname: req.hostname, remoteAddress: req.ip }),
+      },
     },
     genReqId: (req) => requestIdFrom(req.headers['x-request-id'], newRequestId),
     requestIdHeader: false,
@@ -147,8 +163,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     liveEngines,
     features: (mode) =>
       mode === 'mock'
-        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: false }
-        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: false },
+        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true }
+        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
   };
   for (const [k, v] of Object.entries(services)) app.decorate(k, v);
   app.decorateRequest('appSession', null);
@@ -202,6 +218,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     }
   });
 
+  const zhihuAccount = new ZhihuAccountService(config, db, () => clock.now(), opts.zhihuAccountFetch);
+
   // 看山报的真实服务只建一份：路由与题包调度共用同一份热榜缓存（题包选题不额外刷热榜）。
   const liveBrief = createLiveBriefService(services);
 
@@ -214,6 +232,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       await api.register(highVoteRoutes);
       await api.register(quickAskRoutes);
       await api.register(decisionRoutes);
+      await api.register(zhihuAccountRoutes, { service: zhihuAccount });
     },
     { prefix: '/api/v1' },
   );
@@ -226,6 +245,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       tasks.prune();
       services.sessions.purgeExpired();
       services.idempotency.purge();
+      zhihuAccount.live?.store.purge();
     } catch (err) {
       app.log.error({ err }, 'maintenance failed');
     }

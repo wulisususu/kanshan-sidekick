@@ -20,6 +20,12 @@ import type {
   TaskKind,
   TaskSnapshot,
   UsageData,
+  ZhihuAccountData,
+  ZhihuBindStart,
+  ZhihuFavItem,
+  ZhihuFavItemsData,
+  ZhihuFavlist,
+  ZhihuFavlistsData,
 } from '../../shared/api/types';
 import { MOCK_ANGLES, MOCK_PACK, MOCK_TOPICS } from '../../shared/mock/fixtures';
 import askSuccess from '../../../../../contracts/mock/streams/ask-success.json';
@@ -31,6 +37,7 @@ import decisionAnalysisFail from '../../../../../contracts/mock/streams/decision
 import decisionDeepen from '../../../../../contracts/mock/streams/decision-deepen.json';
 import decisionDeepenFail from '../../../../../contracts/mock/streams/decision-deepen-fail.json';
 import transport from '../../../../../contracts/mock/streams/transport.json';
+import zhihuFavorites from '../../../../../contracts/mock/fixtures/zhihu-favorites.json';
 import { resolveProfile, type MockProfile } from '../../shared/mock/scenarios';
 import { applyEvent, createTaskView, type TaskView } from '../../shared/task/model';
 import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
@@ -76,6 +83,8 @@ export class MockApiClient implements ApiClient {
   readonly mode = 'mock' as const;
   private readonly tasks = new Map<string, MockTask>();
   private seq = 0;
+  /** 演示绑定状态（与后端 Mock 一致：发起后直接待确认，不打开浏览器）。 */
+  private zhihu: { status: 'awaiting_confirm' | 'bound'; attemptId: string; at: number } | null = null;
 
   constructor(private readonly opts: MockClientOptions) {}
 
@@ -102,8 +111,70 @@ export class MockApiClient implements ApiClient {
     return this.ok({
       sessionToken: 'mock-session',
       expiresAt: iso(this.now() + 2 * 3600_000),
-      features: { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: false },
+      features: { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true },
     });
+  }
+
+  // ---------- 知乎账号（演示） ----------
+
+  private zhihuView(): ZhihuAccountData {
+    const z = this.zhihu;
+    const base = { boundAt: null, tokenExpiresAt: null, attempt: null, lastFailure: null, remoteRevoke: false };
+    if (!z) return { ...base, status: 'unbound', account: null };
+    if (z.status === 'awaiting_confirm') return { ...base, status: 'awaiting_confirm', account: zhihuFavorites.account, attempt: { attemptId: z.attemptId, expiresAt: iso(z.at + 600_000) } };
+    return { ...base, status: 'bound', account: zhihuFavorites.account, boundAt: iso(z.at) };
+  }
+
+  private zhihuGuard<T>(): ApiResult<T> | null {
+    return this.zhihu?.status === 'bound' ? null : this.fail(409, { code: 'ZHIHU_NOT_BOUND', message: '还没有绑定知乎账号', retryable: false });
+  }
+
+  async zhihuAccount(): Promise<ApiResult<ZhihuAccountData>> {
+    await this.latency(150);
+    return this.ok(this.zhihuView());
+  }
+
+  async zhihuBind(): Promise<ApiResult<ZhihuBindStart>> {
+    await this.latency(200);
+    const attemptId = `zat_mock${++this.seq}xxxxxxxx`;
+    this.zhihu = { status: 'awaiting_confirm', attemptId, at: this.now() };
+    return this.ok({ attemptId, openUrl: null, expiresAt: iso(this.now() + 600_000) });
+  }
+
+  async zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>> {
+    await this.latency(150);
+    if (this.zhihu?.status !== 'awaiting_confirm' || this.zhihu.attemptId !== attemptId) return this.fail(409, { code: 'ZHIHU_NOT_BOUND', message: '没有等待确认的绑定，请重新绑定', retryable: false });
+    this.zhihu = accept ? { ...this.zhihu, status: 'bound', at: this.now() } : null;
+    return this.ok(this.zhihuView());
+  }
+
+  async zhihuUnbind(): Promise<ApiResult<ZhihuAccountData>> {
+    this.zhihu = null;
+    return this.ok(this.zhihuView());
+  }
+
+  async zhihuFavlists(): Promise<ApiResult<ZhihuFavlistsData>> {
+    await this.latency(250);
+    return this.zhihuGuard() ?? this.ok({ items: zhihuFavorites.favlists as ZhihuFavlist[], capturedAt: iso(this.now()) });
+  }
+
+  async zhihuFavlistItems(favlistId: string, offset: string | null): Promise<ApiResult<ZhihuFavItemsData>> {
+    await this.latency(250);
+    const g = this.zhihuGuard<ZhihuFavItemsData>();
+    if (g) return g;
+    const all = (zhihuFavorites.items as ZhihuFavItem[]).filter((i) => i.favlists.some((f) => f.favlistId === favlistId));
+    const start = Number(offset ?? 0);
+    const page = all.slice(start, start + 20);
+    const end = start + 20 >= all.length;
+    return this.ok({ items: page, isEnd: end, nextOffset: end ? null : String(start + 20), total: all.length, capturedAt: iso(this.now()) });
+  }
+
+  async zhihuRecent(): Promise<ApiResult<ZhihuFavItemsData>> {
+    await this.latency(250);
+    const g = this.zhihuGuard<ZhihuFavItemsData>();
+    if (g) return g;
+    const items = [...(zhihuFavorites.items as ZhihuFavItem[])].sort((a, b) => Date.parse(b.favTime ?? '') - Date.parse(a.favTime ?? ''));
+    return this.ok({ items, isEnd: true, nextOffset: null, total: null, capturedAt: iso(this.now()) });
   }
 
   async usage(): Promise<ApiResult<UsageData>> {

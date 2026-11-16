@@ -12,6 +12,10 @@
  *       quota = 返回 30001（模拟额度耗尽 / 频率限制；真实额度不应为测试而主动耗尽）
  *       deepseekJson：决策分析的 JSON 调用。invalid = 引用不存在的证据 E99（修复后仍不合格）；balance = 402 余额不足
  *       GET /__stats 查看各接口被调用次数。
+ * 知乎 OAuth（ZHIHU_OAUTH_BASE=http://127.0.0.1:18931）：/authorize 直接 302 回 redirect_uri?authorization_code=…（与官方实测一致，不回传 state）；
+ *       /access_token、/user 按官方文档格式返回；/api/v1/user/favlists、favlist_contents、collections 需要 X-OAuth-Token，
+ *       不带时返回“［测试替身］开发者本人”的收藏，用来发现错误回退。
+ *       控制：{"oauth":"ok|deny"}（deny = 回调带 error=access_denied）、{"oauthTokens":"ok|revoked"}（revoked = 用户数据接口返回 20001）。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -22,7 +26,11 @@ const classicIds = new Map(
 );
 
 const port = Number(process.argv[2] ?? 18931);
-const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok', deepseekJson: 'ok' };
+const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok', deepseekJson: 'ok', oauth: 'ok', oauthTokens: 'ok' };
+const oauthCodes = new Set();
+const oauthTokens = new Set();
+const rand = () => Math.random().toString(36).slice(2, 12);
+const FAV_ID = '9007199254740993123'; // 超过 2^53，验证不丢精度
 const stats = {};
 const bump = (k) => (stats[k] = (stats[k] ?? 0) + 1);
 const now = () => Math.floor(Date.now() / 1000);
@@ -162,7 +170,75 @@ createServer(async (req, res) => {
     return send(res, 200, mode);
   }
   if (url.pathname === '/__stats') return send(res, 200, { stats, mode });
+
+  // ---------- 知乎 OAuth 替身 ----------
+  if (url.pathname === '/authorize') {
+    bump('oauth_authorize');
+    const redirect = url.searchParams.get('redirect_uri');
+    if (!redirect || !url.searchParams.get('app_id') || url.searchParams.get('response_type') !== 'code') return send(res, 400, { code: 400, msg: 'bad request' });
+    const target = new URL(redirect);
+    if (mode.oauth === 'deny') target.searchParams.set('error', 'access_denied');
+    else {
+      const code = `fake-code-${rand()}`;
+      oauthCodes.add(code);
+      target.searchParams.set('authorization_code', code);
+    }
+    res.writeHead(302, { location: target.toString() });
+    return res.end();
+  }
+  if (url.pathname === '/access_token' && req.method === 'POST') {
+    bump('oauth_access_token');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const f = new URLSearchParams(Buffer.concat(chunks).toString('utf8'));
+    if (!f.get('app_id') || !f.get('app_key') || f.get('grant_type') !== 'authorization_code' || !f.get('redirect_uri')) return send(res, 200, { code: 400, msg: 'bad client' });
+    const code = f.get('code');
+    if (!code || !oauthCodes.delete(code)) return send(res, 200, { code: 401, msg: 'invalid code' });
+    const token = `fake-oauth-token-${rand()}${rand()}`;
+    oauthTokens.add(token);
+    return send(res, 200, { access_token: token, token_type: 'Bearer', expires_in: 3600, code: 20000 });
+  }
+  if (url.pathname === '/user') {
+    bump('oauth_user');
+    const t = auth.replace(/^Bearer /, '');
+    if (!oauthTokens.has(t)) return send(res, 200, { code: 404, data: "User don't exist" });
+    res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+    return res.end(`{"uid":969570047710216200,"hash_id":"fake-hash","fullname":"［测试替身］知乎用户","gender":"unknown","headline":"测试替身账号","description":"","avatar_path":"https://picx.zhimg.com/fake.jpg","url":"","email":"","phone_no":"","phone":""}`);
+  }
+
   if (!auth.startsWith('Bearer ')) return send(res, 401, { Code: 20001, Message: 'auth failed' });
+
+  // ---------- 授权用户数据（收藏）替身 ----------
+  if (url.pathname.startsWith('/api/v1/user/')) {
+    bump(url.pathname.slice('/api/v1/user/'.length));
+    if (!req.headers['x-request-timestamp']) return send(res, 200, { Code: 20001, Message: 'missing timestamp' });
+    const oauth = req.headers['x-oauth-token'];
+    const raw = (s) => {
+      res.writeHead(200, { 'content-type': 'application/json; charset=utf-8' });
+      res.end(s);
+    };
+    if (!oauth) {
+      bump('user_data_without_oauth_token');
+      return ok(res, { Items: [{ UrlToken: 1, Url: 'https://www.zhihu.com/collection/1', Title: '［测试替身］开发者本人的收藏夹', Description: '', IsPublic: true }] });
+    }
+    if (!oauthTokens.has(oauth) || mode.oauthTokens === 'revoked') return send(res, 200, { Code: 20001, Message: 'oauth token invalid' });
+    const item = (i) =>
+      `{"ContentType":"answer","Url":"https://www.zhihu.com/question/100${i}/answer/200${i}","CreatedAt":${now() - 86400 * (i + 3)},"FavTime":${now() - 3600 * i},"LikeCount":${100 - i},"CommentCount":${i},"FavoriteCount":${10 + i},"Title":"［测试替身］收藏内容 ${i}","Summary":"测试替身摘要 ${i}","Favlists":[{"UrlToken":${FAV_ID},"Title":"［测试替身］收藏夹","Url":"https://www.zhihu.com/collection/${FAV_ID}"}],"Author":{"Name":"测试作者","UrlToken":"t","Url":"https://www.zhihu.com/people/t","Gender":0,"Headline":""}}`;
+    if (url.pathname === '/api/v1/user/favlists') {
+      return raw(`{"Code":0,"Message":"success","Data":{"Items":[{"UrlToken":${FAV_ID},"Url":"https://www.zhihu.com/collection/${FAV_ID}","Title":"［测试替身］收藏夹","Description":"测试替身","IsPublic":true}]}}`);
+    }
+    if (url.pathname === '/api/v1/user/favlist_contents') {
+      if (url.searchParams.get('FavlistUrlToken') !== FAV_ID) return send(res, 200, { Code: 10001, Message: 'bad favlist' });
+      const offset = Number(url.searchParams.get('Offset') ?? 0);
+      const limit = Number(url.searchParams.get('Limit') ?? 20);
+      const total = 25;
+      const ids = Array.from({ length: Math.max(0, Math.min(limit, total - offset)) }, (_, k) => offset + k + 1);
+      const end = offset + limit >= total;
+      return raw(`{"Code":0,"Message":"success","Data":{"Items":[${ids.map(item).join(',')}],"Paging":{"IsEnd":${end}${end ? '' : `,"NextOffset":"${offset + limit}"`},"Totals":${total}}}}`);
+    }
+    if (url.pathname === '/api/v1/user/collections') return raw(`{"Code":0,"Message":"success","Data":{"Items":[${[1, 2, 3].map(item).join(',')}]}}`);
+    return send(res, 200, { Code: 10001, Message: 'unknown' });
+  }
 
   if (url.pathname === '/api/v1/content/hot_list') {
     bump('hot_list');

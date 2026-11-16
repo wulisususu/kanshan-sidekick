@@ -31,6 +31,13 @@ const bridge: DesktopBridge = {
     highVotePack: (limit) => invoke(IPC.apiPack, limit),
     usage: () => invoke(IPC.apiUsage),
     plan: (req) => invoke(IPC.apiPlan, req),
+    zhihuAccount: () => invoke(IPC.apiZhihuAccount),
+    zhihuBind: () => invoke(IPC.apiZhihuBind),
+    zhihuConfirm: (attemptId, accept) => invoke(IPC.apiZhihuConfirm, attemptId, accept),
+    zhihuUnbind: () => invoke(IPC.apiZhihuUnbind),
+    zhihuFavlists: () => invoke(IPC.apiZhihuFavlists),
+    zhihuFavlistItems: (favlistId, offset) => invoke(IPC.apiZhihuFavlistItems, favlistId, offset),
+    zhihuRecent: () => invoke(IPC.apiZhihuRecent),
   },
   tasks: {
     ask: (req) => invoke(IPC.taskAsk, req),

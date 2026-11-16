@@ -164,7 +164,7 @@ backend/src/
 未完成：
 
 1. 部署：HTTPS 反向代理需关闭 SSE 缓冲；单实例部署。
-2. OAuth 与个人数据：保持关闭，原因见 [能力评估](../docs/reference/知乎账号与收藏_能力评估_2026-11-16.md)（官方回调不返 `state`、无撤销 / 刷新；项目暂无 App ID / App Key 与公网 HTTPS 回调）。
+2. 知乎账号绑定与收藏夹：代码、契约 V1.2、Mock 与测试已完成（`src/features/zhihu-account/`），**默认关闭**——缺 App ID / App Key、公网 HTTPS 回调和官方对 `state` 的确认，真实授权未做。方案与开启步骤见 [联调交接](../docs/reference/收藏夹授权联调交接_2026-11-16.md)；配置项见 `.env.example`。
 3. 桌面端重启恢复已实现（加密会话记录 + 快照续订），Windows 真机未验证；Linux 无钥匙串时按设计不保存。
 4. 决策台的可选能力：`question_answers` 扩展覆盖（可选，未接入）；语义核对由通用模型判断，不是人工审核。
 5. Windows / macOS 真机验证。

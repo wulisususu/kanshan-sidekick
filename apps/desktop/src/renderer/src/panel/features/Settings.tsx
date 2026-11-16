@@ -1,18 +1,29 @@
 /**
  * 设置与隐私（画板 14）。改动即时生效；系统级设置失败时开关回到原位并说明原因。
- * 知乎账号在授权安全方案确认前只显示“暂未开放”。
+ * 知乎账号：服务端未配置授权时显示“暂未开放”；配置齐全后可绑定（见 ZhihuAccount.tsx）。
  */
 import { useEffect, useState } from 'react';
 import type { Prefs, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
-import { Banner, Button, ConfirmDialog, PanelPage, Segmented, StateView, Switch, Tag } from '../../design-system';
+import { Banner, Button, ConfirmDialog, PanelPage, Segmented, Switch, Tag } from '../../design-system';
 import { IconChevron } from '../../design-system/icons';
 import { usePanel } from '../store';
 import type { PageProps } from '../types';
+import { ZhihuAccountPage } from './ZhihuAccount';
+import type { ZhihuAccountStatus } from '../../../../shared/api/types';
 
 type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'about';
+
+const ZHIHU_TAG: Record<ZhihuAccountStatus | 'disabled', string> = {
+  disabled: '暂未开放',
+  unbound: '未绑定',
+  pending: '等待授权',
+  awaiting_confirm: '待确认',
+  bound: '已绑定',
+  expired: '授权已过期',
+};
 
 function useSystemReducedMotion(): boolean {
   const [reduced, setReduced] = useState(() => {
@@ -67,13 +78,30 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-export function Settings({ close, toast }: PageProps) {
+export function Settings({ close, toast, navigate, intent }: PageProps) {
   const prefs = usePanel((s) => s.prefs);
   const info = usePanel((s) => s.info);
   const service = usePanel((s) => s.service);
   const setPrefs = usePanel((s) => s.setPrefs);
-  const [sub, setSub] = useState<Sub>('home');
+  const [sub, setSub] = useState<Sub>(intent.section === 'account' ? 'account' : 'home');
   const [error, setError] = useState<string | null>(null);
+  const [zhihu, setZhihu] = useState<ZhihuAccountStatus | 'disabled' | null>(null);
+
+  useEffect(() => {
+    if (intent.section === 'account') setSub('account');
+  }, [intent.nonce, intent.section]);
+
+  // 首页“知乎账号”一行的状态标签
+  useEffect(() => {
+    if (sub !== 'home') return;
+    let alive = true;
+    void bridge.api.zhihuAccount().then((r) => {
+      if (alive) setZhihu(r.ok ? r.data.status : r.error.code === 'FEATURE_DISABLED' ? 'disabled' : null);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [sub]);
 
   // 只读取系统“减少动态效果”用于提示，不覆盖它（DESIGN_SPEC 2.4 reduced）。
   const systemReduced = useSystemReducedMotion();
@@ -90,13 +118,7 @@ export function Settings({ close, toast }: PageProps) {
 
   if (sub === 'shortcuts') return <Shortcuts prefs={prefs} apply={apply} error={error} onBack={back} close={close} selectionSupported={!!info?.selectionCopySupported} />;
   if (sub === 'privacy') return <Privacy prefs={prefs} apply={apply} onBack={back} close={close} toast={toast} />;
-  if (sub === 'account') {
-    return (
-      <PanelPage title="知乎账号" onBack={back} onClose={close}>
-        <StateView action="idle" title="账号绑定暂未开放" text={<>绑定后可以消化你的知乎收藏。<br />我们在等官方确认授权的安全方案，确认后再开放。<br />不绑定也能使用全部其他功能。</>} />
-      </PanelPage>
-    );
-  }
+  if (sub === 'account') return <ZhihuAccountPage onBack={back} close={close} navigate={navigate} toast={toast} />;
   if (sub === 'about') {
     const mockOnly = info?.apiMode === 'mock' && !info.apiBase;
     return (
@@ -203,7 +225,8 @@ export function Settings({ close, toast }: PageProps) {
       ).map(([key, label]) => (
         <button key={key} type="button" className="nav-row" onClick={() => setSub(key)}>
           <span className="grow">{label}</span>
-          {key === 'account' ? <Tag>暂未开放</Tag> : <IconChevron width={14} height={14} />}
+          {key === 'account' && zhihu ? <Tag tone={zhihu === 'bound' ? 'live' : undefined}>{ZHIHU_TAG[zhihu]}</Tag> : null}
+          <IconChevron width={14} height={14} />
         </button>
       ))}
     </PanelPage>

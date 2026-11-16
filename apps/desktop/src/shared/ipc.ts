@@ -2,7 +2,7 @@
  * Main ↔ Renderer 的唯一通信契约。Preload 只按本文件暴露具名方法，
  * 不暴露 ipcRenderer 本身，也不提供任意通道调用（执行计划 F1-7）。
  */
-import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest } from './api/types';
+import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest, ZhihuAccountData, ZhihuBindStart, ZhihuFavItemsData, ZhihuFavlistsData } from './api/types';
 import type { TaskView } from './task/model';
 import type { AnimationMode, Bubble, PanelRoute, ServiceStatus } from './pet/animation';
 import type { Outfit } from './pet/outfit';
@@ -157,6 +157,15 @@ export interface DesktopBridge {
     highVotePack(limit?: number): Promise<ApiResult<GamePack>>;
     usage(): Promise<ApiResult<UsageData>>;
     plan(req: PlanRequest): Promise<ApiResult<DecisionPlan>>;
+    /** 知乎账号绑定状态（token 只在服务端）。 */
+    zhihuAccount(): Promise<ApiResult<ZhihuAccountData>>;
+    /** 发起绑定：主进程校验入口地址后用系统浏览器打开；opened=false 表示没能打开（或演示模式不需要打开）。 */
+    zhihuBind(): Promise<ApiResult<ZhihuBindStart & { opened: boolean }>>;
+    zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>>;
+    zhihuUnbind(): Promise<ApiResult<ZhihuAccountData>>;
+    zhihuFavlists(): Promise<ApiResult<ZhihuFavlistsData>>;
+    zhihuFavlistItems(favlistId: string, offset: string | null): Promise<ApiResult<ZhihuFavItemsData>>;
+    zhihuRecent(): Promise<ApiResult<ZhihuFavItemsData>>;
   };
   tasks: {
     ask(req: AskRequest): Promise<ApiResult<TaskView>>;
@@ -230,6 +239,13 @@ export const IPC = {
   apiPack: 'api:pack',
   apiUsage: 'api:usage',
   apiPlan: 'api:plan',
+  apiZhihuAccount: 'api:zhihu-account',
+  apiZhihuBind: 'api:zhihu-bind',
+  apiZhihuConfirm: 'api:zhihu-confirm',
+  apiZhihuUnbind: 'api:zhihu-unbind',
+  apiZhihuFavlists: 'api:zhihu-favlists',
+  apiZhihuFavlistItems: 'api:zhihu-favlist-items',
+  apiZhihuRecent: 'api:zhihu-recent',
   taskAsk: 'task:ask',
   taskDecide: 'task:decide',
   taskDeepen: 'task:deepen',
