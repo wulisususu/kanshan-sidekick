@@ -59,9 +59,11 @@ export class ZhihuOAuthClient {
     );
     try {
       const json = await res.json().catch(() => null);
-      const token = isObj(json) ? optStr(json.access_token) : null;
+      // 环境差异：access_token / expires_in 可能在顶层，也可能包在 data / Data 里（与活动方参考实现的三种形态保持一致）
+      const body = isObj(json) ? (isObj(json.data) ? json.data : isObj(json.Data) ? json.Data : json) : null;
+      const token = body ? optStr(body.access_token) : null;
       if (!token) throw new UpstreamError('zhihu', res.ok ? 'auth' : httpStatusKind(res.status), res.ok ? null : res.status, '换取知乎 token 失败');
-      const raw = isObj(json) ? json.expires_in : undefined;
+      const raw = body ? body.expires_in : undefined;
       const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,10}$/.test(raw) ? Number(raw) : NaN;
       // 文档：expires_in 秒（实测 3600）。缺失时按文档值 3600 处理，并限制在 1 分钟到 30 天之间。
       const expiresInSec = Number.isFinite(n) ? Math.min(30 * 86400, Math.max(60, Math.floor(n))) : 3600;
@@ -83,14 +85,16 @@ export class ZhihuOAuthClient {
       const json = await res.json().catch(() => null);
       if (!res.ok) throw new UpstreamError('zhihu', httpStatusKind(res.status), res.status, '读取知乎账号信息失败');
       // 失败示例：HTTP 200 + { code: 404, data: "User don't exist" }；成功时是用户对象本身。
-      const name = isObj(json) ? optStr(json.fullname) : null;
-      const hashId = isObj(json) ? optStr(json.hash_id) : null;
-      if (!isObj(json) || (!name && !hashId)) throw new UpstreamError('zhihu', 'invalid_response', null, '知乎账号信息缺少用户标识');
-      const avatar = optStr(json.avatar_path);
+      // 环境差异：用户对象可能在顶层、data 或 Data 里，字段有 snake_case / PascalCase 两种拼写（与活动方参考实现保持一致）。
+      const body = isObj(json) ? (isObj(json.data) ? json.data : isObj(json.Data) ? json.Data : json) : null;
+      const name = body ? (optStr(body.fullname) ?? optStr(body.Fullname) ?? optStr(body.name)) : null;
+      const hashId = body ? (optStr(body.hash_id) ?? optStr(body.HashId)) : null;
+      if (!isObj(body) || (!name && !hashId)) throw new UpstreamError('zhihu', 'invalid_response', null, '知乎账号信息缺少用户标识');
+      const avatar = optStr(body.avatar_path) ?? optStr(body.AvatarUrl) ?? optStr(body.avatar_url);
       return {
         hashId,
         name: (name ?? '知乎用户').slice(0, 100),
-        headline: optStr(json.headline)?.slice(0, 200) ?? null,
+        headline: (optStr(body.headline) ?? optStr(body.Headline))?.slice(0, 200) ?? null,
         avatarUrl: avatar && /^https:\/\/[a-z0-9.-]+\.zhimg\.com\//i.test(avatar) ? avatar : null,
       };
     } finally {

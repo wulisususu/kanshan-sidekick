@@ -39,8 +39,10 @@ function fakeZhihu() {
     'tok-A-0123456789abcdef': { user: { uid: 969570047710216200, hash_id: 'hashA', fullname: '用户 A', headline: '一句话', avatar_path: 'https://picx.zhimg.com/a.jpg' } },
     'tok-B-0123456789abcdef': { user: { uid: 1, hash_id: 'hashB', fullname: '用户 B', avatar_path: 'http://evil.example.com/b.jpg' } },
     'tok-X-0123456789abcdef': 'expired',
+    // code-N：token 与用户信息都用活动方参考实现提到的另一种包裹形态（Data 嵌套 + PascalCase 字段）
+    'tok-N-0123456789abcdef': { user: { Data: { HashId: 'hashN', Fullname: '用户 N', AvatarUrl: 'https://picx.zhimg.com/n.jpg', Headline: '嵌套环境' } } },
   };
-  const codes: Record<string, string> = { 'code-A': 'tok-A-0123456789abcdef', 'code-B': 'tok-B-0123456789abcdef', 'code-X': 'tok-X-0123456789abcdef' };
+  const codes: Record<string, string> = { 'code-A': 'tok-A-0123456789abcdef', 'code-B': 'tok-B-0123456789abcdef', 'code-X': 'tok-X-0123456789abcdef', 'code-N': 'tok-N-0123456789abcdef' };
   const json = (v: unknown, status = 200) => new Response(typeof v === 'string' ? v : JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
   /** 测试用闸门：设置后 /access_token 要等 release() 才返回，用来制造“授权还在路上”的时序。 */
   let gate: Promise<void> | null = null;
@@ -64,7 +66,9 @@ function fakeZhihu() {
       const f = new URLSearchParams(body ?? '');
       if (f.get('app_id') !== 'app123' || f.get('app_key') !== APP_KEY || f.get('grant_type') !== 'authorization_code' || f.get('redirect_uri') !== REDIRECT) return json({ code: 400, msg: 'bad client' });
       const tok = codes[f.get('code') ?? ''];
-      return tok ? json({ access_token: tok, token_type: 'Bearer', expires_in: 3600, code: 20000 }) : json({ code: 401, msg: 'invalid code' });
+      if (!tok) return json({ code: 401, msg: 'invalid code' });
+      if (f.get('code') === 'code-N') return json({ code: 20000, Data: { access_token: tok, expires_in: 1800 } });
+      return json({ access_token: tok, token_type: 'Bearer', expires_in: 3600, code: 20000 });
     }
     if (u.pathname === '/user') {
       const t = tokens[(headers.authorization ?? '').replace(/^Bearer /, '')];
@@ -200,6 +204,28 @@ describe('知乎账号绑定：授权链路', () => {
       expect(r.headers.authorization).toBe(`Bearer ${SECRET}`);
       expect(r.headers['x-request-timestamp']).toMatch(/^\d{10}$/);
     }
+  });
+
+  it('token / 用户信息换成 Data 包裹与 PascalCase 字段时同样能绑定（活动方参考实现的兼容形态）', async () => {
+    const { z } = await liveApp();
+    const s = await newSession(app!);
+    const { cookie, state } = await startInBrowser(s);
+    const done = await callback(`authorization_code=code-N&state=${state}`, cookie);
+    expect(done.statusCode).toBe(200);
+
+    const pending = await account(s);
+    expect(pending).toMatchObject({ status: 'awaiting_confirm', account: { name: '用户 N', headline: '嵌套环境', avatarUrl: 'https://picx.zhimg.com/n.jpg' } });
+    expect(JSON.stringify(pending)).not.toContain('tok-N');
+
+    const ok = await app!.inject({ method: 'POST', url: '/api/v1/zhihu/account/confirm', headers: s.auth, payload: { attemptId: pending.attempt!.attemptId, accept: true } });
+    expect(ok.statusCode, ok.body).toBe(200);
+    expect(ok.json().data).toMatchObject({ status: 'bound', account: { name: '用户 N' } });
+
+    const list = await favlists(s);
+    expect(list.statusCode, list.body).toBe(200);
+    const userCalls = z.seen.filter((r) => r.url.includes('/api/v1/user/'));
+    expect(userCalls.length).toBeGreaterThan(0);
+    for (const r of userCalls) expect(r.headers['x-oauth-token']).toBe('tok-N-0123456789abcdef');
   });
 
   it('分页按 nextOffset 原样续读；近期收藏没有分页', async () => {
