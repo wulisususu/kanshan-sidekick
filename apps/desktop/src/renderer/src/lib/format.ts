@@ -45,6 +45,8 @@ export function errorText(code: string | undefined, fallback?: string): string {
       return fallback || '内容不太对，检查一下再提交。';
     case 'ZHIHU_NOT_BOUND':
       return '还没有绑定知乎账号（或还没确认），到 设置 › 知乎账号 完成绑定。';
+    case 'ACCESS_CODE_REQUIRED':
+      return '需要体验码：到 设置 › 体验码 填写（体验码缺失、填错或已停用）。';
     case 'ZHIHU_AUTH_EXPIRED':
       return '知乎授权已过期，到 设置 › 知乎账号 重新授权。';
     default:

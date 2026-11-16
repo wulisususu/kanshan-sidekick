@@ -44,15 +44,17 @@ server {
     }
 
     # 任务事件流（SSE）：关闭缓冲，长连接。
+    # 匹配顺序：^~ 前缀（上面的授权路径）> 正则（这里）> 普通前缀（下面的 /api/）。
+    # 所以 /api/ 不能写成 ^~，否则会遮住这条正则，SSE 只有 120 秒超时。
     location ~ ^/api/v1/tasks/[^/]+/events$ {
         proxy_pass http://KANSHAN_UPSTREAM;
         proxy_buffering off;
         proxy_cache off;
         proxy_read_timeout 3600s;
-        add_header X-Accel-Buffering no;
+        add_header X-Kanshan-Proxy-Route sse always;
     }
 
-    location ^~ /api/ {
+    location /api/ {
         proxy_pass http://KANSHAN_UPSTREAM;
         proxy_read_timeout 120s;
     }

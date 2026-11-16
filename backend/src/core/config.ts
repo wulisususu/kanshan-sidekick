@@ -59,6 +59,16 @@ export interface AppConfig {
   /** 会话过期后仍可凭旧 token 续期（继承任务归属）的时长。 */
   sessionRenewGraceHours: number;
   rateLimitPerMinute: number;
+  /** POST /sessions 单独的每 IP 每分钟上限（体验码不能被反复猜）。 */
+  sessionRateLimitPerMinute: number;
+  /**
+   * 体验码访问控制（公网部署时防止陌生人领取会话、消耗共享额度）。
+   * required 默认在 NODE_ENV=production 时开启；codes 只含摘要（ACCESS_CODES="标签:sha256,…"）。
+   */
+  access: {
+    required: boolean;
+    codes: { label: string; hash: string }[];
+  };
   /** 明确可信的反向代理 IP 或 CIDR；空数组表示忽略所有代理转发头。 */
   trustedProxies: string[];
   sseKeepAliveMs: number;
@@ -95,6 +105,11 @@ export interface AppConfig {
     baseUrl: string;
     /** 用户 OAuth token 落库加密用的 32 字节密钥（base64）。 */
     tokenKey: Secret | null;
+    /**
+     * 回调不带 state 时是否接受（默认 false = 拒绝）。只有官方确认不支持 state、且负责人书面接受
+     * “回调路径 Cookie + 用户确认账号”的剩余风险后才能打开；打开时启动会给出警告。
+     */
+    allowMissingState: boolean;
   };
   /** 帮我拿主意：语义核对单次调用的超时（毫秒）。 */
   decision: {
@@ -253,6 +268,22 @@ function tokenKey(env: Env): Secret | null {
   return new Secret(v);
 }
 
+/** ACCESS_CODES="judge-1:<sha256 hex>,judge-2:<sha256 hex>"：只放摘要，不放体验码原文。 */
+function accessCodes(env: Env): { label: string; hash: string }[] {
+  const raw = env.ACCESS_CODES?.trim();
+  if (!raw) return [];
+  const out: { label: string; hash: string }[] = [];
+  const labels = new Set<string>();
+  for (const item of raw.split(',').map((x) => x.trim()).filter(Boolean)) {
+    const m = /^([A-Za-z0-9_-]{1,32}):([0-9a-f]{64})$/.exec(item);
+    if (!m) throw new ConfigError('ACCESS_CODES 格式应为 标签:sha256摘要（64 位小写十六进制），多个用逗号分隔');
+    if (labels.has(m[1]!)) throw new ConfigError(`ACCESS_CODES 里标签重复：${m[1]}`);
+    labels.add(m[1]!);
+    out.push({ label: m[1]!, hash: m[2]! });
+  }
+  return out;
+}
+
 /** 账号绑定还缺哪些配置（只返回变量名，不含值）。 */
 export function oauthMissing(c: AppConfig): string[] {
   const o = c.zhihuOAuth;
@@ -292,6 +323,11 @@ export function loadConfig(env: Env = process.env): AppConfig {
     sessionTtlMinutes: int(env, 'SESSION_TTL_MINUTES', 120, 5, 24 * 60),
     sessionRenewGraceHours: int(env, 'SESSION_RENEW_GRACE_HOURS', 24, 1, 24 * 30),
     rateLimitPerMinute: int(env, 'RATE_LIMIT_PER_MINUTE', 120, 1),
+    sessionRateLimitPerMinute: int(env, 'SESSION_RATE_LIMIT_PER_MINUTE', 20, 1),
+    access: {
+      required: bool(env, 'REQUIRE_ACCESS_CODE', nodeEnv === 'production'),
+      codes: accessCodes(env),
+    },
     trustedProxies: trustedProxies(env),
     sseKeepAliveMs: int(env, 'SSE_KEEPALIVE_MS', 15_000, 10),
     taskEventRetentionMinutes: int(env, 'TASK_EVENT_RETENTION_MINUTES', 30, 1),
@@ -325,6 +361,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
       redirectUri: redirectUri(env, nodeEnv),
       baseUrl: upstreamBase(env, 'ZHIHU_OAUTH_BASE', OFFICIAL_ZHIHU_OAUTH_BASE),
       tokenKey: tokenKey(env),
+      allowMissingState: bool(env, 'ZHIHU_OAUTH_ALLOW_MISSING_STATE', false),
     },
     decision: {
       verifyTimeoutMs: int(env, 'DECISION_VERIFY_TIMEOUT_MS', 45_000, 1_000, 120_000),
@@ -367,9 +404,13 @@ export function liveWarnings(c: AppConfig): string[] {
   }
   if (c.zhihu.baseUrl !== OFFICIAL_ZHIHU_BASE) out.push('ZHIHU_API_BASE 不是知乎开放平台官方地址：返回的数据只能用于开发联调');
   if (c.deepseek.baseUrl !== OFFICIAL_DEEPSEEK_BASE) out.push('DEEPSEEK_API_BASE 不是 DeepSeek 官方地址：只能用于开发联调');
+  if (c.access.required && c.access.codes.length === 0) out.push('已开启体验码访问控制但 ACCESS_CODES 为空：所有会话申请都会被拒绝（用 deploy/access/codes.sh add <标签> 生成）');
+  if (!c.access.required && c.env === 'production') out.push('REQUIRE_ACCESS_CODE=false：任何人都能领取会话并消耗共享额度，不适合公网部署');
   if (!c.jobs.enabled) out.push('BACKGROUND_JOBS 已关闭：高赞题包不会自动刷新，额度不会与官方校准');
   if (c.zhihuOAuth.enabled && !oauthReady(c)) out.push(`知乎账号绑定已开启但缺少配置（${oauthMissing(c).join('、')}），绑定入口保持关闭`);
   if (c.zhihuOAuth.baseUrl !== OFFICIAL_ZHIHU_OAUTH_BASE) out.push('ZHIHU_OAUTH_BASE 不是知乎官方地址：只能用于开发联调');
+  if (oauthReady(c) && c.zhihuOAuth.allowMissingState) out.push('ZHIHU_OAUTH_ALLOW_MISSING_STATE=true：回调不带 state 时只靠回调路径 Cookie 与用户确认账号关联请求，无法证明授权码属于本次授权（已知风险，需负责人接受）');
+  if (oauthReady(c) && !c.zhihuOAuth.allowMissingState) out.push('知乎账号绑定要求回调带回 state：若知乎不回传 state，所有授权都会被拒绝（这是预期的安全行为）');
   return out;
 }
 
@@ -389,6 +430,7 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
     zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
     zhihuOAuth: oauthReady(c) ? 'ready' : c.zhihuOAuth.enabled ? 'incomplete' : 'off',
+    accessCodes: c.access.required ? `required (${c.access.codes.length})` : `optional (${c.access.codes.length})`,
     quotaTimeZone: c.quota.timeZone,
     backgroundJobs: c.jobs.enabled,
   };

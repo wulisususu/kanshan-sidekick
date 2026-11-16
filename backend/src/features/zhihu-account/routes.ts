@@ -124,10 +124,11 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
       live.store.failByCookie(cookie, 'denied');
       return sendPage(reply, 400, ...PAGES.denied);
     }
-    const claim = live.store.claimAttempt(cookie, q(req, 'state', 128));
+    const claim = live.store.claimAttempt(cookie, q(req, 'state', 128), service.allowMissingState);
     if ('failed' in claim) {
-      req.log.warn({ reason: claim.failed }, 'zhihu oauth callback rejected');
-      return sendPage(reply, 400, ...PAGES.mismatch);
+      req.log.warn({ reason: claim.failed, detail: claim.detail }, 'zhihu oauth callback rejected');
+      const page = claim.detail === 'state_missing' ? PAGES.stateMissing : PAGES.mismatch;
+      return sendPage(reply, 400, page[0], page[1]);
     }
     let token: { accessToken: string; expiresInSec: number };
     try {
@@ -139,7 +140,10 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
     }
     try {
       const account = await live.oauth.profile(token.accessToken);
-      live.store.saveAuthorized(claim.ownerKey, claim.attemptId, token.accessToken, token.expiresInSec, account);
+      if (!live.store.saveAuthorized(claim.ownerKey, claim.attemptId, token.accessToken, token.expiresInSec, account)) {
+        req.log.info('zhihu oauth result discarded: attempt cancelled while exchanging');
+        return sendPage(reply, 409, ...PAGES.cancelled);
+      }
     } catch (err) {
       live.store.fail(claim.attemptId, 'profile_failed');
       req.log.warn({ kind: err instanceof UpstreamError ? err.kind : 'unknown' }, 'zhihu oauth profile failed');

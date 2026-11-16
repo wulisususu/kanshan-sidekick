@@ -93,10 +93,13 @@ export class ZhihuAccountService {
   private readonly publicApiBase: string | null;
   readonly cookiePath: string;
   readonly secureCookie: boolean;
+  /** 回调不带 state 时是否接受（默认 false；见 config.zhihuOAuth.allowMissingState）。 */
+  readonly allowMissingState: boolean;
 
   constructor(config: AppConfig, db: Db, now: () => number, fetchImpl?: FetchLike) {
     this.mock = new MockAccounts(config.contractsDir, now);
     const o = config.zhihuOAuth;
+    this.allowMissingState = o.allowMissingState;
     if (o.redirectUri) {
       const u = new URL(o.redirectUri);
       const prefix = u.pathname.slice(0, u.pathname.length - OAUTH_CALLBACK_SUFFIX.length);
@@ -114,6 +117,7 @@ export class ZhihuAccountService {
         oauth: new ZhihuOAuthClient({ baseUrl: o.baseUrl, appId: o.appId!, appKey: o.appKey!, redirectUri: o.redirectUri!, fetch: fetchImpl }),
         data: new ZhihuUserData({ baseUrl: config.zhihu.baseUrl, accessSecret: config.zhihu.accessSecret!, fetch: fetchImpl, now }),
       };
+      this.live.store.recoverInterrupted();
     } else {
       this.live = null;
     }

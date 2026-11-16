@@ -6,7 +6,9 @@
 - `ApiErrorCode` 增加 `ZHIHU_NOT_BOUND`、`ZHIHU_AUTH_EXPIRED`（均 409，不复用 401，避免客户端误以为应用会话失效而重新领取会话）。
 - `FeatureFlags.oauth`：Mock 服务为 true（示意数据，`contracts/mock/fixtures/zhihu-favorites.json`）；live 服务只有配置齐全并 `ZHIHU_OAUTH_ENABLED=true` 才为 true。
 - 收藏夹 ID（官方 Int64 `UrlToken`）与分页偏移以字符串传递，避免精度丢失。
-- 向后兼容：旧客户端不调用新路由即可；新增错误码只出现在新路由上。
+- 访问控制：`SessionRequest.accessCode?`（体验码）；新错误码 `ACCESS_CODE_REQUIRED`（403），`POST /sessions` 增加 403 响应。服务端开启体验码（生产默认）时必填；停用后其会话访问需授权接口返回 403。
+- 授权回调默认必须带回与本次尝试一致的 `state`，缺失即拒绝；只有服务端显式 `ZHIHU_OAUTH_ALLOW_MISSING_STATE=true` 才放宽。
+- 向后兼容：旧客户端不调用新路由即可；未开启体验码的服务端行为不变。
 
 ## 2026-11-16 — V1.1（参赛功能完善）
 - 决策报告语义核对：`Claim.verification?: supported | uncertain`；`DecisionReport.verification?: { status: checked | unavailable, removed, uncertain }`。核对判定不支持的观点直接删除；`verification.summary?: checked | revised | withheld | unchecked` 表示顶部摘要与核对后观点是否一致（用到被删观点时改写或不展示，见 ReportVerification）；缺失字段表示未核对（旧报告或核对未完成），前端不得显示为已核对。均为可选字段，向后兼容。

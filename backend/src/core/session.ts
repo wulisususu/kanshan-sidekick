@@ -33,7 +33,13 @@ export interface AppSession {
   appVersion: string;
   demo: boolean;
   expiresAt: number;
+  /** 领取会话时用的体验码标签；未用体验码为 null。 */
+  accessLabel: string | null;
+  /** 设备级额度的计数主体：有体验码按体验码，否则按 deviceId（只是体验辅助）。 */
+  quotaKey: string;
 }
+
+const quotaKeyOf = (accessLabel: string | null, deviceId: string) => (accessLabel ? `code:${accessLabel}` : deviceId);
 
 interface SessionRow {
   token_hash: string;
@@ -47,6 +53,7 @@ interface SessionRow {
   revoked_at: number | null;
   renewed_from: string | null;
   used_at: number | null;
+  access_label: string | null;
 }
 
 export const renewalRejected = () =>
@@ -74,7 +81,7 @@ export class SessionStore {
   /**
    * 创建会话。previousToken 为 null 时签发新归属；否则按续期规则继承归属，不满足条件抛 renewal_rejected。
    */
-  create(req: SessionRequest, demo: boolean, previousToken: string | null = null): { token: string; session: AppSession; renewed: boolean } {
+  create(req: SessionRequest, demo: boolean, previousToken: string | null = null, accessLabel: string | null = null): { token: string; session: AppSession; renewed: boolean } {
     const now = this.clock.now();
     return transaction(this.db, () => {
       let ownerKey: string | null = null;
@@ -99,13 +106,15 @@ export class SessionStore {
         appVersion: req.appVersion,
         demo,
         expiresAt: now + this.ttlMs,
+        accessLabel,
+        quotaKey: quotaKeyOf(accessLabel, req.deviceId),
       };
       this.db
         .prepare(
-          `INSERT INTO sessions (token_hash, session_id, owner_key, device_id, platform, app_version, demo, created_at, expires_at, renewed_from)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          `INSERT INTO sessions (token_hash, session_id, owner_key, device_id, platform, app_version, demo, created_at, expires_at, renewed_from, access_label)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
-        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, demo ? 1 : 0, now, session.expiresAt, renewedFrom);
+        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, demo ? 1 : 0, now, session.expiresAt, renewedFrom, accessLabel);
       return { token, session, renewed: renewedFrom !== null };
     });
   }
@@ -141,6 +150,8 @@ export class SessionStore {
       appVersion: row.app_version,
       demo: row.demo === 1,
       expiresAt: row.expires_at,
+      accessLabel: row.access_label,
+      quotaKey: quotaKeyOf(row.access_label, row.device_id),
     };
   }
 
@@ -178,3 +189,13 @@ export type FeatureKey = Exclude<keyof FeatureFlags, 'oauth'>;
 export function requireFeature(req: FastifyRequest, key: FeatureKey): void {
   if (!req.server.features(dataModeOf(req))[key]) throw new AppError('FEATURE_DISABLED');
 }
+
+/** 体验码 → 标签；没有匹配返回 null。比较的是摘要，配置里不保存体验码原文。 */
+export function accessLabelFor(code: string | undefined, codes: readonly { label: string; hash: string }[]): string | null {
+  if (!code) return null;
+  const h = sha256(code);
+  return codes.find((c) => c.hash === h)?.label ?? null;
+}
+
+export const accessRequired = () =>
+  new AppError('ACCESS_CODE_REQUIRED', { message: '需要有效的体验码（缺失、错误或已停用）' });

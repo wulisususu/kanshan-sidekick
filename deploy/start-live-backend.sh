@@ -17,6 +17,8 @@ if [ -n "$old" ]; then kill $old; for _ in $(seq 1 40); do ss -ltn | grep -q "$H
 set -a
 . "$HOME/.config/kanshan/deepseek.env"
 [ -f "$HOME/.config/kanshan/zhihu-oauth.env" ] && . "$HOME/.config/kanshan/zhihu-oauth.env"
+# 体验码摘要（公网部署必需；NODE_ENV=production 时默认要求体验码）
+[ -f "$HOME/.config/kanshan/access-codes.env" ] && . "$HOME/.config/kanshan/access-codes.env"
 set +a
 nohup python3 scripts/with-keyring-secret.py -- env \
   NODE_ENV="${KANSHAN_NODE_ENV:-production}" KANSHAN_MODE=live NODE_USE_ENV_PROXY=1 \
@@ -26,4 +28,5 @@ nohup python3 scripts/with-keyring-secret.py -- env \
 for _ in $(seq 1 40); do ss -ltn | grep -q "$HOST:$PORT " && break; sleep 0.25; done
 curl -s --noproxy '*' "http://$HOST:$PORT/api/v1/health" | head -c 120; echo
 grep -o '"zhihuOAuth":"[a-z]*"' "$LOG" | head -1 || true
+grep -o '"accessCodes":"[^"]*"' "$LOG" | head -1 || true
 grep -o '知乎账号绑定已开启但缺少配置[^"]*' "$LOG" | head -1 || true

@@ -184,7 +184,7 @@ describe('Mock 场景请求头 X-Kanshan-Mock-Scenario', () => {
   });
 
   it('生产环境忽略请求头：演示会话只能用配置的默认场景', async () => {
-    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' });
+    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true', REQUIRE_ACCESS_CODE: 'false' });
     const demo = await newSession(app, { demoMode: true });
     const switched = await usage(demo, 'service-quota-exhausted');
     expect(switched.statusCode).toBe(200);

@@ -5,6 +5,8 @@ info:
   description: |
     KANS-API-001 的机器可读接口契约。它是本团队设计的应用 API，不是知乎官方 API。
     当前接口规范状态为“契约定稿（尚未实现）”；OpenAPI 描述接口约定，不代表服务端已经上线。
+    访问控制（V1.2）：服务端开启体验码时，`POST /sessions` 必须带有效 `accessCode`；体验码被停用后，用它签发的会话访问任何需授权接口
+    都返回 403 ACCESS_CODE_REQUIRED（客户端应提示用户重新填写体验码，而不是反复重新领取会话）。
     人工规范：docs/api/刘看山_统一接口规范_V1.0.md。两份契约必须同步变更。
 
     通用约定（V1.0.1）：
@@ -75,6 +77,12 @@ paths:
           $ref: '#/components/responses/BadRequest'
         '401':
           $ref: '#/components/responses/AuthRequired'
+        '403':
+          description: 演示模式未开放（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
         '429':
           $ref: '#/components/responses/RateLimited'
         '500':
@@ -932,6 +940,7 @@ components:
         - INTERNAL_ERROR
         - ZHIHU_NOT_BOUND
         - ZHIHU_AUTH_EXPIRED
+        - ACCESS_CODE_REQUIRED
     ApiError:
       type: object
       required: [code, message, retryable]
@@ -977,6 +986,14 @@ components:
         demoMode:
           type: boolean
           default: false
+        accessCode:
+          type: string
+          minLength: 16
+          maxLength: 128
+          pattern: '^[A-Za-z0-9_-]+$'
+          description: |
+            体验码（V1.2）。服务端开启访问控制（公网部署默认开启）时必填，错误、缺失或已停用返回 403 ACCESS_CODE_REQUIRED；
+            每个体验码单独计算设备级每日额度，更换 deviceId 不会得到新额度。服务端只保存体验码的摘要。
     FeatureFlags:
       type: object
       required: [dailyBrief, highVote, quickAsk, decision, oauth]

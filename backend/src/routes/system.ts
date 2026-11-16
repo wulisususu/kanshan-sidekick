@@ -28,6 +28,6 @@ export const systemRoutes: FastifyPluginAsync = async (app) => {
       const usage = app.mock.usage(profile.service === 'quota-exhausted' ? 'quota-exhausted' : 'normal');
       return sendOk(req, reply, usage, 'mock');
     }
-    return sendOk(req, reply, app.quota.usage(session.deviceId), 'live');
+    return sendOk(req, reply, app.quota.usage(session.quotaKey), 'live');
   });
 };

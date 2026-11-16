@@ -34,6 +34,8 @@ export type ApiErrorCode =
   | 'ZHIHU_NOT_BOUND'
   /** 知乎授权已过期或被拒，需要重新授权（契约 V1.2）。 */
   | 'ZHIHU_AUTH_EXPIRED'
+  /** 需要有效体验码（缺失、错误或已停用；契约 V1.2）。 */
+  | 'ACCESS_CODE_REQUIRED'
   /** 仅客户端：请求未到达服务器（离线、DNS、连接被拒）。 */
   | 'NETWORK_ERROR';
 
@@ -60,6 +62,8 @@ export interface SessionRequest {
   appVersion: string;
   platform: Platform;
   demoMode: boolean;
+  /** 体验码（服务端开启访问控制时必填）。 */
+  accessCode?: string;
 }
 
 export interface FeatureFlags {

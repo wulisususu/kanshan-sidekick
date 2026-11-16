@@ -63,7 +63,7 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
       const snap = app.tasks.create<AskTaskInput>({
         kind: 'ask',
         ownerKey: session.ownerKey,
-        deviceId: session.deviceId,
+        deviceId: session.quotaKey,
         dataMode: mode,
         input,
         conversationId,

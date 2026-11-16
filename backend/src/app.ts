@@ -16,7 +16,7 @@ import { loadMockData } from './core/mock.js';
 import { MockTransport } from './core/mock-transport.js';
 import { modelConfigured, UnconfiguredModel, type ModelPort } from './core/model/port.js';
 import { QuotaManager } from './core/quota.js';
-import { SessionStore, bearerToken, dataModeOf } from './core/session.js';
+import { SessionStore, accessRequired, bearerToken, dataModeOf } from './core/session.js';
 import { SnapshotStore } from './core/cache.js';
 import type { AppServices, LiveEngines } from './core/services.js';
 import { TaskRuntime } from './core/tasks/runtime.js';
@@ -204,6 +204,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       const token = bearerToken(req);
       const session = token ? services.sessions.verify(token) : null;
       if (!session) throw new AppError('AUTH_REQUIRED');
+      // 体验码停用后立即生效：用它领取的会话不能再访问任何需授权接口
+      if (config.access.required && !(session.accessLabel && config.access.codes.some((c) => c.label === session.accessLabel))) throw accessRequired();
       req.appSession = session;
     }
     if (dataModeOf(req) === 'mock') {

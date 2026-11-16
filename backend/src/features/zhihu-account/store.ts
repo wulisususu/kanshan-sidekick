@@ -4,8 +4,13 @@
  * 一次绑定尝试的生命周期：
  *   created（发起，桌面端拿到一次性浏览器入口 k）
  *   → opened（浏览器打开入口：作废 k，下发关联 Cookie，记录 state 摘要）
- *   → completed / failed（回调：原子地从 opened 改为 completed，同一 Cookie 只能成功一次）
- * 发起新尝试会把同一归属下未完成的旧尝试标为 cancelled。
+ *   → exchanging（回调关联成功：原子地从 opened 改过来，同一 Cookie 只能成功一次；正在换 token / 读账号）
+ *   → completed（保存结果时仍是 exchanging 才写入绑定）/ failed / cancelled
+ * 发起新尝试、解除绑定会把同一归属下未结束的尝试（含 exchanging）标为 cancelled；
+ * 晚到的授权结果发现尝试已不是 exchanging 就丢弃，不会把 token 写回、也不会覆盖后来确认的账号。
+ *
+ * 请求关联默认要求回调带回与本次尝试一致的 state（协议级校验）；知乎实测不回传 state，
+ * 只有运维显式设置 ZHIHU_OAUTH_ALLOW_MISSING_STATE=true（接受风险）时才退回“Cookie + 用户确认账号”。
  *
  * 绑定记录：awaiting_confirm（回调成功，等用户在客户端确认账号）→ bound；token 到期或被知乎拒绝 → expired（删掉 token）。
  */
@@ -28,13 +33,15 @@ export interface StoredAccount {
   avatarUrl: string | null;
 }
 
+const OPEN_STATUSES = "('created', 'opened', 'exchanging')";
+
 interface AttemptRow {
   attempt_id: string;
   owner_key: string;
   browser_key_hash: string;
   cookie_hash: string | null;
   state_hash: string | null;
-  status: 'created' | 'opened' | 'completed' | 'failed' | 'cancelled';
+  status: 'created' | 'opened' | 'exchanging' | 'completed' | 'failed' | 'cancelled';
   fail_reason: FailReason | null;
   created_at: number;
   expires_at: number;
@@ -75,7 +82,7 @@ export class AccountStore {
     const now = this.now();
     return transaction(this.db, () => {
       this.db
-        .prepare("UPDATE zhihu_oauth_attempts SET status = 'cancelled', finished_at = ? WHERE owner_key = ? AND status IN ('created', 'opened')")
+        .prepare(`UPDATE zhihu_oauth_attempts SET status = 'cancelled', finished_at = ? WHERE owner_key = ? AND status IN ${OPEN_STATUSES}`)
         .run(now, ownerKey);
       const attemptId = newId('zat');
       const browserKey = newToken();
@@ -104,33 +111,49 @@ export class AccountStore {
   }
 
   /**
-   * 回调关联：按 Cookie 找到 opened 且未过期的尝试，原子地改为 completed（重放、并发回调只有一个能成功）。
-   * 回调带了 state 时必须与这次尝试一致。返回 null 表示无法关联（Cookie 缺失 / 不对 / 已用过 / 过期 / state 不符）。
+   * 回调关联：按 Cookie 找到 opened 且未过期的尝试，原子地改为 exchanging（重放、并发回调只有一个能成功）。
+   * state：回调带了就必须与这次尝试一致；没带时只有 allowMissingState=true 才接受（默认拒绝）。
    */
-  claimAttempt(cookie: string | null, state: string | null): { attemptId: string; ownerKey: string } | { failed: FailReason; attemptId: string | null } {
+  claimAttempt(
+    cookie: string | null,
+    state: string | null,
+    allowMissingState = false,
+  ): { attemptId: string; ownerKey: string } | { failed: FailReason; detail: 'no_cookie' | 'unknown' | 'expired' | 'state_missing' | 'state_mismatch'; attemptId: string | null } {
     const now = this.now();
-    if (!cookie) return { failed: 'mismatch', attemptId: null };
+    if (!cookie) return { failed: 'mismatch', detail: 'no_cookie', attemptId: null };
     return transaction(this.db, () => {
       const row = this.db.prepare('SELECT * FROM zhihu_oauth_attempts WHERE cookie_hash = ?').get(sha256(cookie)) as AttemptRow | undefined;
-      if (!row || row.status !== 'opened') return { failed: 'mismatch' as const, attemptId: null };
+      if (!row || row.status !== 'opened') return { failed: 'mismatch' as const, detail: 'unknown' as const, attemptId: null };
       if (row.expires_at <= now) {
         this.fail(row.attempt_id, 'expired');
-        return { failed: 'expired' as const, attemptId: row.attempt_id };
+        return { failed: 'expired' as const, detail: 'expired' as const, attemptId: row.attempt_id };
+      }
+      if (state === null && !allowMissingState) {
+        this.fail(row.attempt_id, 'mismatch');
+        return { failed: 'mismatch' as const, detail: 'state_missing' as const, attemptId: row.attempt_id };
       }
       if (state !== null && sha256(state) !== row.state_hash) {
         this.fail(row.attempt_id, 'mismatch');
-        return { failed: 'mismatch' as const, attemptId: row.attempt_id };
+        return { failed: 'mismatch' as const, detail: 'state_mismatch' as const, attemptId: row.attempt_id };
       }
-      this.db.prepare("UPDATE zhihu_oauth_attempts SET status = 'completed', finished_at = ? WHERE attempt_id = ? AND status = 'opened'").run(now, row.attempt_id);
+      this.db.prepare("UPDATE zhihu_oauth_attempts SET status = 'exchanging' WHERE attempt_id = ? AND status = 'opened'").run(row.attempt_id);
       return { attemptId: row.attempt_id, ownerKey: row.owner_key };
     });
   }
 
   /** 记录尝试失败（用户取消、换 token 失败等）。 */
   fail(attemptId: string, reason: FailReason): void {
+    // 已被取消（解绑 / 新尝试）的不改成失败：用户看到的应是取消后的状态
     this.db
-      .prepare("UPDATE zhihu_oauth_attempts SET status = 'failed', fail_reason = ?, finished_at = ? WHERE attempt_id = ?")
+      .prepare("UPDATE zhihu_oauth_attempts SET status = 'failed', fail_reason = ?, finished_at = ? WHERE attempt_id = ? AND status IN ('opened', 'exchanging')")
       .run(reason, this.now(), attemptId);
+  }
+
+  /** 进程在换 token 中途退出时留下的 exchanging：启动时标为失败，避免一直显示“等待授权”。 */
+  recoverInterrupted(): number {
+    return Number(
+      this.db.prepare("UPDATE zhihu_oauth_attempts SET status = 'failed', fail_reason = 'exchange_failed', finished_at = ? WHERE status = 'exchanging'").run(this.now()).changes,
+    );
   }
 
   /** 按 Cookie 把还在进行的尝试标为失败（用户在知乎取消授权时，回调没有授权码）。 */
@@ -141,17 +164,27 @@ export class AccountStore {
       .run(reason, this.now(), sha256(cookie));
   }
 
-  /** 回调成功：保存（替换）该归属的绑定，状态为待确认。 */
-  saveAuthorized(ownerKey: string, attemptId: string, token: string, expiresInSec: number, account: StoredAccount): void {
+  /**
+   * 回调成功：只有这次尝试仍是 exchanging（期间没有解绑、没有发起新尝试）才保存（替换）该归属的绑定，状态为待确认。
+   * 返回 false 表示结果已作废，调用方丢弃 token。
+   */
+  saveAuthorized(ownerKey: string, attemptId: string, token: string, expiresInSec: number, account: StoredAccount): boolean {
     const now = this.now();
-    this.db
-      .prepare(
-        `INSERT INTO zhihu_bindings (owner_key, status, attempt_id, token_enc, token_expires_at, account_json, created_at, confirmed_at, updated_at)
-         VALUES (?, 'awaiting_confirm', ?, ?, ?, ?, ?, NULL, ?)
-         ON CONFLICT(owner_key) DO UPDATE SET status = 'awaiting_confirm', attempt_id = excluded.attempt_id, token_enc = excluded.token_enc,
-           token_expires_at = excluded.token_expires_at, account_json = excluded.account_json, created_at = excluded.created_at, confirmed_at = NULL, updated_at = excluded.updated_at`,
-      )
-      .run(ownerKey, attemptId, this.cipher.encrypt(token, ownerKey), now + expiresInSec * 1000, JSON.stringify(account), now, now);
+    return transaction(this.db, () => {
+      const claimed = this.db
+        .prepare("UPDATE zhihu_oauth_attempts SET status = 'completed', finished_at = ? WHERE attempt_id = ? AND owner_key = ? AND status = 'exchanging'")
+        .run(now, attemptId, ownerKey).changes;
+      if (Number(claimed) !== 1) return false;
+      this.db
+        .prepare(
+          `INSERT INTO zhihu_bindings (owner_key, status, attempt_id, token_enc, token_expires_at, account_json, created_at, confirmed_at, updated_at)
+           VALUES (?, 'awaiting_confirm', ?, ?, ?, ?, ?, NULL, ?)
+           ON CONFLICT(owner_key) DO UPDATE SET status = 'awaiting_confirm', attempt_id = excluded.attempt_id, token_enc = excluded.token_enc,
+             token_expires_at = excluded.token_expires_at, account_json = excluded.account_json, created_at = excluded.created_at, confirmed_at = NULL, updated_at = excluded.updated_at`,
+        )
+        .run(ownerKey, attemptId, this.cipher.encrypt(token, ownerKey), now + expiresInSec * 1000, JSON.stringify(account), now, now);
+      return true;
+    });
   }
 
   /** 用户确认 / 拒绝。只对本归属、待确认、attemptId 一致的绑定生效。 */
@@ -173,7 +206,7 @@ export class AccountStore {
     transaction(this.db, () => {
       this.db.prepare('DELETE FROM zhihu_bindings WHERE owner_key = ?').run(ownerKey);
       this.db
-        .prepare("UPDATE zhihu_oauth_attempts SET status = 'cancelled', finished_at = ? WHERE owner_key = ? AND status IN ('created', 'opened')")
+        .prepare(`UPDATE zhihu_oauth_attempts SET status = 'cancelled', finished_at = ? WHERE owner_key = ? AND status IN ${OPEN_STATUSES}`)
         .run(now, ownerKey);
     });
   }
@@ -219,7 +252,7 @@ export class AccountStore {
     const latest = this.db
       .prepare('SELECT * FROM zhihu_oauth_attempts WHERE owner_key = ? ORDER BY created_at DESC, rowid DESC LIMIT 1')
       .get(ownerKey) as AttemptRow | undefined;
-    const active = latest && (latest.status === 'created' || latest.status === 'opened') && latest.expires_at > now ? latest : null;
+    const active = latest && (latest.status === 'exchanging' || ((latest.status === 'created' || latest.status === 'opened') && latest.expires_at > now)) ? latest : null;
     const failedAt = latest?.status === 'failed' ? latest.finished_at ?? latest.created_at : latest && active === null && (latest.status === 'created' || latest.status === 'opened') ? latest.expires_at : null;
     const failReason: FailReason | null = latest?.status === 'failed' ? latest.fail_reason ?? 'mismatch' : failedAt !== null ? 'expired' : null;
     const lastFailure = failReason && failedAt !== null && (!row || failedAt > row.updated_at) ? { reason: failReason, at: failedAt } : null;

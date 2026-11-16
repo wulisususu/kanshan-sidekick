@@ -143,4 +143,9 @@ export const coreMigrations: Migration[] = [
       );
     `,
   },
+  {
+    // 体验码标签：会话用哪个体验码领取（不存体验码本身）。停用体验码后其会话立即失效；设备级额度按体验码计算。
+    id: 'core-002-session-access-label',
+    sql: 'ALTER TABLE sessions ADD COLUMN access_label TEXT;',
+  },
 ];

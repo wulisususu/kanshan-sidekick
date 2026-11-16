@@ -42,7 +42,20 @@ function fakeZhihu() {
   };
   const codes: Record<string, string> = { 'code-A': 'tok-A-0123456789abcdef', 'code-B': 'tok-B-0123456789abcdef', 'code-X': 'tok-X-0123456789abcdef' };
   const json = (v: unknown, status = 200) => new Response(typeof v === 'string' ? v : JSON.stringify(v), { status, headers: { 'content-type': 'application/json' } });
+  /** 测试用闸门：设置后 /access_token 要等 release() 才返回，用来制造“授权还在路上”的时序。 */
+  let gate: Promise<void> | null = null;
+  let gatedCode: string | null = null;
+  let release: () => void = () => undefined;
+  /** code 为空时挡住所有换 token 请求，否则只挡这个授权码。 */
+  const hold = (code: string | null = null) => {
+    gatedCode = code;
+    gate = new Promise((r) => (release = () => { gate = null; r(); }));
+  };
   const fetch = async (input: string, init?: RequestInit): Promise<Response> => {
+    if (gate && input.endsWith('/access_token')) {
+      const code = new URLSearchParams(typeof init?.body === 'string' ? init.body : '').get('code');
+      if (gatedCode === null || code === gatedCode) await gate;
+    }
     const headers = Object.fromEntries(Object.entries((init?.headers as Record<string, string>) ?? {}).map(([k, v]) => [k.toLowerCase(), v]));
     const body = typeof init?.body === 'string' ? init.body : null;
     seen.push({ url: input, method: init?.method ?? 'GET', headers, body });
@@ -84,7 +97,7 @@ function fakeZhihu() {
   const revoke = (token: string) => {
     tokens[token] = 'expired';
   };
-  return { fetch, seen, revoke };
+  return { fetch, seen, revoke, hold, release: () => release() };
 }
 
 let app: FastifyInstance | undefined;
@@ -143,14 +156,14 @@ describe('知乎账号绑定：授权链路', () => {
     const s = await newSession(app!);
     expect((await account(s)).status).toBe('unbound');
 
-    const { cookie, attemptId, openUrl } = await startInBrowser(s);
+    const { cookie, attemptId, openUrl, state } = await startInBrowser(s);
     // 入口只能打开一次
     const again = await app!.inject({ method: 'GET', url: local(openUrl) });
     expect(again.statusCode).toBe(400);
     expect(again.headers['content-type']).toContain('text/html');
     expect((await account(s)).status).toBe('pending');
 
-    const done = await callback('authorization_code=code-A', cookie);
+    const done = await callback(`authorization_code=code-A&state=${state}`, cookie);
     expect(done.statusCode).toBe(200);
     expect(done.body).toContain('授权完成');
     expect(done.body).not.toContain('code-A');
@@ -230,8 +243,8 @@ describe('知乎账号绑定：授权链路', () => {
   it('A 的入口被 B 的浏览器打开（链接泄露）：授权得到的是 B 的账号，A 在确认时能看出来并拒绝', async () => {
     await liveApp();
     const a = await newSession(app!);
-    const { cookie, attemptId } = await startInBrowser(a);
-    await callback('authorization_code=code-B', cookie);
+    const { cookie, attemptId, state } = await startInBrowser(a);
+    await callback(`authorization_code=code-B&state=${state}`, cookie);
     const v = await account(a);
     expect(v).toMatchObject({ status: 'awaiting_confirm', account: { name: '用户 B', avatarUrl: null } });
     const no = await app!.inject({ method: 'POST', url: '/api/v1/zhihu/account/confirm', headers: a.auth, payload: { attemptId, accept: false } });
@@ -256,7 +269,7 @@ describe('知乎账号绑定：授权链路', () => {
     // 知乎若开始回传 state，必须一致才接受
     const good = await callback(`authorization_code=code-A&state=${second.state}`, second.cookie);
     expect(good.statusCode).toBe(200);
-    const replay = await callback('authorization_code=code-B', second.cookie);
+    const replay = await callback(`authorization_code=code-B&state=${second.state}`, second.cookie);
     expect(replay.statusCode).toBe(400);
     expect(await account(s)).toMatchObject({ status: 'awaiting_confirm', account: { name: '用户 A' } });
   });
@@ -265,17 +278,17 @@ describe('知乎账号绑定：授权链路', () => {
     await liveApp();
     const s = await newSession(app!);
     let t = await startInBrowser(s);
-    const denied = await callback('error=access_denied', t.cookie);
+    const denied = await callback(`error=access_denied&state=${t.state}`, t.cookie);
     expect(denied.body).toContain('没有完成授权');
     expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'denied' } });
 
     t = await startInBrowser(s);
-    const bad = await callback('authorization_code=nope', t.cookie);
+    const bad = await callback(`authorization_code=nope&state=${t.state}`, t.cookie);
     expect(bad.statusCode).toBe(502);
     expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'exchange_failed' } });
 
     t = await startInBrowser(s);
-    await callback('authorization_code=code-X', t.cookie); // token 能换到，但 /user 返回 404 业务错误
+    await callback(`authorization_code=code-X&state=${t.state}`, t.cookie); // token 能换到，但 /user 返回 404 业务错误
     expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'profile_failed' } });
   });
 
@@ -290,7 +303,7 @@ describe('知乎账号绑定：授权链路', () => {
     expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'expired' } });
 
     const t = await startInBrowser(s);
-    await callback('authorization_code=code-A', t.cookie);
+    await callback(`authorization_code=code-A&state=${t.state}`, t.cookie);
     c.advance(30 * 60_000 + 1);
     expect((await account(s)).status).toBe('unbound');
   });
@@ -364,12 +377,86 @@ describe('知乎账号绑定：授权链路', () => {
     const s = await newSession(app!);
     const t = await startInBrowser(s);
     await callback(`authorization_code=code-A&state=${t.state}`, t.cookie);
-    await callback('authorization_code=code-B', t.cookie); // 被拒的重放也会记 warn
+    await callback(`authorization_code=code-B&state=${t.state}`, t.cookie); // 被拒的重放也会记 warn
     const all = logs.join('\n');
     expect(all).toContain('/zhihu/oauth/callback?[redacted]');
     for (const bad of ['code-A', 'code-B', t.cookie.split('=')[1]!, t.state, new URL(t.openUrl).searchParams.get('k')!, 'tok-A', APP_KEY, SECRET]) {
       expect(all).not.toContain(bad);
     }
+  });
+
+  it('回调没带 state 默认拒绝（协议级校验），尝试标为失败、不换 token', async () => {
+    const { z } = await liveApp();
+    const s = await newSession(app!);
+    const t = await startInBrowser(s);
+    const r = await callback('authorization_code=code-A', t.cookie);
+    expect(r.statusCode).toBe(400);
+    expect(r.body).toContain('没有带回校验参数');
+    expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'mismatch' } });
+    expect(z.seen.some((x) => x.url.endsWith('/access_token'))).toBe(false);
+  });
+
+  it('只有显式 ZHIHU_OAUTH_ALLOW_MISSING_STATE=true 才接受不带 state 的回调（仍要 Cookie 与用户确认）', async () => {
+    await liveApp({ ZHIHU_OAUTH_ALLOW_MISSING_STATE: 'true' });
+    const s = await newSession(app!);
+    const t = await startInBrowser(s);
+    expect((await callback('authorization_code=code-A')).statusCode).toBe(400);
+    const r = await callback('authorization_code=code-A', t.cookie);
+    expect(r.statusCode).toBe(200);
+    expect((await account(s)).status).toBe('awaiting_confirm');
+    // 带了 state 就必须一致
+    const t2 = await startInBrowser(s);
+    expect((await callback(`authorization_code=code-A&state=${'y'.repeat(43)}`, t2.cookie)).statusCode).toBe(400);
+  });
+
+  it('换 token 途中解除绑定：晚到的结果被丢弃，不会把 token 写回', async () => {
+    const { z } = await liveApp();
+    const s = await newSession(app!);
+    const t = await startInBrowser(s);
+    z.hold();
+    const pending = callback(`authorization_code=code-A&state=${t.state}`, t.cookie);
+    await new Promise((r) => setTimeout(r, 20));
+    expect((await account(s)).status).toBe('pending');
+    const del = await app!.inject({ method: 'DELETE', url: '/api/v1/zhihu/account', headers: s.auth });
+    expect(del.json().data.status).toBe('unbound');
+    z.release();
+    const late = await pending;
+    expect(late.statusCode).toBe(409);
+    expect(late.body).toContain('这次绑定已取消');
+    expect((await account(s)).status).toBe('unbound');
+    expect((app!.db.prepare('SELECT COUNT(*) AS n FROM zhihu_bindings').get() as { n: number }).n).toBe(0);
+  });
+
+  it('旧尝试晚到：在新账号确认之后才返回，也不会覆盖它', async () => {
+    const { z } = await liveApp();
+    const s = await newSession(app!);
+    const old = await startInBrowser(s);
+    z.hold('code-B'); // 只挡住旧尝试的换 token
+    const pending = callback(`authorization_code=code-B&state=${old.state}`, old.cookie);
+    await new Promise((r) => setTimeout(r, 20));
+    const fresh = await startInBrowser(s);
+    const cb = await callback(`authorization_code=code-A&state=${fresh.state}`, fresh.cookie);
+    expect(cb.statusCode).toBe(200);
+    await app!.inject({ method: 'POST', url: '/api/v1/zhihu/account/confirm', headers: s.auth, payload: { attemptId: fresh.attemptId, accept: true } });
+    expect(await account(s)).toMatchObject({ status: 'bound', account: { name: '用户 A' } });
+    z.release(); // 旧尝试此时才拿到 token
+    const late = await pending;
+    expect(late.statusCode).toBe(409);
+    expect(await account(s)).toMatchObject({ status: 'bound', account: { name: '用户 A' } });
+  });
+
+  it('换 token 中途服务重启：遗留的尝试标为失败，不会一直显示等待授权', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-zoa-'));
+    const env = { DATABASE_PATH: join(dir, 'db.sqlite') };
+    await liveApp(env);
+    const s = await newSession(app!);
+    const t = await startInBrowser(s);
+    app!.db.prepare("UPDATE zhihu_oauth_attempts SET status = 'exchanging' WHERE attempt_id = ?").run(t.attemptId);
+    expect((await account(s)).status).toBe('pending');
+    await app!.close();
+    app = undefined;
+    await liveApp(env);
+    expect(await account(s)).toMatchObject({ status: 'unbound', lastFailure: { reason: 'exchange_failed' } });
   });
 
   it('scrubUrl 只处理授权路径', () => {
@@ -380,7 +467,7 @@ describe('知乎账号绑定：授权链路', () => {
 
 async function bindAndConfirm(s: TestSession, code: string) {
   const t = await startInBrowser(s);
-  const cb = await callback(`authorization_code=${code}`, t.cookie);
+  const cb = await callback(`authorization_code=${code}&state=${t.state}`, t.cookie);
   expect(cb.statusCode, cb.body).toBe(200);
   const ok = await app!.inject({ method: 'POST', url: '/api/v1/zhihu/account/confirm', headers: s.auth, payload: { attemptId: t.attemptId, accept: true } });
   expect(ok.json().data.status).toBe('bound');

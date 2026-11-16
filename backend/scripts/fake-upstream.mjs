@@ -15,7 +15,8 @@
  * 知乎 OAuth（ZHIHU_OAUTH_BASE=http://127.0.0.1:18931）：/authorize 直接 302 回 redirect_uri?authorization_code=…（与官方实测一致，不回传 state）；
  *       /access_token、/user 按官方文档格式返回；/api/v1/user/favlists、favlist_contents、collections 需要 X-OAuth-Token，
  *       不带时返回“［测试替身］开发者本人”的收藏，用来发现错误回退。
- *       控制：{"oauth":"ok|deny"}（deny = 回调带 error=access_denied）、{"oauthTokens":"ok|revoked"}（revoked = 用户数据接口返回 20001）。
+ *       控制：{"oauth":"ok|deny"}（deny = 回调带 error=access_denied）、{"oauthTokens":"ok|revoked"}（revoked = 用户数据接口返回 20001）、
+ *       {"oauthEchoState":true|false}（默认 false，与知乎实测一致；true = 模拟知乎支持并回传 state）。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
@@ -26,7 +27,7 @@ const classicIds = new Map(
 );
 
 const port = Number(process.argv[2] ?? 18931);
-const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok', deepseekJson: 'ok', oauth: 'ok', oauthTokens: 'ok' };
+const mode = { zhihuDirect: 'ok', search: 'ok', hot: 'ok', deepseekJson: 'ok', oauth: 'ok', oauthTokens: 'ok', oauthEchoState: false };
 const oauthCodes = new Set();
 const oauthTokens = new Set();
 const rand = () => Math.random().toString(36).slice(2, 12);
@@ -177,6 +178,7 @@ createServer(async (req, res) => {
     const redirect = url.searchParams.get('redirect_uri');
     if (!redirect || !url.searchParams.get('app_id') || url.searchParams.get('response_type') !== 'code') return send(res, 400, { code: 400, msg: 'bad request' });
     const target = new URL(redirect);
+    if (mode.oauthEchoState && url.searchParams.get('state')) target.searchParams.set('state', url.searchParams.get('state'));
     if (mode.oauth === 'deny') target.searchParams.set('error', 'access_denied');
     else {
       const code = `fake-code-${rand()}`;

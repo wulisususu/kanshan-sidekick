@@ -7,7 +7,7 @@
  * 上游是 scripts/fake-upstream.mjs（测试替身）时，可以通过 E2E_UPSTREAM 切换故障场景；
  * 连接真实知乎时不设 E2E_UPSTREAM，脚本只跑正常路径，以免为了构造故障浪费真实额度。
  *
- * 用法：E2E_BASE=http://127.0.0.1:8788 [E2E_UPSTREAM=http://127.0.0.1:18931] npx tsx scripts/e2e-desktop-client.ts
+ * 用法：E2E_BASE=http://127.0.0.1:8788 [E2E_UPSTREAM=http://127.0.0.1:18931] [E2E_ACCESS_CODE=<体验码>] npx tsx scripts/e2e-desktop-client.ts
  */
 import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
@@ -36,10 +36,11 @@ async function control(body: object): Promise<void> {
   await fetch(`${upstream}/__control`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
 }
 
+const accessCode = process.env.E2E_ACCESS_CODE || undefined;
 const client = new HttpApiClient({
   baseUrl: base,
   fetch: (input, init) => fetch(input, init),
-  sessionRequest: () => ({ deviceId, appVersion: '0.1.0', platform: 'linux', demoMode: false }),
+  sessionRequest: () => ({ deviceId, appVersion: '0.1.0', platform: 'linux', demoMode: false, ...(accessCode ? { accessCode } : {}) }),
 });
 let deviceId = randomUUID();
 
@@ -110,6 +111,11 @@ function citesOnlyEvidence(snap: { evidence: { evidenceId: string }[]; report: R
 }
 
 async function main(): Promise<void> {
+  if (accessCode) {
+    const anon = await fetch(`${base}/api/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: randomUUID(), appVersion: '0.1.0', platform: 'linux' }) });
+    const wrong = await fetch(`${base}/api/v1/sessions`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ deviceId: randomUUID(), appVersion: '0.1.0', platform: 'linux', accessCode: 'ks_wrong_code_000000000000000000' }) });
+    check('访问控制：没有 / 错误的体验码领不到会话（403 ACCESS_CODE_REQUIRED）', anon.status === 403 && wrong.status === 403 && ((await anon.json()) as { error: { code: string } }).error.code === 'ACCESS_CODE_REQUIRED');
+  }
   const health = await fetch(`${base}/api/v1/health`).then((r) => r.json() as Promise<{ data: { status: string } }>);
   check('health 可访问', valid('HealthData', health.data), health.data.status);
 
@@ -180,7 +186,7 @@ async function main(): Promise<void> {
 
     await control({ zhihuDirect: 'ok', search: 'error' });
     deviceId = randomUUID(); // 新设备，避免熔断和设备额度影响
-    const fresh = new HttpApiClient({ baseUrl: base, fetch: (i, n) => fetch(i, n), sessionRequest: () => ({ deviceId, appVersion: '0.1.0', platform: 'linux', demoMode: false }) });
+    const fresh = new HttpApiClient({ baseUrl: base, fetch: (i, n) => fetch(i, n), sessionRequest: () => ({ deviceId, appVersion: '0.1.0', platform: 'linux', demoMode: false, ...(accessCode ? { accessCode } : {}) }) });
     const created = await fresh.ask({ question: '搜索挂了会怎样呢？', conversationId: null, sourceContext: 'panel' });
     let snap = null;
     for (let i = 0; i < 50 && created.ok; i++) {
@@ -291,6 +297,18 @@ async function main(): Promise<void> {
     console.log(`SKIP  E 知乎账号：${upstream ? '后端未开启 OAuth（FEATURE_DISABLED）' : '连接真实知乎时不自动授权'}`);
   } else {
     check('E 初始未绑定，符合契约', acc0.ok && acc0.data.status === 'unbound' && valid('ZhihuAccountData', acc0.data));
+    // 知乎实测不回传 state：默认必须拒绝
+    await control({ oauthEchoState: false });
+    const b0 = await client.zhihuBind();
+    if (b0.ok && b0.data.openUrl) {
+      const r1 = await fetch(b0.data.openUrl, { redirect: 'manual' });
+      const ck = (r1.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+      const r2 = await fetch(r1.headers.get('location') ?? '', { redirect: 'manual' });
+      const rej = await fetch(r2.headers.get('location') ?? '', { headers: { cookie: ck } });
+      const after = await client.zhihuAccount();
+      check('E 回调不带 state 默认拒绝（协议级校验）', rej.status === 400 && (await rej.text()).includes('没有带回校验参数') && after.ok && after.data.status === 'unbound' && after.data.lastFailure?.reason === 'mismatch');
+    }
+    await control({ oauthEchoState: true });
     const bind = await client.zhihuBind();
     check('E 发起绑定 → 浏览器入口', bind.ok && valid('ZhihuBindStart', bind.data) && bind.data.openUrl !== null);
     if (bind.ok && bind.data.openUrl) {
@@ -299,7 +317,7 @@ async function main(): Promise<void> {
       const cookie = (r1.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
       const r2 = await fetch(r1.headers.get('location') ?? '', { redirect: 'manual' });
       const cb = r2.headers.get('location') ?? '';
-      check('E 入口下发 HttpOnly 关联 Cookie 并跳转知乎授权页（替身不回传 state）', r1.status === 302 && /HttpOnly/.test(r1.headers.get('set-cookie') ?? '') && r2.status === 302 && cb.includes('authorization_code=') && !cb.includes('state='));
+      check('E 入口下发 HttpOnly 关联 Cookie 并跳转知乎授权页（替身模拟回传 state）', r1.status === 302 && /HttpOnly/.test(r1.headers.get('set-cookie') ?? '') && r2.status === 302 && cb.includes('authorization_code=') && cb.includes('state='));
       const noCookie = await fetch(cb);
       check('E 不带 Cookie 的回调被拒绝', noCookie.status === 400);
       const done = await fetch(cb, { headers: { cookie } });
@@ -337,7 +355,7 @@ async function main(): Promise<void> {
       const revoked = await client.zhihuFavlists();
       const after = await client.zhihuAccount();
       check('E 知乎拒绝 token → 409 ZHIHU_AUTH_EXPIRED，状态 expired', !revoked.ok && revoked.error.code === 'ZHIHU_AUTH_EXPIRED' && after.ok && after.data.status === 'expired');
-      await control({ oauthTokens: 'ok' });
+      await control({ oauthTokens: 'ok', oauthEchoState: false });
       const off = await client.zhihuUnbind();
       const gone = await client.zhihuFavlists();
       check('E 解除绑定后收藏不可读', off.ok && off.data.status === 'unbound' && off.data.remoteRevoke === false && !gone.ok && gone.error.code === 'ZHIHU_NOT_BOUND');

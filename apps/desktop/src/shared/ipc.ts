@@ -80,6 +80,8 @@ export interface AppInfo {
   assetsAvailable: boolean;
   /** 6 个动作齐全、可以选用的套装。 */
   outfits: Outfit[];
+  /** 体验码来源：env = 环境变量；saved = 加密保存；session = 只在本次运行；none = 未填写。 */
+  accessCode: 'env' | 'saved' | 'session' | 'none';
   safeStorageAvailable: boolean;
   /** 划词需要的模拟复制能力是否可用（INTERACTION_MAP 7.1）。 */
   selectionCopySupported: boolean;
@@ -145,6 +147,8 @@ export interface DesktopBridge {
     quit(): Promise<void>;
     openExternal(url: string): Promise<boolean>;
     setMockScenario(name: string): Promise<void>;
+    /** 填写 / 清除体验码（null = 清除）。体验码只在主进程，渲染进程读不回原文。 */
+    setAccessCode(code: string | null): Promise<{ ok: boolean; message?: string }>;
   };
   prefs: {
     get(): Promise<Prefs>;
@@ -239,6 +243,7 @@ export const IPC = {
   apiPack: 'api:pack',
   apiUsage: 'api:usage',
   apiPlan: 'api:plan',
+  appSetAccessCode: 'app:set-access-code',
   apiZhihuAccount: 'api:zhihu-account',
   apiZhihuBind: 'api:zhihu-bind',
   apiZhihuConfirm: 'api:zhihu-confirm',

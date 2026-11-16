@@ -53,6 +53,11 @@ export class HttpApiClient implements ApiClient {
     this.lastToken = opts.initialToken ?? null;
   }
 
+  /** 体验码变化后调用：下次请求重新领取会话（带旧 token 续期，归属不变）。 */
+  resetSession(): void {
+    this.session = null;
+  }
+
   private url(path: string): string {
     return `${this.opts.baseUrl.replace(/\/+$/, '')}/api/v1${path}`;
   }
@@ -129,6 +134,8 @@ export class HttpApiClient implements ApiClient {
     const s = await this.ensureSession();
     if (!s.ok) return s as ApiResult<T>;
     const r = await this.raw<T>(method, path, body, true, idempotent);
+    // 体验码被停用：丢掉当前会话，等用户填写新的体验码；不在这里反复重新领取
+    if (!r.ok && r.error.code === 'ACCESS_CODE_REQUIRED') this.session = null;
     if (!r.ok && r.error.code === 'AUTH_REQUIRED') {
       this.session = null;
       const again = await this.ensureSession();

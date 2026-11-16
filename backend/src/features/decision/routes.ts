@@ -74,7 +74,7 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
     };
     const mode = dataModeOf(req);
     return withIdempotency(req, reply, 'decision', () => {
-      const snap = app.tasks.create<DecisionTaskInput>({ kind: 'decision', ownerKey: session.ownerKey, deviceId: session.deviceId, dataMode: mode, input, engine: (ctx) => engine.run(ctx) });
+      const snap = app.tasks.create<DecisionTaskInput>({ kind: 'decision', ownerKey: session.ownerKey, deviceId: session.quotaKey, dataMode: mode, input, engine: (ctx) => engine.run(ctx) });
       if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: DecisionTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'decision', parentTaskId: null, createdAt: snap.createdAt };
       return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
@@ -108,7 +108,7 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
         const snap = app.tasks.create<DecisionTaskInput>({
           kind: 'decision',
           ownerKey: session.ownerKey,
-          deviceId: session.deviceId,
+          deviceId: session.quotaKey,
           dataMode: mode,
           input,
           parentTaskId: parentMeta.taskId,

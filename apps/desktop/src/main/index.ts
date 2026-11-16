@@ -11,6 +11,7 @@ import { dueReminders, localDay } from '../shared/memory';
 import type { TaskView } from '../shared/task/model';
 import { scenarioNames } from '../shared/mock/scenarios';
 import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
+import { ACCESS_CODE_RE, AccessCodeStore } from './store/access-code-store';
 import { effectiveOutfit, type Outfit } from '../shared/pet/outfit';
 import type { ApiClient } from './api/client';
 import { HttpApiClient } from './api/http-client';
@@ -52,9 +53,13 @@ function persistSession(immediate = false): void {
 }
 let service: ServiceMonitor;
 let tray: Tray | null = null;
-let httpClient: ApiClient | null = null;
+let httpClient: HttpApiClient | null = null;
 let mockClient: ApiClient | null = null;
 let availableOutfits: Outfit[] = [];
+let accessStore: AccessCodeStore | null = null;
+const ENV_ACCESS_CODE = process.env.KANSHAN_ACCESS_CODE?.trim() || null;
+let accessCode: string | null = null;
+let accessSource: AppInfo['accessCode'] = 'none';
 
 function client(): ApiClient {
   // 演示模式（A4）或后端未配置时使用 Mock，所有数据带 dataMode=mock
@@ -82,6 +87,7 @@ function appInfo(): AppInfo {
     mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
     assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
     outfits: availableOutfits,
+    accessCode: accessSource,
     safeStorageAvailable: memory.available(),
     selectionCopySupported: false,
     isDev,
@@ -195,6 +201,22 @@ function registerIpc(): void {
   h(IPC.appInfo, () => appInfo());
   h(IPC.appQuit, () => app.quit());
   h(IPC.appOpenExternal, (_e, url: unknown) => (v.isZhihuUrl(url) ? windows.openExternal(url as string) : false));
+  h(IPC.appSetAccessCode, (_e, code: unknown) => {
+    if (!httpClient || !accessStore) return { ok: false, message: '演示模式不需要体验码' };
+    if (accessSource === 'env') return { ok: false, message: '体验码由环境变量 KANSHAN_ACCESS_CODE 提供，不能在这里修改' };
+    if (code === null) {
+      accessStore.clear();
+      accessCode = null;
+      accessSource = 'none';
+    } else {
+      const v = typeof code === 'string' ? code.trim() : '';
+      if (!ACCESS_CODE_RE.test(v)) return { ok: false, message: '体验码格式不对（16 位以上的字母、数字、_ -）' };
+      accessCode = v;
+      accessSource = accessStore.save(v) ? 'saved' : 'session';
+    }
+    httpClient.resetSession();
+    return { ok: true, message: accessSource === 'session' ? '系统安全存储不可用：体验码只在本次运行有效' : undefined };
+  });
   h(IPC.appSetMockScenario, (_e, name: unknown) => {
     if (typeof name === 'string' && scenarioNames().includes(name) && appInfo().mockScenarios.length > 0) mockScenario = name;
   });
@@ -382,10 +404,22 @@ app.whenReady().then(() => {
     const loaded = sessionStore.load();
     if (loaded.ok) sessionState = loaded.state;
     else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
+    accessStore = new AccessCodeStore(userData, {
+      available: cipherAvailable,
+      encrypt: (s) => safeStorage.encryptString(s),
+      decrypt: (b) => safeStorage.decryptString(b),
+    });
+    if (ENV_ACCESS_CODE && ACCESS_CODE_RE.test(ENV_ACCESS_CODE)) {
+      accessCode = ENV_ACCESS_CODE;
+      accessSource = 'env';
+    } else {
+      accessCode = accessStore.load();
+      accessSource = accessCode ? 'saved' : 'none';
+    }
     httpClient = new HttpApiClient({
       baseUrl: API_BASE,
       fetch: (input, init) => net.fetch(input, init),
-      sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false }),
+      sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
       initialToken: sessionState.token,
       onToken: (token) => {
         sessionState = { ...sessionState, token };

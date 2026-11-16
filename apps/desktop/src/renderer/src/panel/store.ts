@@ -8,6 +8,8 @@ import { bridge } from '../lib/bridge';
 
 interface PanelState {
   info: AppInfo | null;
+  /** 重新读取主进程信息（例如体验码变化后）。 */
+  refreshInfo: () => Promise<void>;
   prefs: Prefs;
   service: ServiceStatus;
   tasks: Record<string, TaskView>;
@@ -18,6 +20,7 @@ interface PanelState {
 
 export const usePanel = create<PanelState>((set) => ({
   info: null,
+  refreshInfo: async () => set({ info: await bridge.app.info() }),
   prefs: DEFAULT_PREFS,
   service: 'available',
   tasks: {},

@@ -78,6 +78,62 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
+const ACCESS_LABEL: Record<'env' | 'saved' | 'session' | 'none', string> = {
+  env: '已由环境变量提供',
+  saved: '已填写（本机加密保存）',
+  session: '已填写（只在本次运行有效）',
+  none: '未填写',
+};
+
+/** 体验码：连接公网后端时由维护者发放；只交给主进程保存，渲染进程读不回原文。 */
+function AccessCodeRow({ source, toast }: { source: 'env' | 'saved' | 'session' | 'none'; toast: PageProps['toast'] }) {
+  const refreshInfo = usePanel((s) => s.refreshInfo);
+  const [editing, setEditing] = useState(false);
+  const [value, setValue] = useState('');
+  const [msg, setMsg] = useState<string | null>(null);
+  const save = async (code: string | null) => {
+    const r = await bridge.app.setAccessCode(code);
+    if (!r.ok) {
+      setMsg(r.message ?? '没有保存');
+      return;
+    }
+    setMsg(null);
+    setValue('');
+    setEditing(false);
+    await refreshInfo();
+    toast(r.message ?? (code ? '体验码已保存' : '体验码已清除'));
+  };
+  return (
+    <Row title="体验码" hint={msg ?? `连接看山服务需要维护者发放的体验码。${ACCESS_LABEL[source]}`}>
+      {source === 'env' ? null : editing ? (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <input
+            className="input"
+            type="password"
+            autoComplete="off"
+            aria-label="体验码"
+            style={{ height: 30, width: 150, padding: '0 8px', fontSize: 12 }}
+            value={value}
+            maxLength={128}
+            onChange={(e) => setValue(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && value.trim()) void save(value.trim());
+              if (e.key === 'Escape') setEditing(false);
+            }}
+            autoFocus
+          />
+          <Button size="sm" variant="primary" disabled={!value.trim()} onClick={() => void save(value.trim())}>保存</Button>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', gap: 6 }}>
+          <Button size="sm" onClick={() => setEditing(true)}>{source === 'none' ? '填写' : '更换'}</Button>
+          {source !== 'none' && <Button size="sm" variant="text" onClick={() => void save(null)}>清除</Button>}
+        </div>
+      )}
+    </Row>
+  );
+}
+
 export function Settings({ close, toast, navigate, intent }: PageProps) {
   const prefs = usePanel((s) => s.prefs);
   const info = usePanel((s) => s.info);
@@ -212,6 +268,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">
         <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
       </Row>
+      {info?.apiMode === 'http' && <AccessCodeRow source={info.accessCode} toast={toast} />}
       <Row title="把看山放回右下角">
         <Button size="sm" onClick={() => void bridge.prefs.resetPetPosition()}>复位</Button>
       </Row>
