@@ -187,3 +187,49 @@ test('跨功能衔接：看山报 → 30 秒看懂（检索计划）；高赞 �
   await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText(stem.slice(0, 6)).first()).toBeVisible();
 });
+
+test('极光套装：设置里切换后桌宠立即换装，6 个动作都能完整解码', async () => {
+  const pet = await windowByPath('pet');
+  const info = await pet.evaluate(() => window.kanshan.app.info());
+  expect(info.outfits).toContain('aurora');
+  const before = (await pet.evaluate(() => window.kanshan.prefs.get())).outfit;
+
+  await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
+  const panel = await windowByPath('panel');
+  const group = panel.getByRole('radiogroup', { name: '看山的套装' });
+  await group.getByRole('radio', { name: '极光' }).click();
+  await expect(group.getByRole('radio', { name: '极光' })).toHaveAttribute('aria-checked', 'true');
+
+  const img = pet.locator('[data-testid="pet"] img');
+  await expect(img).toHaveAttribute('data-outfit', 'aurora');
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.complete && el.naturalWidth)).toBe(320);
+
+  const decoded = await pet.evaluate(async () => {
+    type Dec = { tracks: { ready: Promise<void>; selectedTrack: { frameCount: number } | null }; close(): void };
+    const Ctor = (window as unknown as { ImageDecoder: new (i: { data: ArrayBuffer; type: string }) => Dec }).ImageDecoder;
+    const out: Record<string, { type: string | null; frames: number }> = {};
+    for (const a of ['idle', 'greeting', 'wander', 'working', 'sleepy', 'celebrate']) {
+      const res = await fetch(`kanshan://asset/aurora/${a}`);
+      const type = res.headers.get('content-type');
+      const dec = new Ctor({ data: await res.arrayBuffer(), type: type ?? '' });
+      await dec.tracks.ready;
+      out[a] = { type, frames: dec.tracks.selectedTrack?.frameCount ?? 0 };
+      dec.close();
+    }
+    return out;
+  });
+  for (const v of Object.values(decoded)) {
+    expect(v.type).toBe('image/webp');
+    expect(v.frames).toBeGreaterThanOrEqual(40);
+  }
+  // 不存在的套装 / 动作不返回任何文件
+  const missing = await pet.evaluate(async () => (await fetch('kanshan://asset/aurora/dance')).status);
+  expect(missing).toBe(404);
+  await pet.screenshot({ path: join(SHOTS, '13-pet-aurora.png') });
+
+  if (info.outfits.includes('classic')) {
+    await group.getByRole('radio', { name: '经典' }).click();
+    await expect(img).toHaveAttribute('data-outfit', 'classic');
+  }
+  await pet.evaluate((o) => window.kanshan.prefs.set({ outfit: o }), before);
+});

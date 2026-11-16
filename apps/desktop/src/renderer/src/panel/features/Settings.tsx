@@ -5,6 +5,7 @@
 import { useEffect, useState } from 'react';
 import type { Prefs, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
+import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, StateView, Switch, Tag } from '../../design-system';
 import { IconChevron } from '../../design-system/icons';
@@ -118,7 +119,8 @@ export function Settings({ close, toast }: PageProps) {
             </select>
           </Row>
         )}
-        {!info?.assetsAvailable && <Banner tone="warn">没有找到官方刘看山动作素材，桌宠正在使用占位图。开发时把素材放在仓库根目录的“刘看山素材/刘看山动态”，或设置 KANSHAN_ASSETS_DIR。</Banner>}
+        {info && !info.assetsAvailable && <Banner tone="warn">没有找到刘看山动作素材，桌宠正在使用占位图。开发时把官方素材放在仓库根目录的“刘看山素材/刘看山动态”，或设置 KANSHAN_ASSETS_DIR。</Banner>}
+        {info && info.assetsAvailable && !info.outfits.includes('classic') && <Banner tone="warn">没有找到官方刘看山动作素材，桌宠正在使用极光套装。</Banner>}
         <p className="t-meta" style={{ lineHeight: '20px' }}>内容来自知乎开放平台的公开数据，版权归原作者。刘看山形象版权归知乎所有，仅在知乎黑客松参赛期间使用。</p>
       </PanelPage>
     );
@@ -161,6 +163,28 @@ export function Settings({ close, toast }: PageProps) {
             { value: 'winter', label: '初雪' },
           ]}
           onChange={(v) => void apply({ theme: v })}
+        />
+      </Row>
+      <Row
+        title="看山的套装"
+        hint={
+          !info
+            ? undefined
+            : !info.outfits.includes('aurora')
+              ? '没有找到极光套装素材（仓库 assets/aurora，或设置 KANSHAN_AURORA_DIR）'
+              : prefs.outfit === 'aurora'
+                  ? '极光套装验收中：动作由关键帧补间生成，看到跳动、闪烁或边缘问题请记下动作名'
+                  : '“极光”是冬季套装（验收中），切换后立即生效'
+        }
+      >
+        <Segmented<Outfit>
+          label="看山的套装"
+          value={info && !info.outfits.includes(prefs.outfit) ? 'classic' : prefs.outfit}
+          options={[
+            { value: 'classic', label: '经典' },
+            { value: 'aurora', label: '极光', disabled: !info?.outfits.includes('aurora') },
+          ]}
+          onChange={(v) => void apply({ outfit: v })}
         />
       </Row>
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">

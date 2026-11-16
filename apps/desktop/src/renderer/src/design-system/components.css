@@ -84,6 +84,7 @@
 .segmented { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r-ctl); overflow: hidden; flex-shrink: 0; }
 .segmented button { height: 30px; padding: 0 10px; border: 0; background: var(--paper); font-size: 13px; cursor: pointer; }
 .segmented button[aria-checked='true'] { background: var(--accent-soft); color: var(--accent-pressed); font-weight: 700; }
+.segmented button:disabled { color: var(--ink-3, #9aa0a6); cursor: not-allowed; }
 
 .toast {
   position: fixed; left: 50%; bottom: 72px; transform: translateX(-50%); z-index: 60;

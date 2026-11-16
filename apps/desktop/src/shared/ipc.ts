@@ -5,6 +5,7 @@
 import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest } from './api/types';
 import type { TaskView } from './task/model';
 import type { AnimationMode, Bubble, PanelRoute, ServiceStatus } from './pet/animation';
+import type { Outfit } from './pet/outfit';
 import type { KanshanMemory, MemoryDraft, MemoryResult } from './memory';
 import type { PreparedText } from './text/limit';
 import type { Rect, Size } from './geometry/panel';
@@ -19,6 +20,8 @@ export interface Prefs {
   launchAtLogin: boolean;
   animation: AnimationMode;
   theme: ThemeMode;
+  /** 桌宠套装：经典（官方素材）或极光（验收中）。选中的套装缺素材时退回经典。 */
+  outfit: Outfit;
   wander: boolean;
   reminderBubbles: boolean;
   quickAskShortcut: string | null;
@@ -44,6 +47,7 @@ export const DEFAULT_PREFS: Prefs = {
   launchAtLogin: false,
   animation: 'normal',
   theme: 'winter',
+  outfit: 'classic',
   wander: true,
   reminderBubbles: true,
   quickAskShortcut: 'CommandOrControl+Shift+K',
@@ -72,7 +76,10 @@ export interface AppInfo {
   apiBase: string | null;
   mockScenario: string | null;
   mockScenarios: string[];
+  /** 选中套装（缺素材时为退回后的套装）6 个动作齐全。 */
   assetsAvailable: boolean;
+  /** 6 个动作齐全、可以选用的套装。 */
+  outfits: Outfit[];
   safeStorageAvailable: boolean;
   /** 划词需要的模拟复制能力是否可用（INTERACTION_MAP 7.1）。 */
   selectionCopySupported: boolean;

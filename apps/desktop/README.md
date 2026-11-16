@@ -27,6 +27,7 @@ npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 | `KANSHAN_API_MODE=http` + `KANSHAN_API_BASE=https://…` | 连接真实后端（F8 联调） |
 | `KANSHAN_MOCK_SCENARIO=<name>` | 选择 Mock 场景，见仓库根目录 `contracts/mock/scenarios.json`（开发版也可在“设置 › 关于看山”切换） |
 | `KANSHAN_ASSETS_DIR=<dir>` | 官方刘看山动作 GIF 所在目录；默认读仓库根目录未入库的 `刘看山素材/刘看山动态` |
+| `KANSHAN_AURORA_DIR=<dir>` | 极光套装动作目录；默认读仓库 `assets/aurora`（动画 WebP）。设置 › 看山的套装 可在经典 / 极光间切换，选中的套装缺素材时退回另一套 |
 | `KANSHAN_USER_DATA=<dir>` | 隔离本地数据目录（测试用） |
 
 官方素材不进入仓库（F0_DECISIONS D4）；找不到素材时桌宠显示中性占位图。

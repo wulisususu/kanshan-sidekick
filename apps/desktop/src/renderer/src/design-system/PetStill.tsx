@@ -4,13 +4,20 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import type { PetAction } from '../../../shared/pet/animation';
-
-export const assetUrl = (action: PetAction): string => `kanshan://asset/${action}.gif`;
+import { assetUrl } from '../../../shared/pet/outfit';
+import { useOutfit } from '../lib/outfit';
 
 export function PetStill({ action, size = 96 }: { action: PetAction; size?: number }) {
   const ref = useRef<HTMLCanvasElement>(null);
   const [missing, setMissing] = useState(false);
+  const outfit = useOutfit();
   useEffect(() => {
+    if (outfit === undefined) return;
+    if (outfit === null) {
+      setMissing(true);
+      return;
+    }
+    setMissing(false);
     const img = new Image();
     img.onload = () => {
       const c = ref.current;
@@ -22,13 +29,13 @@ export function PetStill({ action, size = 96 }: { action: PetAction; size?: numb
       ctx?.drawImage(img, 0, 0, c.width, c.height);
     };
     img.onerror = () => setMissing(true);
-    img.src = assetUrl(action);
-  }, [action, size]);
+    img.src = assetUrl(action, outfit);
+  }, [action, size, outfit]);
   if (missing) return <PetPlaceholder size={size} />;
   return <canvas ref={ref} style={{ width: size, height: size }} aria-hidden="true" />;
 }
 
-/** 中性占位：官方素材未配置时使用，不模仿角色造型。 */
+/** 中性占位：素材未配置时使用，不模仿角色造型。 */
 export function PetPlaceholder({ size = 96 }: { size?: number }) {
   return (
     <svg width={size} height={size} viewBox="0 0 100 100" aria-hidden="true">

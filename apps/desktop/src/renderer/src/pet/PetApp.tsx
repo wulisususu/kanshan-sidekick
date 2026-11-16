@@ -11,6 +11,7 @@ import {
   computeAnimation,
   pickBubble,
   ONESHOT_MS,
+  PET_ACTIONS,
   serviceBlocked,
   type Bubble,
   type OneShot,
@@ -23,7 +24,8 @@ import { petTaskSignal, type TaskView } from '../../../shared/task/model';
 import { prepareText, type PreparedText } from '../../../shared/text/limit';
 import { localDay, dueReminders, type KanshanMemory } from '../../../shared/memory';
 import { bridge } from '../lib/bridge';
-import { assetUrl, PetPlaceholder } from '../design-system/PetStill';
+import { PetPlaceholder } from '../design-system/PetStill';
+import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
 import { IconBall, IconBookmark, IconChat, IconGear, IconNews, IconScale } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
 import { PetPointerController } from '../../../shared/pet/pointer-state';
@@ -63,6 +65,7 @@ const MENU_ITEMS: { route: PanelRoute; label: string; icon: ReactElement }[] = [
 export function PetApp() {
   const [layout, setLayout] = useState<PetLayout | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  const [prefsReady, setPrefsReady] = useState(false);
   const [service, setService] = useState<ServiceStatus>('available');
   const [tasks, setTasks] = useState<Map<string, TaskView>>(new Map());
   const [oneShot, setOneShot] = useState<OneShot | null>(null);
@@ -77,7 +80,7 @@ export function PetApp() {
   const [dropState, setDropState] = useState<'none' | 'ok' | 'bad'>('none');
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [dueMemories, setDueMemories] = useState<KanshanMemory[]>([]);
-  const [assetsOk, setAssetsOk] = useState(true);
+  const [outfits, setOutfits] = useState<Outfit[] | null>(null);
   const masks = useRef(new Map<PetAction, HitMask>());
   /** 穿透 / 可点击状态（shared/pet/pointer-state.ts）。over 通过 ref 取最新的热区判断。 */
   const overRef = useRef<(x: number, y: number) => boolean>(() => false);
@@ -103,10 +106,13 @@ export function PetApp() {
   // ---------- 订阅 ----------
   useEffect(() => {
     void bridge.pet.layout().then(setLayout);
-    void bridge.prefs.get().then(setPrefs);
+    void bridge.prefs.get().then((p) => {
+      setPrefs(p);
+      setPrefsReady(true);
+    });
     void bridge.service.status().then(setService);
     void bridge.tasks.list().then((list) => setTasks(new Map(list.map((t) => [t.taskId, t]))));
-    void bridge.app.info().then((i) => setAssetsOk(i.assetsAvailable));
+    void bridge.app.info().then((i) => setOutfits(i.outfits));
     const offs = [
       bridge.pet.onLayout(setLayout),
       bridge.prefs.onChange(setPrefs),
@@ -120,7 +126,6 @@ export function PetApp() {
     };
     document.addEventListener('visibilitychange', vis);
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    void loadHitMaps((a, m) => masks.current.set(a, m));
     void refreshMemories();
     return () => {
       offs.forEach((o) => o());
@@ -198,12 +203,35 @@ export function PetApp() {
     hidden,
   });
 
+  // 当前套装：偏好和可用套装都读到后才确定，避免先闪一下经典再换极光；null = 没有可用素材（占位图）。
+  const outfit: Outfit | null | undefined = !prefsReady || outfits === null ? undefined : effectiveOutfit(prefs.outfit, outfits);
+
+  // 换套装：重建命中图，并预先解码 6 个动作，切换动作时不出现空白帧。
+  const preloaded = useRef<HTMLImageElement[]>([]);
+  useEffect(() => {
+    if (!outfit) return;
+    masks.current.clear();
+    let alive = true;
+    void loadHitMaps(outfit, (a, m) => {
+      if (alive) masks.current.set(a, m);
+    });
+    preloaded.current = PET_ACTIONS.map((a) => {
+      const img = new Image();
+      img.src = assetUrl(a, outfit);
+      void img.decode().catch(() => undefined);
+      return img;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [outfit]);
+
   // 拖动时定格当前帧；动画关闭 / 窗口隐藏时显示静帧
   useEffect(() => {
     if (!anim.paused) return;
     const c = frozenRef.current;
     const ctx = c?.getContext('2d');
-    if (!c || !ctx) return;
+    if (!c || !ctx || !outfit) return;
     const dpr = window.devicePixelRatio || 1;
     c.width = BOX * dpr;
     c.height = BOX * dpr;
@@ -212,9 +240,9 @@ export function PetApp() {
     } else {
       const img = new Image();
       img.onload = () => ctx.drawImage(img, 0, 0, c.width, c.height);
-      img.src = assetUrl(anim.action);
+      img.src = assetUrl(anim.action, outfit);
     }
-  }, [anim.paused, anim.action, dragging]);
+  }, [anim.paused, anim.action, dragging, outfit]);
 
   // 任务与服务产生的气泡（进度 / 警告）
   const derivedBubbles = useMemo(() => {
@@ -518,7 +546,13 @@ export function PetApp() {
         role="img"
         aria-label={`刘看山（${anim.action}）`}
       >
-        {!assetsOk ? <PetPlaceholder size={BOX} /> : anim.paused ? <canvas ref={frozenRef} /> : <img ref={imgRef} src={assetUrl(anim.action)} alt="" draggable={false} key={anim.action} />}
+        {outfit === undefined ? null : outfit === null ? (
+          <PetPlaceholder size={BOX} />
+        ) : anim.paused ? (
+          <canvas ref={frozenRef} />
+        ) : (
+          <img ref={imgRef} src={assetUrl(anim.action, outfit)} alt="" draggable={false} key={`${outfit}/${anim.action}`} data-outfit={outfit} />
+        )}
       </div>
 
       {badge && <span className="badge" style={{ left: layout.petX + 122, top: layout.petY + 36 }} />}

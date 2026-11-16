@@ -10,7 +10,8 @@ import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
 import type { TaskView } from '../shared/task/model';
 import { scenarioNames } from '../shared/mock/scenarios';
-import { handleAssetProtocol, registerAssetScheme, resolveAssetFiles } from './assets';
+import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
+import { effectiveOutfit, type Outfit } from '../shared/pet/outfit';
 import type { ApiClient } from './api/client';
 import { HttpApiClient } from './api/http-client';
 import { MockApiClient } from './api/mock-client';
@@ -53,7 +54,7 @@ let service: ServiceMonitor;
 let tray: Tray | null = null;
 let httpClient: ApiClient | null = null;
 let mockClient: ApiClient | null = null;
-let assetsAvailable = false;
+let availableOutfits: Outfit[] = [];
 
 function client(): ApiClient {
   // 演示模式（A4）或后端未配置时使用 Mock，所有数据带 dataMode=mock
@@ -79,7 +80,8 @@ function appInfo(): AppInfo {
     apiBase: envMode === 'http' ? API_BASE : null,
     mockScenario: client().mode === 'mock' ? mockScenario : null,
     mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
-    assetsAvailable,
+    assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
+    outfits: availableOutfits,
     safeStorageAvailable: memory.available(),
     selectionCopySupported: false,
     isDev,
@@ -370,9 +372,9 @@ app.whenReady().then(() => {
     });
   }
 
-  const files = resolveAssetFiles();
-  assetsAvailable = Object.keys(files).length === 6;
-  handleAssetProtocol(files);
+  const assetSets = resolveAssetSets();
+  availableOutfits = completeOutfits(assetSets);
+  handleAssetProtocol(assetSets);
 
   windows = new WindowManager(prefs, {
     onPanelOpenChanged: (open) => windows.sendPet({ type: 'panel', open }),
