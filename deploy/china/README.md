@@ -103,9 +103,10 @@ ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /o
 | 组件 | 说明 |
 |---|---|
 | `kanshan-autodeploy.timer` | 每 60 秒跑一次 `kanshan-autodeploy.service` |
-| `/usr/local/bin/kanshan-autodeploy` | 轮询分支最新提交 → 与 `/opt/kanshan-sidekick/.deployed-commit` 比对 → 有变化就下载 tarball 并调用 `deploy-from-ci.sh` |
+| `/usr/local/bin/kanshan-autodeploy` | 轮询分支最新提交 → 与 `/opt/kanshan-sidekick/.deployed-commit` 比对 → 有变化就检出并调用 `deploy-from-ci.sh` |
 | `deploy/china/deploy-from-ci.sh` | 快照 → rsync → `npm ci` → `npm run build` → 重启 → 健康检查；失败自动回滚，回滚后仍不健康则退出非 0 |
-| 凭据 | `/etc/kanshan/github-token`（600 root，只读权限即可）；不需要 webhook、不开放入站端口 |
+| 代码缓存 | `/var/lib/kanshan/git-cache/repo`：部分克隆（`--filter=blob:none`）+ 稀疏检出 `backend contracts deploy`。首次约 20 秒，之后每次只传增量对象（境内直连 codeload 下载 tarball 会被限速到 ~30KB/s，不可用） |
+| 凭据 | 复用 root 的 git 凭据（`/root/.git-credentials`，`credential.helper=store`），令牌不出现在命令行参数里；不需要 webhook、不开放入站端口 |
 | 防抖 | `flock` 单实例；同一提交连续失败 3 次后停止重试，推送新提交自动恢复 |
 | 快照 | `/var/backups/kanshan-deploy/pre-*.tar.gz`，保留最近 5 份 |
 
