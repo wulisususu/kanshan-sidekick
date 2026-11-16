@@ -29,6 +29,9 @@
     "ask-stream-success": {
       "ask": "success"
     },
+    "ask-many-sources": {
+      "ask": "many-sources"
+    },
     "ask-only-answer": {
       "ask": "only-answer"
     },

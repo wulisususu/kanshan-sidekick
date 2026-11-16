@@ -29,6 +29,7 @@ import type {
 } from '../../shared/api/types';
 import { MOCK_ANGLES, MOCK_PACK, MOCK_TOPICS } from '../../shared/mock/fixtures';
 import askSuccess from '../../../../../contracts/mock/streams/ask-success.json';
+import askManySources from '../../../../../contracts/mock/streams/ask-many-sources.json';
 import askOnlyAnswer from '../../../../../contracts/mock/streams/ask-only-answer.json';
 import askOnlySources from '../../../../../contracts/mock/streams/ask-only-sources.json';
 import askQuotaFallback from '../../../../../contracts/mock/streams/ask-quota-fallback.json';
@@ -356,6 +357,7 @@ export class MockApiClient implements ApiClient {
       'only-answer': askOnlyAnswer,
       'only-sources': askOnlySources,
       'quota-fallback': askQuotaFallback,
+      'many-sources': askManySources,
     };
     return scripts[this.profile.ask] as ScriptedEvent[];
   }

@@ -10,6 +10,7 @@ import { bridge } from '../../lib/bridge';
 import { loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel, errorText, hhmm } from '../../lib/format';
 import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
+import { distinctAuthorCount, previewSources, sourceAuthorSummary } from '../../lib/sources';
 import { Banner, Button, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
 import { IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
@@ -43,11 +44,14 @@ function useTypewriter(full: string, instant: boolean): [string, () => void] {
 
 function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void }) {
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
+  const [allSources, setAllSources] = useState(false);
   const answerFailed = task.answerStatus === 'failed';
   const sourcesFailed = task.sourceStatus === 'failed';
   const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
   const typing = text.length < task.answer.length;
   const cancel = () => void bridge.tasks.cancel(task.taskId);
+  const authors = distinctAuthorCount(task.sources);
+  const shownSources = previewSources(task.sources, allSources);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -79,10 +83,25 @@ function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: numb
           {sourcesFailed && <Banner tone="warn">未获取可核验的知乎来源。上面的回答没有知乎原文支持，请谨慎参考。</Banner>}
           {task.sources.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <p className="section-title">知乎来源 · {task.sources.length} 条</p>
-              {task.sources.slice(0, 3).map((s) => (
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <p className="section-title" style={{ margin: 0 }}>知乎来源 · {task.sources.length} 条</p>
+                {task.sources.length > 1 && <span className="t-meta">{sourceAuthorSummary(task.sources)}</span>}
+                {authors > 1 && <Tag tone="accent">观点可能不同</Tag>}
+              </div>
+              {shownSources.map((s) => (
                 <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
               ))}
+              {task.sources.length > 3 && (
+                <Button
+                  size="sm"
+                  variant="text"
+                  aria-expanded={allSources}
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => setAllSources((v) => !v)}
+                >
+                  {allSources ? '收起' : `展开全部 ${task.sources.length} 条`}
+                </Button>
+              )}
               <p className="t-meta">回答正文中的链接不算可核验来源；摘录不是全文。</p>
             </div>
           )}

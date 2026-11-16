@@ -1,0 +1,125 @@
+[
+  {
+    "at": 300,
+    "type": "task.status",
+    "data": {
+      "status": "running",
+      "stage": "answering"
+    }
+  },
+  {
+    "at": 500,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "running"
+    }
+  },
+  {
+    "at": 1200,
+    "type": "ask.sources",
+    "data": {
+      "sources": [
+        {
+          "title": "［示意］RAG 评测方法综述（扩展）",
+          "url": "https://www.zhihu.com/question/500200/answer/900200",
+          "authorName": "示例答主甲",
+          "voteUpCount": 231,
+          "excerpt": "［示意］从召回率、答案忠实度和引用可核验性三个维度评估……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］微调和 RAG 怎么选？（扩展）",
+          "url": "https://www.zhihu.com/question/500201/answer/900201",
+          "authorName": "示例答主乙",
+          "voteUpCount": 96,
+          "excerpt": null,
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］企业知识库落地踩坑记录（扩展）",
+          "url": "https://www.zhihu.com/question/500202/answer/900202",
+          "authorName": "示例答主甲",
+          "voteUpCount": 58,
+          "excerpt": "［示意］文档切分粒度比模型选择更影响效果……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］多作者来源对照：匿名答主",
+          "url": "https://www.zhihu.com/question/500203/answer/900203",
+          "authorName": null,
+          "voteUpCount": 17,
+          "excerpt": "［示意］匿名答主补充了上线后的观测指标……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        },
+        {
+          "title": "［示意］RAG 上线后的监控指标",
+          "url": "https://www.zhihu.com/question/500204/answer/900204",
+          "authorName": "示例答主丙",
+          "voteUpCount": null,
+          "excerpt": "［示意］除了准确率，还要看检索命中率和无答案率……",
+          "capturedAt": "2026-11-14T05:50:00Z"
+        }
+      ],
+      "sourceStatus": "available"
+    }
+  },
+  {
+    "at": 2600,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "［示意］RAG（检索增强生成）是在回答前先从资料库里检索相关片段，"
+    }
+  },
+  {
+    "at": 3300,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "再把片段和问题一起交给模型生成答案；"
+    }
+  },
+  {
+    "at": 4000,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "微调则是用你的数据继续训练模型本身。\n\n"
+    }
+  },
+  {
+    "at": 4700,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "简单说：知识经常变化、需要给出处时更适合 RAG；"
+    }
+  },
+  {
+    "at": 5400,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "需要模型掌握固定的格式、语气或专门技能时更适合微调。"
+    }
+  },
+  {
+    "at": 6100,
+    "type": "ask.answer.delta",
+    "data": {
+      "text": "两者也可以结合使用。"
+    }
+  },
+  {
+    "at": 6800,
+    "type": "ask.meta",
+    "data": {
+      "answerProvider": "zhihu-direct",
+      "answerStatus": "completed"
+    }
+  },
+  {
+    "at": 6850,
+    "type": "task.done",
+    "data": {
+      "status": "succeeded",
+      "finishedAt": "2026-11-14T06:00:20Z"
+    }
+  }
+]
