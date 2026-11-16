@@ -3,6 +3,19 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
+import type { PanelRoute } from '../../src/shared/pet/animation';
+
+async function launchApp() {
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
+  env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-window-e2e-'));
+  env.KANSHAN_API_MODE = 'mock';
+  env.KANSHAN_DISABLE_ONBOARDING = '1';
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ args: [process.env.KANSHAN_E2E_APP_PATH ?? resolve('.'), '--no-sandbox'], env });
+  await expect.poll(() => app.windows().some((p) => p.url().includes('pet.html'))).toBe(true);
+  const pet = app.windows().find((p) => p.url().includes('pet.html'))!;
+  return { app, pet };
+}
 
 test('桌宠菜单开合不改变窗口几何，功能页可以返回菜单再切换功能', async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
@@ -40,6 +53,64 @@ test('桌宠菜单开合不改变窗口几何，功能页可以返回菜单再�
     await expect(pet.getByRole('menu', { name: '看山快捷菜单' })).toBeVisible();
     await pet.getByRole('menuitem', { name: /今日看山报/ }).click();
     await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html') && !p.isClosed())).toBe(true);
+  } finally {
+    await app.close();
+  }
+});
+
+test('每个功能首页左上角都能返回快捷菜单', async () => {
+  const { app, pet } = await launchApp();
+  try {
+    const routes: [PanelRoute, string][] = [
+      ['quick-ask', '随手问'],
+      ['decision', '帮我拿主意'],
+      ['daily-brief', '今日看山报'],
+      ['playground', '游乐场'],
+      ['memory', '看山记得'],
+      ['settings', '设置'],
+      ['favorites', '我的知乎收藏'],
+    ];
+    for (const [route, title] of routes) {
+      await pet.evaluate((r) => window.kanshan.pet.openPanel({ route: r }), route);
+      await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html') && !p.isClosed())).toBe(true);
+      const panel = app.windows().find((p) => p.url().includes('panel.html') && !p.isClosed())!;
+      const page = panel.getByRole('region', { name: title });
+      await expect(page.getByRole('button', { name: '返回', exact: true })).toBeVisible();
+      // 返回会立即关闭面板窗口，点击派发可能以“页面已关闭”结束；用菜单是否出现验证结果。
+      await page.getByRole('button', { name: '返回', exact: true }).dispatchEvent('click').catch(() => undefined);
+      await expect(pet.getByRole('menu', { name: '看山快捷菜单' })).toBeVisible();
+      await pet.keyboard.press('Escape');
+      await expect(pet.getByRole('menu', { name: '看山快捷菜单' })).toBeHidden();
+    }
+  } finally {
+    await app.close();
+  }
+});
+
+test('颠球退出后，桌宠恢复可点击并能再次打开菜单', async () => {
+  const { app, pet } = await launchApp();
+  try {
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
+    await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html') && !p.isClosed())).toBe(true);
+    const panel = app.windows().find((p) => p.url().includes('panel.html') && !p.isClosed())!;
+    await panel.evaluate(() => window.kanshan.panel.startJuggle());
+    await expect.poll(() => app.windows().some((p) => p.url().includes('game.html') && !p.isClosed())).toBe(true);
+    await app.evaluate(({ BrowserWindow }) => {
+      BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('game.html'))?.close();
+    });
+    const panelVisible = () => app.evaluate(({ BrowserWindow }) => {
+      const p = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('panel.html'));
+      return p ? p.isVisible() : false;
+    });
+    await expect.poll(panelVisible).toBe(true);
+
+    const box = await pet.getByTestId('pet').boundingBox();
+    if (!box) throw new Error('no pet box');
+    const clickPet = () => pet.mouse.click(box.x + box.width / 2, box.y + box.height * 0.6);
+    await clickPet();
+    await expect.poll(panelVisible).toBe(false);
+    await clickPet();
+    await expect(pet.getByRole('menu', { name: '看山快捷菜单' })).toBeVisible();
   } finally {
     await app.close();
   }
