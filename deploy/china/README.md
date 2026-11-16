@@ -10,8 +10,21 @@
 | 密钥 | `/etc/kanshan/secrets.env`（640 root:kanshan）、`access-codes.env`、`zhihu-oauth.env` |
 | 服务 | `kanshan-backend.service`（监听 127.0.0.1:8790，只有 nginx 能访问） |
 | 健康检查 | `kanshan-healthcheck.timer` 每分钟探测，连续 3 次失败自动重启 |
-| 入口 | nginx 独立站点 `/etc/nginx/sites-available/kanshan-<域名>.conf`，只转发 `/api/`，其余 404 |
+| 入口 | nginx 独立站点 `/etc/nginx/sites-available/kanshan-kanshan.wulisu.icu.conf`，只转发 `/api/`，其余 404 |
 | 日志 | `journalctl -u kanshan-backend`（不含密钥；授权路径不写 access log） |
+
+## 当前线上状态（2026-11-16 已上线）
+
+| 检查 | 结果 |
+|---|---|
+| 公网入口 | `https://kanshan.wulisu.icu`（Let's Encrypt，2027-02-14 到期，certbot 自动续期） |
+| 健康检查 | `status=ok`（知乎与 DeepSeek 均已配置） |
+| 外部自检 | `deploy/oauth/check-public.sh` 7/7 通过（证书、200、http→https、授权说明页、无 Cookie 回调被拒、非 API 404、HSTS） |
+| 代理链路自检 | `verify-proxy.sh` 11/11 通过（含 SSE 逐帧透传：慢速替身 0.5s/帧、3.02s 内到齐） |
+| 桌面端 e2e（真实上游） | `scripts/e2e-desktop-client.ts` 28/28 通过：看山报 / 高赞题包 / 随手问 + 追问 + SSE / 帮我拿主意（计划、证据先行、断线续传、深入分析、30 秒看懂）/ 额度计数；E 项（知乎账号）按预期 SKIP |
+| 体验码 | 无码 403、错误码 403、正确码 200；停用后同一会话立即 403，其他码不受影响 |
+| 重启恢复 | 重启后旧会话仍 200（SQLite `/var/lib/kanshan/kanshan.db`） |
+
 
 ## 一次性安装
 
