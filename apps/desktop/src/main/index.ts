@@ -22,6 +22,7 @@ import { TaskRuntime } from './api/task-runtime';
 import { SessionRecorder } from './store/session-recorder';
 import { SessionStore, type SessionState } from './store/session-store';
 import { MemoryStore } from './store/memory';
+import { DraftStore, isDraftKey } from './store/draft-store';
 import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
 import { WindowManager } from './windows';
@@ -46,6 +47,7 @@ let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default'
 let prefs: PrefsStore;
 let windows: WindowManager;
 let memory: MemoryStore;
+let drafts: DraftStore;
 let runtime: TaskRuntime;
 /** 跨重启恢复：加密保存会话 token 与进行中任务（只在连接真实后端时使用）。 */
 let sessionStore: SessionStore | null = null;
@@ -371,6 +373,16 @@ function registerIpc(): void {
   });
   h(IPC.memoryRemove, (_e, id: unknown) => (typeof id === 'string' ? memory.remove(id) : { ok: false, reason: 'invalid' }));
   h(IPC.memoryClear, () => memory.clear());
+
+  // 未提交输入的本地草稿（P1）：set/clear 高频且无需回执，用 send 通道
+  h(IPC.draftGet, (_e, key: unknown) => (isDraftKey(key) ? drafts.get(key) : null));
+  ipcMain.on(IPC.draftSet, (_e, key: unknown, content: unknown) => {
+    if (isDraftKey(key) && typeof content === 'string') drafts.set(key, content);
+  });
+  ipcMain.on(IPC.draftClear, (_e, key: unknown) => {
+    if (isDraftKey(key)) drafts.clear(key);
+  });
+  h(IPC.draftClearAll, () => drafts.clearAll());
 }
 
 let lastBriefCards: LaterCard[] = [];
@@ -405,6 +417,11 @@ app.whenReady().then(() => {
   prefs = new PrefsStore(userData);
   const deviceId = loadDeviceId(userData);
   memory = new MemoryStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  drafts = new DraftStore(userData, {
     available: cipherAvailable,
     encrypt: (s) => safeStorage.encryptString(s),
     decrypt: (b) => safeStorage.decryptString(b),

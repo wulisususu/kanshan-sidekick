@@ -10,6 +10,7 @@ import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
 import { bridge } from '../../lib/bridge';
+import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { errorText, hhmm } from '../../lib/format';
 import {
   Banner,
@@ -118,6 +119,19 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent.nonce]);
 
+  // 草稿（P1 连续性）：没有显式带入（taskId/handoff/prefill）时恢复上次未提交的问题；输入防抖保存。
+  useEffect(() => {
+    if (intent.taskId || intent.handoff || intent.prefill) return;
+    void loadDraft<string>('decision', (v) => (typeof v === 'string' ? v : null)).then((s) => {
+      if (s) setQuestion((cur) => (cur ? cur : s));
+    });
+    // 只在挂载时恢复一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    saveDraft('decision', JSON.stringify(question));
+  }, [question]);
+
   // 打开页面之后才到的任务（重启恢复要先续期再查快照，常比页面晚到）：每次任务列表变化都再看一次。
   useEffect(() => {
     if (view.kind === 'task') {
@@ -173,6 +187,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       setError(errorText(r.error.code, r.error.message));
       return;
     }
+    // 分析已受理：问题“发送”出去了，清掉草稿
+    clearDraft('decision');
     setView({ kind: 'task', taskId: r.data.taskId });
   };
 
@@ -186,6 +202,9 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
         onDismissNotice={() => setNotice(null)}
         onNewQuestion={() => {
           leaveTask();
+          // 明确要换新问题：旧问题不再是草稿
+          clearDraft('decision');
+          setQuestion('');
           setView({ kind: 'input' });
           setNotice(null);
         }}

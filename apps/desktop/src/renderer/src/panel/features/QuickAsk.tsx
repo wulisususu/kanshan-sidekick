@@ -7,6 +7,7 @@ import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/l
 import type { TaskView } from '../../../../shared/task/model';
 import { isTerminal } from '../../../../shared/api/types';
 import { bridge } from '../../lib/bridge';
+import { loadDraft, saveDraft } from '../../lib/drafts';
 import { errorText } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
 import { openUrl, usePanel } from '../store';
@@ -134,6 +135,19 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     } else if (intent.followUp) setInput(intent.followUp);
     inputRef.current?.focus();
   }, [intent.nonce, intent.prefill, intent.followUp]);
+
+  // 草稿（P1 连续性）：没有显式带入时恢复上次未发送的问题；输入防抖保存，发送成功清空输入即自动清除。
+  useEffect(() => {
+    if (intent.prefill || intent.followUp) return;
+    void loadDraft<string>('quick-ask', (v) => (typeof v === 'string' ? v : null)).then((s) => {
+      if (s) setInput((cur) => (cur ? cur : s));
+    });
+    // 只在挂载时恢复一次；显式带入（prefill/followUp）优先于旧草稿
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    saveDraft('quick-ask', JSON.stringify(input));
+  }, [input]);
 
   // 按 task_id 恢复：当前会话的所有任务
   const turns = useMemo(() => {

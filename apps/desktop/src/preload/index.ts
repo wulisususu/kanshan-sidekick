@@ -86,6 +86,12 @@ const bridge: DesktopBridge = {
     arena: () => invoke(IPC.gameArena),
     onPause: (cb) => listen(IPC.gamePause, () => cb()),
   },
+  drafts: {
+    get: (key) => invoke(IPC.draftGet, key),
+    set: (key, content) => ipcRenderer.send(IPC.draftSet, key, content),
+    clear: (key) => ipcRenderer.send(IPC.draftClear, key),
+    clearAll: () => invoke(IPC.draftClearAll),
+  },
   memory: {
     list: () => invoke(IPC.memoryList),
     create: (draft) => invoke(IPC.memoryCreate, draft),

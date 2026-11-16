@@ -161,6 +161,13 @@ export interface LaterCard {
 }
 
 export interface DesktopBridge {
+  /** 未提交输入的本地草稿（加密存本机，30 天过期；发送或放弃由页面主动清除）。 */
+  drafts: {
+    get(key: string): Promise<string | null>;
+    set(key: string, content: string): void;
+    clear(key: string): void;
+    clearAll(): Promise<number>;
+  };
   app: {
     info(): Promise<AppInfo>;
     quit(): Promise<void>;
@@ -309,6 +316,10 @@ export const IPC = {
   gameSaveLater: 'game:save-later',
   gameArena: 'game:arena',
   gamePause: 'game:pause',
+  draftGet: 'draft:get',
+  draftSet: 'draft:set',
+  draftClear: 'draft:clear',
+  draftClearAll: 'draft:clear-all',
   memoryList: 'memory:list',
   memoryCreate: 'memory:create',
   memoryUpdate: 'memory:update',
