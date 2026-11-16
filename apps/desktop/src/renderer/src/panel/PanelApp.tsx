@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 import type { PanelRoute } from '../../../shared/pet/animation';
 import { bridge } from '../lib/bridge';
-import { PageDirection, Toast, useToast, type PageEnter } from '../design-system';
+import { PageDirection, PanelMenuBack, Toast, useToast, type PageEnter } from '../design-system';
 import { applyAppearance, decorativeMotion } from '../lib/appearance';
 import { usePanel } from './store';
 import type { PageIntent, PageProps } from './types';
@@ -85,6 +85,7 @@ export function PanelApp() {
   }, [go]);
 
   const close = useCallback(() => bridge.panel.close(), []);
+  const returnToMenu = useCallback(() => bridge.panel.returnToMenu(), []);
   const navigate = useCallback<PageProps['navigate']>(
     (r, i) => {
       // 回到上一个页面算“返回”（从左滑入），其余算“前进”。
@@ -115,19 +116,21 @@ export function PanelApp() {
   const layers = exiting && exiting.layer.id !== current.id ? [exiting.layer, current] : [current];
   return (
     <>
-      <div className="routes">
-        {layers.map((l) => {
-          const Page = PAGES[l.route];
-          const leaving = l !== current;
-          return (
-            <div key={l.id} className={leaving ? `route route--exit-${exiting!.dir}` : 'route'} inert={leaving} aria-hidden={leaving || undefined}>
-              <PageDirection.Provider value={l.enter}>
-                <Page intent={l.intent} navigate={navigate} close={close} toast={toast} />
-              </PageDirection.Provider>
-            </div>
-          );
-        })}
-      </div>
+      <PanelMenuBack.Provider value={returnToMenu}>
+        <div className="routes">
+          {layers.map((l) => {
+            const Page = PAGES[l.route];
+            const leaving = l !== current;
+            return (
+              <div key={l.id} className={leaving ? `route route--exit-${exiting!.dir}` : 'route'} inert={leaving} aria-hidden={leaving || undefined}>
+                <PageDirection.Provider value={l.enter}>
+                  <Page intent={l.intent} navigate={navigate} close={close} toast={toast} />
+                </PageDirection.Provider>
+              </div>
+            );
+          })}
+        </div>
+      </PanelMenuBack.Provider>
       <Toast msg={toastMsg} />
     </>
   );

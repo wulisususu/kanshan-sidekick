@@ -60,6 +60,7 @@ export class WindowManager {
   pet: BrowserWindow | null = null;
   panel: BrowserWindow | null = null;
   game: BrowserWindow | null = null;
+  private taskbarOwner: BrowserWindow | null = null;
   private expanded = false;
   private side: 'left' | 'right' = 'left';
   /** 角色方框在屏幕上的位置（DIP）。 */
@@ -88,8 +89,14 @@ export class WindowManager {
 
   createPet(): BrowserWindow {
     this.box = this.initialBox();
+    this.side = this.sideForBox();
+    if (process.platform === 'win32' && !this.taskbarOwner) {
+      // Windows 不为有 owner 的顶层窗口创建任务栏按钮；隐藏 owner 不参与界面显示。
+      this.taskbarOwner = new BrowserWindow({ show: false, skipTaskbar: true, focusable: false, width: 1, height: 1, webPreferences: secureWebPreferences() });
+    }
     const win = new BrowserWindow({
       ...this.petWindowRect(),
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       transparent: true,
       frame: false,
       resizable: false,
@@ -154,9 +161,13 @@ export class WindowManager {
   }
 
   private petWindowRect(): Rect {
-    if (!this.expanded) return { x: Math.round(this.box.x - BOX_X), y: Math.round(this.box.y - BOX_Y), width: PET_W, height: PET_H };
     const x = this.side === 'left' ? this.box.x - BOX_X - EXP_EXTRA_W : this.box.x - BOX_X;
     return { x: Math.round(x), y: Math.round(this.box.y - BOX_Y - EXP_EXTRA_H), width: PET_W + EXP_EXTRA_W, height: PET_H + EXP_EXTRA_H };
+  }
+
+  private sideForBox(): 'left' | 'right' {
+    const wa = this.workAreaFor(this.box);
+    return this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
   }
 
   private applyPetBounds(): void {
@@ -165,20 +176,10 @@ export class WindowManager {
     this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
   }
 
-  /** 菜单 / 预览卡打开时向空间大的一侧扩展（INTERACTION_MAP 1）。 */
+  /** 菜单 / 预览卡的可见状态；原生窗口始终预留空间，不在开合时移动或缩放。 */
   setExpanded(expanded: boolean): PetLayout {
-    if (expanded) {
-      const wa = this.workAreaFor(this.box);
-      const next: 'left' | 'right' = this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
-      if (next !== this.side) {
-        // 先告诉渲染进程新的展开方向，再改窗口尺寸：窗口挪位那一帧角色就不会按旧方向定位而闪一下
-        this.side = next;
-        if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
-      }
-      this.side = next;
-    }
     this.expanded = expanded;
-    this.applyPetBounds();
+    if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
     return this.layout();
   }
 
@@ -209,6 +210,7 @@ export class WindowManager {
   dragEnd(): void {
     const display = screen.getDisplayMatching(this.box as Rectangle);
     this.box = clampIntoWorkArea(this.box, display.workArea);
+    this.side = this.sideForBox();
     this.applyPetBounds();
     this.savePosition(display.id, display.workArea);
     this.repositionPanel();
@@ -223,6 +225,7 @@ export class WindowManager {
   resetPetPosition(): void {
     const wa = screen.getPrimaryDisplay().workArea;
     this.box = { x: wa.x + wa.width - BOX - EDGE, y: wa.y + wa.height - BOX - EDGE, width: BOX, height: BOX };
+    this.side = this.sideForBox();
     this.applyPetBounds();
     this.prefs.update({ petPosition: null });
     this.repositionPanel();
@@ -237,6 +240,7 @@ export class WindowManager {
     if (!valid) this.resetPetPosition();
     else {
       this.box = clampIntoWorkArea(this.box, this.workAreaFor(this.box));
+      this.side = this.sideForBox();
       this.applyPetBounds();
       this.repositionPanel();
     }
@@ -365,6 +369,7 @@ export class WindowManager {
     const placement = placePanel({ workArea: this.workAreaFor(this.box), pet: this.box, saved: this.prefs.get().panelSize });
     const win = new BrowserWindow({
       ...placement.bounds,
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       minWidth: placement.min.width,
       minHeight: placement.min.height,
       maxWidth: placement.max.width,
@@ -425,6 +430,11 @@ export class WindowManager {
     if (this.panel && !this.panel.isDestroyed()) this.panel.close();
   }
 
+  returnToMenu(): void {
+    this.closePanel();
+    this.sendPet({ type: 'open-menu' });
+  }
+
   /** 面板可见时收起并返回 true；面板不可见（不存在或被颠球临时隐藏）时返回 false，由桌宠改为打开菜单。 */
   togglePanel(): boolean {
     if (this.isPanelOpen()) {
@@ -466,6 +476,7 @@ export class WindowManager {
     if (this.panelWasOpenBeforeGame) this.panel!.hide();
     const win = new BrowserWindow({
       ...wa,
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       transparent: true,
       frame: false,
       resizable: false,

@@ -236,13 +236,15 @@ export function ProgressTimeline({ steps }: { steps: TimelineStep[] }) {
  */
 export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef, enter }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement>; enter?: PageEnter }) {
   const routeDir = usePageDirection();
+  const returnToMenu = useContext(PanelMenuBack);
+  const back = onBack ?? returnToMenu;
   const dir = enter ?? routeDir;
   return (
     <section className={`page page--${dir}`} aria-label={title}>
       <header className="page__header">
         <HeaderSnow />
-        {onBack && (
-          <IconButton label="返回" onClick={onBack}>
+        {back && (
+          <IconButton label="返回" onClick={back}>
             <IconBack />
           </IconButton>
         )}
@@ -262,4 +264,5 @@ export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyR
 /** forward / back：面板内前进、返回；from-left / from-right：面板刚出现，从桌宠所在一侧长出来。 */
 export type PageEnter = 'forward' | 'back' | 'from-left' | 'from-right';
 export const PageDirection = createContext<PageEnter>('forward');
+export const PanelMenuBack = createContext<(() => void) | undefined>(undefined);
 export const usePageDirection = () => useContext(PageDirection);

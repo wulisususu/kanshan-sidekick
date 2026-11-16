@@ -173,6 +173,9 @@ export function PetApp() {
         setPanelOpen(e.open);
         if (!e.open) void refreshMemories();
         break;
+      case 'open-menu':
+        void openMenu();
+        break;
       case 'selection-preview':
         openPreview(e.text);
         break;

@@ -74,6 +74,7 @@ const bridge: DesktopBridge = {
     onOpen: (cb) => listen(IPC.panelOpen, cb),
     ready: () => ipcRenderer.send(IPC.panelReady),
     close: () => ipcRenderer.send(IPC.panelClose),
+    returnToMenu: () => ipcRenderer.send(IPC.panelReturnToMenu),
     startJuggle: () => invoke(IPC.panelStartJuggle),
   },
   game: {

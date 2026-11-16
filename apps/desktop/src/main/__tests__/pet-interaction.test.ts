@@ -14,6 +14,7 @@ const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 };
 
 class FakeWindow {
   static all: FakeWindow[] = [];
+  options: { parent?: FakeWindow; x?: number; y?: number; width?: number; height?: number };
   bounds: Bounds;
   visible = false;
   destroyed = false;
@@ -29,7 +30,8 @@ class FakeWindow {
     // 面板“先透明显示、画好再淡入”要在渲染进程里等一帧：替身直接当作已经画好
     executeJavaScript: () => Promise.resolve(true),
   };
-  constructor(opts: { x?: number; y?: number; width?: number; height?: number }) {
+  constructor(opts: { parent?: FakeWindow; x?: number; y?: number; width?: number; height?: number }) {
+    this.options = opts;
     this.bounds = { x: opts.x ?? 0, y: opts.y ?? 0, width: opts.width ?? 100, height: opts.height ?? 100 };
     FakeWindow.all.push(this);
   }
@@ -257,6 +259,58 @@ describe('PetPointerWatch（主进程光标推送）', () => {
 });
 
 describe('菜单到面板的衔接', () => {
+  it('返回菜单会关闭面板并通知桌宠重新打开快捷菜单', () => {
+    const { wm, pet } = setup();
+    wm.openPanel({ route: 'quick-ask' });
+    const panel = wm.panel as unknown as FakeWindow;
+    wm.panelDidLoad();
+    wm.returnToMenu();
+    expect(panel.destroyed).toBe(true);
+    expect(petEvents(pet)).toContainEqual({ type: 'open-menu' });
+    pet.destroy();
+  });
+
+  it('菜单开合不移动或缩放桌宠原生窗口，避免系统合成旧帧闪现', () => {
+    const { wm, pet } = setup();
+    const before = pet.getBounds();
+    const position = wm.layout();
+    wm.setExpanded(true);
+    expect(pet.getBounds()).toEqual(before);
+    expect(wm.layout().petX).toBe(position.petX);
+    expect(wm.layout().petY).toBe(position.petY);
+    wm.setExpanded(false);
+    expect(pet.getBounds()).toEqual(before);
+    pet.destroy();
+  });
+
+  it('拖到屏幕另一侧后，菜单开合仍不移动窗口', () => {
+    const { wm, pet } = setup();
+    wm.dragBy(-1600, 0);
+    wm.dragEnd();
+    expect(wm.layout().side).toBe('right');
+    const before = pet.getBounds();
+    wm.setExpanded(true);
+    expect(pet.getBounds()).toEqual(before);
+    wm.setExpanded(false);
+    expect(pet.getBounds()).toEqual(before);
+    pet.destroy();
+  });
+
+  it('Windows 桌宠、面板和游戏窗口都由隐藏窗口持有', () => {
+    const { wm, pet } = setup();
+    wm.openPanel({ route: 'settings' });
+    const panel = wm.panel as unknown as FakeWindow;
+    wm.startGame();
+    const game = wm.game as unknown as FakeWindow;
+    expect(pet.options.parent).toBeDefined();
+    expect(pet.options.parent!.isVisible()).toBe(false);
+    expect(panel.options.parent).toBe(pet.options.parent);
+    expect(game.options.parent).toBe(pet.options.parent);
+    game.destroy();
+    panel.destroy();
+    pet.destroy();
+  });
+
   it('菜单打开时预热：后台创建面板但不显示；选中菜单项后立即显示，并带上桌宠所在一侧', () => {
     const { wm, panelChanges } = setup();
     wm.prewarmPanel();

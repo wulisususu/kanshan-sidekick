@@ -323,6 +323,7 @@ function registerIpc(): void {
 
   ipcMain.on(IPC.panelReady, () => windows.panelDidLoad());
   ipcMain.on(IPC.panelClose, () => windows.closePanel());
+  ipcMain.on(IPC.panelReturnToMenu, () => windows.returnToMenu());
   h(IPC.panelStartJuggle, () => windows.startGame());
 
   ipcMain.on(IPC.gameIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));

@@ -1,0 +1,45 @@
+import { _electron as electron, expect, test } from '@playwright/test';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { execFileSync } from 'node:child_process';
+
+test('桌宠菜单开合不改变窗口几何，功能页可以返回菜单再切换功能', async () => {
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
+  env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-window-e2e-'));
+  env.KANSHAN_API_MODE = 'mock';
+  delete env.ELECTRON_RUN_AS_NODE;
+  const app = await electron.launch({ args: [process.env.KANSHAN_E2E_APP_PATH ?? resolve('.'), '--no-sandbox'], env });
+  try {
+    await expect.poll(() => app.windows().some((p) => p.url().includes('pet.html'))).toBe(true);
+    const pet = app.windows().find((p) => p.url().includes('pet.html'))!;
+    const before = await app.evaluate(({ BrowserWindow }) => {
+      const win = BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('pet.html'))!;
+      const handle = process.platform === 'win32' ? win.getNativeWindowHandle().readBigUInt64LE().toString() : '';
+      return { bounds: win.getBounds(), owner: !!win.getParentWindow(), ownerVisible: win.getParentWindow()?.isVisible(), handle };
+    });
+    await pet.evaluate(() => window.kanshan.pet.setExpanded(true));
+    const expanded = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('pet.html'))!.getBounds());
+    expect(expanded).toEqual(before.bounds);
+    if (process.platform === 'win32') {
+      expect({ owner: before.owner, visible: before.ownerVisible }).toEqual({ owner: true, visible: false });
+      expect(before.handle).toMatch(/^\d+$/);
+      const script = `Add-Type 'using System; using System.Runtime.InteropServices; public class WindowOwnerProbe { [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint n); }'; [WindowOwnerProbe]::GetWindow([IntPtr]${before.handle}, 4).ToInt64()`;
+      const nativeOwner = execFileSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim();
+      expect(BigInt(nativeOwner)).toBeGreaterThan(0n);
+    }
+    await pet.evaluate(() => window.kanshan.pet.setExpanded(false));
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
+    await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html'))).toBe(true);
+    const panel = app.windows().find((p) => p.url().includes('panel.html'))!;
+    // 这个点击本身就会经 returnToMenu 关掉面板窗口：点击派发成功的瞬间页面就可能被关闭，
+    // Playwright 会把“页面已关闭”当作错误抛出（smoke.spec.ts 对“关闭面板”按钮同样处理）。
+    // 点击是否真正生效由下面两条结果断言保证：桌宠菜单出现、选菜单项后面板重新打开。
+    await panel.getByRole('button', { name: '返回', exact: true }).dispatchEvent('click').catch(() => undefined);
+    await expect(pet.getByRole('menu', { name: '看山快捷菜单' })).toBeVisible();
+    await pet.getByRole('menuitem', { name: /今日看山报/ }).click();
+    await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html') && !p.isClosed())).toBe(true);
+  } finally {
+    await app.close();
+  }
+});

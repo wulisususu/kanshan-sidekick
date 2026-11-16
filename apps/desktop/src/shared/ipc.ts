@@ -120,6 +120,7 @@ export type PetEvent =
   | { type: 'selection-failed'; reason: 'empty' | 'unsupported' | 'permission' }
   | { type: 'game'; active: boolean }
   | { type: 'panel'; open: boolean }
+  | { type: 'open-menu' }
   | { type: 'celebrate' }
   | { type: 'greet' }
   | { type: 'memory-due'; memory: KanshanMemory };
@@ -210,6 +211,7 @@ export interface DesktopBridge {
     onOpen(cb: (req: PanelOpenRequest) => void): () => void;
     ready(): void;
     close(): void;
+    returnToMenu(): void;
     startJuggle(): Promise<void>;
   };
   game: {
@@ -278,6 +280,7 @@ export const IPC = {
   panelOpen: 'panel:open',
   panelReady: 'panel:ready',
   panelClose: 'panel:close',
+  panelReturnToMenu: 'panel:return-to-menu',
   panelStartJuggle: 'panel:start-juggle',
   gameIgnoreMouse: 'game:ignore-mouse',
   gameEnd: 'game:end',
