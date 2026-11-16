@@ -49,9 +49,18 @@ if [ ! -d "$REPO_DIR/.git" ]; then
   git_q sparse-checkout set backend contracts deploy >/dev/null 2>&1
 fi
 
-if ! git_q fetch --prune --quiet origin "$BRANCH" 2>/dev/null; then
-  echo "拉取远端失败（网络或凭据问题），本次跳过"; exit 0
-fi
+# 境内到 github.com 的 443 会间歇性连不上（有时 2 分钟全失败，有时毫秒可达），
+# 所以这里重试 3 次、并用 lowSpeed 限制让卡死的连接 30 秒内放弃，剩下的交给下一次定时触发。
+fetch_ok=0
+for attempt in 1 2 3; do
+  if git -C "$REPO_DIR" -c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30 \
+      fetch --prune --quiet origin "$BRANCH" 2>/tmp/kanshan-fetch.err; then
+    fetch_ok=1; break
+  fi
+  echo "拉取失败（第 $attempt 次）：$(tail -1 /tmp/kanshan-fetch.err 2>/dev/null)"
+  [ "$attempt" -lt 3 ] && sleep 8
+done
+[ "$fetch_ok" = 1 ] || { echo "三次拉取都失败，等下一次定时检查（线上不受影响）"; exit 0; }
 sha=$(git_q rev-parse FETCH_HEAD 2>/dev/null | head -1)
 [ -n "$sha" ] || { echo "拿不到远端提交，本次跳过"; exit 0; }
 
