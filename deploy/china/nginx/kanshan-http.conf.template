@@ -1,0 +1,18 @@
+# 第一阶段：只监听 80，供 Let's Encrypt 签发证书；证书就绪后换成 kanshan-full.conf。
+# 安装为独立站点（/etc/nginx/sites-available/kanshan-<domain>.conf），不改动本机其他站点。
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+
+    # 证书就绪后这条会在完整配置里保留（同域名 80 → 443）。
+    location / {
+        return 301 https://__DOMAIN__$request_uri;
+    }
+}

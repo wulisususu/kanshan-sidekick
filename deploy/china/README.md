@@ -1,0 +1,90 @@
+# 中国服务器部署（/opt + systemd + nginx + Let's Encrypt）
+
+目标：评委的 Windows 桌面端经公网 HTTPS 访问后端；后端跑在 `/opt/kanshan-sidekick`，数据在 `/var/lib/kanshan`，密钥在 `/etc/kanshan`（不进仓库、不进日志）。
+
+| 项目 | 值 |
+|---|---|
+| 服务器 | 124.223.176.99（Ubuntu 24.04，root，`ssh zzz`） |
+| 代码 | `/opt/kanshan-sidekick`（服务账户 `kanshan`，只读；随版本更新整体覆盖） |
+| 数据 | `/var/lib/kanshan/kanshan.db`（SQLite，重启不丢；备份见下） |
+| 密钥 | `/etc/kanshan/secrets.env`（640 root:kanshan）、`access-codes.env`、`zhihu-oauth.env` |
+| 服务 | `kanshan-backend.service`（监听 127.0.0.1:8790，只有 nginx 能访问） |
+| 健康检查 | `kanshan-healthcheck.timer` 每分钟探测，连续 3 次失败自动重启 |
+| 入口 | nginx 独立站点 `/etc/nginx/sites-available/kanshan-<域名>.conf`，只转发 `/api/`，其余 404 |
+| 日志 | `journalctl -u kanshan-backend`（不含密钥；授权路径不写 access log） |
+
+## 一次性安装
+
+```bash
+# 1) 代码（在本机用 git archive 保证 LF 行尾，避免 Windows 检出的 CRLF 让 bash 报错）
+git archive --format=tar HEAD | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new'
+ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /opt/kanshan-sidekick/ && rm -rf /opt/ks-new'
+
+# 2) 依赖 + 构建 + 服务（幂等）
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-backend.sh'
+
+# 3) 密钥（在服务器终端里交互输入，不回显）
+ssh -t zzz 'cd /opt/kanshan-sidekick && bash deploy/china/set-secrets.sh && systemctl restart kanshan-backend'
+
+# 4) 体验码（每个评委一个，生成时只显示一次）
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh add judge-01'
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh list'
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh remove judge-01'
+```
+
+改体验码后要 `systemctl restart kanshan-backend` 才生效；停用的体验码重启后其会话立即失效。
+
+## HTTPS 上线（需要 DNS 先就位）
+
+```bash
+# DNS：<域名> A 124.223.176.99（Cloudflare 必须关掉橙云 / 设为 DNS only，否则 SSE 可能被缓冲、证书走代理）
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-nginx.sh http <域名>'
+ssh zzz 'certbot certonly --webroot -w /var/www/html -d <域名> --non-interactive --agree-tos --keep-until-expiring'
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-nginx.sh full <域名>'
+ssh zzz 'bash /opt/kanshan-sidekick/deploy/oauth/check-public.sh https://<域名>'
+```
+
+注意：这台机器在境内，**未备案域名 80/443 会被腾讯云拦到 `dnspod.qcloud.com/static/webblock.html`**，Let's Encrypt 的 HTTP-01 也会因此失败。所以必须用已备案主域（`wulisu.icu`）的子域名，不能指望 `sslip.io` / `nip.io` 这类临时域名。
+
+回滚 nginx：`bash deploy/china/install-nginx.sh rollback`（恢复最近一次 `/var/backups/kanshan-nginx/<时间戳>` 备份；每次安装前都会自动备份并在 `nginx -t` 失败时自动回滚）。
+
+## 不依赖 DNS 的自检
+
+```bash
+ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/verify-proxy.sh kanshan.wulisu.icu'
+```
+
+用自签证书把同一份 nginx 规则装到临时端口 8443/8444/8445 上跑：健康检查、HSTS、无体验码 403、授权入口 400 说明页、无 Cookie 回调 400、非 API 路径 404、SSE 是否逐帧透传（对慢速 SSE 替身计时）；跑完自动清理。
+
+## 日常运维
+
+```bash
+systemctl status kanshan-backend           # 状态
+systemctl restart kanshan-backend          # 重启（会话与任务在 SQLite 里，重启后仍可续期）
+journalctl -u kanshan-backend -n 100 -o cat # 最近日志
+journalctl -u kanshan-backend -f            # 跟踪日志
+systemctl list-timers kanshan-healthcheck   # 看门狗下一次执行
+curl -s https://<域名>/api/v1/health        # 健康检查（status=ok 表示上游密钥齐全）
+```
+
+备份 / 恢复：
+
+```bash
+ssh zzz 'install -d -m 700 /var/backups/kanshan && sqlite3 /var/lib/kanshan/kanshan.db ".backup /var/backups/kanshan/kanshan-$(date +%F).db"'
+# 恢复：停服务 → 拷回旧文件 → 起服务
+```
+
+## 升级到新提交
+
+```bash
+git archive --format=tar <commit> | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new'
+ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /opt/kanshan-sidekick/ && rm -rf /opt/ks-new && cd /opt/kanshan-sidekick && bash deploy/china/install-backend.sh --no-build && cd backend && npm ci --no-audit --no-fund && npm run build && systemctl restart kanshan-backend'
+```
+
+`/var/lib/kanshan` 与 `/etc/kanshan` 不在覆盖范围内，升级不会丢数据或密钥。
+
+## 已知边界
+
+- 上游密钥缺失时服务仍会启动，`/api/v1/health` 返回 `status=degraded`，随手问 / 帮我拿主意 / 看山报会按“能力未开放”返回，不会伪造数据。
+- 知乎账号绑定默认关闭（`ZHIHU_OAUTH_ENABLED=false`）：官方回调不返 `state`，本项目默认要求 `state` 一致，真实授权会因缺 `state` 被拒。开启前必须确认协议并登记回调地址。
+- 后端单实例（SQLite），不要同时起多个进程指向同一个库。

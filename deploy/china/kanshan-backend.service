@@ -1,0 +1,37 @@
+[Unit]
+Description=Kanshan Sidekick backend (Fastify + SQLite, live mode)
+Documentation=file:///opt/kanshan-sidekick/deploy/china/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=kanshan
+Group=kanshan
+WorkingDirectory=/opt/kanshan-sidekick/backend
+ExecStart=/opt/kanshan-sidekick/deploy/china/run-backend.sh
+Restart=always
+RestartSec=3
+TimeoutStopSec=20
+KillSignal=SIGTERM
+
+# 日志统一进 journald：journalctl -u kanshan-backend -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=kanshan-backend
+
+# 数据目录 /var/lib/kanshan（SQLite 与运行期文件）；/opt 保持只读
+StateDirectory=kanshan
+StateDirectoryMode=0750
+
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/kanshan
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+
+[Install]
+WantedBy=multi-user.target
