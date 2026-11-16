@@ -176,7 +176,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   if (sub === 'privacy') return <Privacy prefs={prefs} apply={apply} onBack={back} close={close} toast={toast} />;
   if (sub === 'account') return <ZhihuAccountPage onBack={back} close={close} navigate={navigate} toast={toast} />;
   if (sub === 'about') {
-    const mockOnly = info?.apiMode === 'mock' && !info.apiBase;
+    const mockOnly = info?.apiMode === 'mock' && !info.serviceForced;
     return (
       <PanelPage title="关于看山" onBack={back} onClose={close}>
         <Row title="版本"><span className="t-meta">{info?.version ?? '—'}（参赛预览）</span></Row>
@@ -268,10 +268,43 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">
         <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
       </Row>
-      {info?.apiMode === 'http' && <AccessCodeRow source={info.accessCode} toast={toast} />}
+      {info && (
+        <Row
+          title="服务连接"
+          hint={
+            info.serviceForced
+              ? '由启动器指定连接真实服务，不能在这里切换。'
+              : info.apiMode === 'http'
+                ? '已连接真实服务：回答与数据都是实时的。'
+                : '尚未连接真实服务：当前所有内容都是演示数据。'
+          }
+        >
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <Tag tone={info.apiMode === 'http' ? 'live' : 'mock'}>{info.apiMode === 'http' ? '实时' : '演示'}</Tag>
+            {!info.serviceForced && (
+              <Switch
+                label="连接真实服务"
+                checked={prefs.useRealService}
+                onChange={(v) => {
+                  if (v && info.accessCode === 'none') {
+                    setError('先填好体验码，再连接真实服务');
+                    return;
+                  }
+                  void apply({ useRealService: v });
+                }}
+              />
+            )}
+          </div>
+        </Row>
+      )}
+      {info && <AccessCodeRow source={info.accessCode} toast={toast} />}
       <Row title="把看山放回右下角">
         <Button size="sm" onClick={() => void bridge.prefs.resetPetPosition()}>复位</Button>
       </Row>
+      <button type="button" className="nav-row" onClick={() => navigate('onboarding')}>
+        <span className="grow">首次使用向导</span>
+        <IconChevron width={14} height={14} />
+      </button>
       {(
         [
           ['shortcuts', '快捷键'],

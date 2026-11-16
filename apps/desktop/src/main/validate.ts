@@ -105,7 +105,7 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 
 const PREF_KEYS = new Set([
   'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'outfit', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
-  'selectionShortcut', 'demoMode', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'laterCards', 'briefSeenAt', 'briefOrder',
+  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder',
 ]);
 
 export function prefsPatch(v: unknown): PrefsPatch | null {
@@ -120,6 +120,8 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   if (p.theme !== undefined && !['default', 'winter'].includes(p.theme)) return null;
   if (p.outfit !== undefined && !['classic', 'aurora'].includes(p.outfit)) return null;
   if (p.briefOrder !== undefined && !['interest', 'original'].includes(p.briefOrder)) return null;
+  if (p.useRealService !== undefined && typeof p.useRealService !== 'boolean') return null;
+  if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
   if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
   if (p.highVoteLeans !== undefined) {
     const m = p.highVoteLeans as unknown;

@@ -5,6 +5,7 @@
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, Tray, Menu } from 'electron';
 import { join } from 'node:path';
 import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult } from '../shared/ipc';
+import { effectiveApiMode, probeService } from './api/service-mode';
 import type { ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
@@ -33,8 +34,12 @@ if (process.env.KANSHAN_USER_DATA) app.setPath('userData', process.env.KANSHAN_U
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const isDev = !app.isPackaged;
+/** 内置默认服务地址：评委拿到应用即可在首次使用向导里连接真实服务，环境变量可覆盖。 */
+const DEFAULT_API_BASE = 'https://kanshan.wulisu.icu';
 const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
-/** 后端未就绪时默认 Mock（执行计划 0.2）；设置 KANSHAN_API_MODE=http 且提供 API_BASE 才连真实后端。 */
+/** 生效服务地址（env 覆盖 > 内置默认）。 */
+const apiBase = () => API_BASE ?? DEFAULT_API_BASE;
+/** KANSHAN_API_MODE=http 且提供 API_BASE：启动器 / CI 强制真实模式，应用内不可切换。 */
 const envMode = process.env.KANSHAN_API_MODE === 'http' && API_BASE ? 'http' : 'mock';
 let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default';
 
@@ -61,9 +66,12 @@ const ENV_ACCESS_CODE = process.env.KANSHAN_ACCESS_CODE?.trim() || null;
 let accessCode: string | null = null;
 let accessSource: AppInfo['accessCode'] = 'none';
 
+/** whenReady 里装配：首次需要 http 客户端时惰性创建（SessionStore + HttpApiClient + SessionRecorder）。 */
+let ensureHttpClient: (() => HttpApiClient) | null = null;
+
 function client(): ApiClient {
-  // 演示模式（A4）或后端未配置时使用 Mock，所有数据带 dataMode=mock
-  if (envMode === 'http' && !prefs.get().demoMode) return httpClient!;
+  // 环境变量强制真实，或用户在首次使用向导 / 设置里选择「连接真实服务」；demoMode（A4）始终可压回演示。
+  if (effectiveApiMode({ envForced: envMode === 'http', useRealService: prefs.get().useRealService, demoMode: prefs.get().demoMode }) === 'http' && ensureHttpClient) return ensureHttpClient();
   return mockClient!;
 }
 
@@ -82,7 +90,8 @@ function appInfo(): AppInfo {
     version: app.getVersion(),
     platform: process.platform,
     apiMode: client().mode,
-    apiBase: envMode === 'http' ? API_BASE : null,
+    apiBase: apiBase(),
+    serviceForced: envMode === 'http',
     mockScenario: client().mode === 'mock' ? mockScenario : null,
     mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
     assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
@@ -201,8 +210,10 @@ function registerIpc(): void {
   h(IPC.appInfo, () => appInfo());
   h(IPC.appQuit, () => app.quit());
   h(IPC.appOpenExternal, (_e, url: unknown) => (v.isZhihuUrl(url) ? windows.openExternal(url as string) : false));
+  h(IPC.appProbeService, () => probeService(apiBase(), (input, init) => net.fetch(input, init)));
   h(IPC.appSetAccessCode, (_e, code: unknown) => {
-    if (!httpClient || !accessStore) return { ok: false, message: '演示模式不需要体验码' };
+    // 演示模式下也允许保存体验码：首次使用向导里先填码、再选择「开始体验」切换到真实服务。
+    if (!accessStore) return { ok: false, message: '存储还没准备好，稍后再试' };
     if (accessSource === 'env') return { ok: false, message: '体验码由环境变量 KANSHAN_ACCESS_CODE 提供，不能在这里修改' };
     if (code === null) {
       accessStore.clear();
@@ -214,7 +225,8 @@ function registerIpc(): void {
       accessCode = v;
       accessSource = accessStore.save(v) ? 'saved' : 'session';
     }
-    httpClient.resetSession();
+    // 已在真实模式时立刻按新体验码重领会话；仍处演示时留待切换后首次请求生效。
+    httpClient?.resetSession();
     return { ok: true, message: accessSource === 'session' ? '系统安全存储不可用：体验码只在本次运行有效' : undefined };
   });
   h(IPC.appSetMockScenario, (_e, name: unknown) => {
@@ -398,38 +410,47 @@ app.whenReady().then(() => {
     decrypt: (b) => safeStorage.decryptString(b),
   });
   mockClient = new MockApiClient({ scenario: () => mockScenario });
-  if (envMode === 'http' && API_BASE) {
-    sessionStore = new SessionStore(userData, {
-      available: cipherAvailable,
-      encrypt: (s) => safeStorage.encryptString(s),
-      decrypt: (b) => safeStorage.decryptString(b),
-    });
-    const loaded = sessionStore.load();
-    if (loaded.ok) sessionState = loaded.state;
-    else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
-    accessStore = new AccessCodeStore(userData, {
-      available: cipherAvailable,
-      encrypt: (s) => safeStorage.encryptString(s),
-      decrypt: (b) => safeStorage.decryptString(b),
-    });
-    if (ENV_ACCESS_CODE && ACCESS_CODE_RE.test(ENV_ACCESS_CODE)) {
-      accessCode = ENV_ACCESS_CODE;
-      accessSource = 'env';
-    } else {
-      accessCode = accessStore.load();
-      accessSource = accessCode ? 'saved' : 'none';
-    }
-    httpClient = new HttpApiClient({
-      baseUrl: API_BASE,
-      fetch: (input, init) => net.fetch(input, init),
-      sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
-      initialToken: sessionState.token,
-      onToken: (token) => {
-        sessionState = { ...sessionState, token };
-        recorder?.setToken(token);
-      },
-    });
+  // 体验码存储无条件创建：演示模式下也能先保存体验码，首次使用向导里选择「开始体验」时即开即用。
+  accessStore = new AccessCodeStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  if (ENV_ACCESS_CODE && ACCESS_CODE_RE.test(ENV_ACCESS_CODE)) {
+    accessCode = ENV_ACCESS_CODE;
+    accessSource = 'env';
+  } else {
+    accessCode = accessStore.load();
+    accessSource = accessCode ? 'saved' : 'none';
   }
+  // http 客户端惰性创建：环境变量强制或用户已选真实模式时启动即建；否则等首次使用向导切换时再建。
+  let httpEnsured = false;
+  ensureHttpClient = () => {
+    if (!httpEnsured) {
+      httpEnsured = true;
+      sessionStore = new SessionStore(userData, {
+        available: cipherAvailable,
+        encrypt: (s) => safeStorage.encryptString(s),
+        decrypt: (b) => safeStorage.decryptString(b),
+      });
+      const loaded = sessionStore.load();
+      if (loaded.ok) sessionState = loaded.state;
+      else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
+      httpClient = new HttpApiClient({
+        baseUrl: apiBase(),
+        fetch: (input, init) => net.fetch(input, init),
+        sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
+        initialToken: sessionState.token,
+        onToken: (token) => {
+          sessionState = { ...sessionState, token };
+          recorder?.setToken(token);
+        },
+      });
+      recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
+    }
+    return httpClient!;
+  };
+  if (envMode === 'http' || prefs.get().useRealService) ensureHttpClient();
 
   const assetSets = resolveAssetSets();
   availableOutfits = completeOutfits(assetSets);
@@ -458,7 +479,6 @@ app.whenReady().then(() => {
     },
     onFinished: onTaskFinished,
   });
-  if (sessionStore) recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
   // 恢复上次退出时还在进行的真实任务（演示模式不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
   if (httpClient && !prefs.get().demoMode && sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
@@ -467,6 +487,14 @@ app.whenReady().then(() => {
   windows.createPet();
   createTray();
   registerQuickAsk(prefs.get().quickAskShortcut);
+
+  // 首次使用闭环（P0）：未强制真实模式、也没完成过引导时，启动 3 秒后自动打开首次使用向导。
+  // 用户没做选择（onboardedAt 仍为 null）下次启动继续弹；KANSHAN_DISABLE_ONBOARDING 供 e2e 隔离。
+  if (envMode !== 'http' && !prefs.get().onboardedAt && process.env.KANSHAN_DISABLE_ONBOARDING !== '1') {
+    setTimeout(() => {
+      if (!prefs.get().onboardedAt) windows.openPanel({ route: 'onboarding' });
+    }, 3000);
+  }
 
   // 热榜缓存（供颠球掉落卡使用，不额外请求上游）
   const refreshBriefCache = async () => {

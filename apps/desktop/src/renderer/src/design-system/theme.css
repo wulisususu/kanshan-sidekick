@@ -12,7 +12,14 @@
 
 /* ---------- 页面衔接（DESIGN_SPEC 2.4 page） ----------
  * 新页面：前进从右、返回从左滑入；面板刚出现时从桌宠所在一侧“长出来”（轻微缩放 + 位移，原点在桌宠那侧的底角）。
- * 旧页面：放在淡出层里同时向反方向退出 200ms，不可交互；新页面立即可操作，关闭面板不等动画。 */
+ * 旧页面：放在淡出层里同时向反方向退出 200ms，不可交互；新页面立即可操作，关闭面板不等动画结束。 */
+/* 演示提示条（P0 首次使用闭环）：未连接真实服务时全页面顶部常驻，窄条、点击进向导。 */
+.panel-stack { display: flex; flex-direction: column; height: 100%; }
+.panel-stack > .routes { flex: 1; min-height: 0; }
+.demo-strip { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 8px; height: 26px; padding: 0 14px; border: none; cursor: pointer; background: var(--mock-soft); color: var(--mock); font-size: 11px; font-family: inherit; }
+.demo-strip:hover { filter: brightness(0.97); }
+.demo-strip__action { font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
+:root[data-motion='off'] .demo-strip, :root[data-motion='reduced'] .demo-strip { filter: none; }
 .routes { position: relative; height: 100%; }
 .route { position: absolute; inset: 0; }
 .route--exit-forward, .route--exit-back { pointer-events: none; z-index: 0; }

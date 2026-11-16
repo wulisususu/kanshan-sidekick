@@ -31,7 +31,7 @@ async function windowByPath(name: string): Promise<Page> {
 test.beforeAll(async () => {
   app = await electron.launch({
     args: [resolve('.'), '--no-sandbox'],
-    env: { ...process.env, KANSHAN_USER_DATA: mkdtempSync(join(tmpdir(), 'kanshan-e2e-')), KANSHAN_MOCK_SCENARIO: 'default' },
+    env: { ...process.env, KANSHAN_USER_DATA: mkdtempSync(join(tmpdir(), 'kanshan-e2e-')), KANSHAN_MOCK_SCENARIO: 'default', KANSHAN_DISABLE_ONBOARDING: '1' },
   });
 });
 

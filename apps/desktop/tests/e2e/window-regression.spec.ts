@@ -8,6 +8,7 @@ test('桌宠菜单开合不改变窗口几何，功能页可以返回菜单再�
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-window-e2e-'));
   env.KANSHAN_API_MODE = 'mock';
+  env.KANSHAN_DISABLE_ONBOARDING = '1';
   delete env.ELECTRON_RUN_AS_NODE;
   const app = await electron.launch({ args: [process.env.KANSHAN_E2E_APP_PATH ?? resolve('.'), '--no-sandbox'], env });
   try {

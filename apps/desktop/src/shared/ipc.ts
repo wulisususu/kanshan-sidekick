@@ -28,6 +28,8 @@ export interface Prefs {
   selectionShortcutEnabled: boolean;
   selectionShortcut: string;
   demoMode: boolean;
+  /** 首次使用引导里选择「开始体验」后为 true：请求走真实后端（环境变量强制 http 时忽略）。 */
+  useRealService: boolean;
   topics: { followed: string[]; customKeywords: string[] };
   petPosition: { displayId: number; rx: number; ry: number } | null;
   panelSize: Size | null;
@@ -38,6 +40,8 @@ export interface Prefs {
   juggleBest: number;
   laterCards: { title: string; url: string; savedAt: string }[];
   briefSeenAt: string | null;
+  /** 首次使用向导完成（做出任意选择）的时间；null = 还没引导过，下次启动继续弹。 */
+  onboardedAt: string | null;
   /** 看山报“全部”的排序：interest = 按本机关注的主题 / 关键词排序；original = 热榜原顺序。 */
   briefOrder: 'interest' | 'original';
 }
@@ -54,6 +58,7 @@ export const DEFAULT_PREFS: Prefs = {
   selectionShortcutEnabled: false,
   selectionShortcut: 'CommandOrControl+Shift+J',
   demoMode: false,
+  useRealService: false,
   topics: { followed: [], customKeywords: [] },
   petPosition: null,
   panelSize: null,
@@ -63,6 +68,7 @@ export const DEFAULT_PREFS: Prefs = {
   juggleBest: 0,
   laterCards: [],
   briefSeenAt: null,
+  onboardedAt: null,
   briefOrder: 'interest',
 };
 
@@ -72,8 +78,12 @@ export type PrefsResult = { ok: true; prefs: Prefs } | { ok: false; prefs: Prefs
 export interface AppInfo {
   version: string;
   platform: string;
+  /** 当前生效模式（环境变量强制或用户选择后的结果），不是环境变量的原始值。 */
   apiMode: ApiMode;
+  /** 生效的服务地址（内置默认或环境变量覆盖，不再为 null）。 */
   apiBase: string | null;
+  /** 环境变量强制 http（启动器 / CI）：模式不可在应用内切换。 */
+  serviceForced: boolean;
   mockScenario: string | null;
   mockScenarios: string[];
   /** 选中套装（缺素材时为退回后的套装）6 个动作齐全。 */
@@ -86,6 +96,14 @@ export interface AppInfo {
   /** 划词需要的模拟复制能力是否可用（INTERACTION_MAP 7.1）。 */
   selectionCopySupported: boolean;
   isDev: boolean;
+}
+
+/** 首次使用向导的服务探测结果：只报可达性与延迟，不带任何凭证。 */
+export interface ServiceProbe {
+  reachable: boolean;
+  latencyMs: number | null;
+  /** 探测失败时的简短原因（网络断开 / 超时等），用于向导展示。 */
+  reason: 'network' | 'timeout' | 'server' | null;
 }
 
 export interface PetLayout {
@@ -147,6 +165,8 @@ export interface DesktopBridge {
     info(): Promise<AppInfo>;
     quit(): Promise<void>;
     openExternal(url: string): Promise<boolean>;
+    /** 探测生效服务地址的可达性（首次使用向导用，不带凭证）。 */
+    probeService(): Promise<ServiceProbe>;
     setMockScenario(name: string): Promise<void>;
     /** 填写 / 清除体验码（null = 清除）。体验码只在主进程，渲染进程读不回原文。 */
     setAccessCode(code: string | null): Promise<{ ok: boolean; message?: string }>;
@@ -236,6 +256,7 @@ export const IPC = {
   appInfo: 'app:info',
   appQuit: 'app:quit',
   appOpenExternal: 'app:open-external',
+  appProbeService: 'app:probe-service',
   appSetMockScenario: 'app:set-mock-scenario',
   prefsGet: 'prefs:get',
   prefsSet: 'prefs:set',
