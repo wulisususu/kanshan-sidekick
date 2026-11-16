@@ -307,7 +307,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
                   ['games', '游戏记录', '颠球最佳、答题记录、已玩题目、高赞“我更认同”'],
                   ['topics', '关注主题和看山报偏好', ''],
                   ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
-                  ['resume', '重启后恢复任务用的记录', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务，不影响服务端'],
+                  ['resume', '重启后恢复任务用的记录', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务。正在进行的任务会继续，但重启后不再恢复'],
                 ] as [keyof typeof sel, string, string][]
               ).map(([k, label, hint]) => (
                 <label key={k} className="ck">

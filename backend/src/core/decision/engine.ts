@@ -28,7 +28,7 @@ import { CachedZhihuSearch } from '../zhihu/search.js';
 import { EvidenceSet, groupKeyOf, reusableEvidence, similarGroups, type EvidenceEntry } from './evidence.js';
 import { DecisionPlanner, type PlanInput } from './planner.js';
 import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type ReportBody } from './report.js';
-import { applyVerdicts, collectClaims, parseVerdicts, verifyMessages } from './verify.js';
+import { applyVerdicts, claimTexts, collectClaims, parseSummaryVerdict, parseVerdicts, settleSummary, verifyMessages } from './verify.js';
 
 /** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
 const SEARCH_COUNT = 10;
@@ -189,7 +189,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
    */
   private async verify(ctx: TaskContext<DecisionTaskInput>, question: string, depth: DecisionDepth, body: ReportBody, evidence: ZhihuEvidence[], groupKey: (id: string) => string): Promise<Verified | null> {
     const refs = collectClaims(body);
-    if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0 } };
+    if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0, summary: 'unchecked' } };
     const unavailable = (reason: string): Verified => {
       this.o.log?.warn({ taskId: ctx.taskId, reason }, 'decision verification unavailable');
       return { body, verification: { status: 'unavailable', removed: 0, uncertain: 0 }, failReason: reason };
@@ -204,7 +204,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     const timeout = AbortSignal.timeout(this.o.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
     let raw: string;
     try {
-      raw = await this.o.model.chatJson({ messages: verifyMessages(question, refs, evidence, depth) }, AbortSignal.any([ctx.signal, timeout]));
+      raw = await this.o.model.chatJson({ messages: verifyMessages(question, refs, evidence, depth, body.summary) }, AbortSignal.any([ctx.signal, timeout]));
     } catch (err) {
       if (ctx.signal.aborted) return null;
       if (timeout.aborted) return unavailable('核对超时');
@@ -214,7 +214,12 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     const verdicts = parseVerdicts(raw, refs);
     if (!verdicts) return unavailable('核对结果格式不对');
     const applied = applyVerdicts(body, refs, verdicts, groupKey);
-    return { body: applied.body, verification: { status: 'checked', removed: applied.removed, uncertain: applied.uncertain } };
+    // 摘要跟着核对结果走：不能保留已被否定的观点（verify.ts settleSummary）。
+    const settled = settleSummary(body.summary, parseSummaryVerdict(raw), applied.removedTexts, claimTexts(applied.body));
+    return {
+      body: { ...applied.body, summary: settled.summary },
+      verification: { status: 'checked', removed: applied.removed, uncertain: applied.uncertain, summary: settled.state },
+    };
   }
 
   /** 调一次模型（每次扣 1 次 generalModel 额度）。取消时返回 null。 */

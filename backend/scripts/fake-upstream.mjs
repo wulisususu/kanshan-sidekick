@@ -122,7 +122,7 @@ function deepseekJson(messages) {
     } catch {
       claims = [];
     }
-    return { results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })) };
+    return { results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })), summary: { verdict: 'consistent', revised: '' } };
   }
   let ids = [];
   try {

@@ -241,6 +241,8 @@ export interface ReportVerification {
   status: 'checked' | 'unavailable';
   removed: number;
   uncertain: number;
+  /** 摘要与核对后观点的一致性（只在 status=checked 时出现）。 */
+  summary?: 'checked' | 'revised' | 'withheld' | 'unchecked';
 }
 
 /** 暂定（V1.2 §6.2 disagreements: topic + sides[]）。 */

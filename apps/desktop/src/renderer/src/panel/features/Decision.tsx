@@ -7,6 +7,8 @@ import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, Search
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
 import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
+import { lateDecisionTask } from '../../../../shared/decision/resume';
+import { summaryBadge } from '../../../../shared/decision/summary';
 import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import {
@@ -44,8 +46,19 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 晚到的进行中任务（重启恢复）：用户已经在输入时不打断，只提示。 */
+  const [offer, setOffer] = useState<string | null>(null);
+  /** 本次进入页面后用户是否动过（输入、生成计划、从任务页退出）。 */
+  const touched = useRef(false);
+  /** 用户关掉过提示 / 刚从里面退出来的任务，不再自动切过去。 */
+  const dismissed = useRef<string | null>(null);
+  const leaveTask = () => {
+    touched.current = true;
+    if (view.kind === 'task') dismissed.current = view.taskId;
+  };
 
   const makePlan = async (q: string, o: Origin) => {
+    touched.current = true;
     const check = checkQuestion(q);
     if (!check.ok) {
       setError(check.reason === 'too-short' ? '先写下你的问题，至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题，至少 4 个字');
@@ -64,6 +77,9 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
 
   // 进入页面：按 task_id 恢复；同一时间只允许一个决策任务
   useEffect(() => {
+    touched.current = !!(intent.prefill || intent.handoff);
+    dismissed.current = null;
+    setOffer(null);
     const running = Object.values(tasks).find((t) => t.kind === 'decision' && !isTerminal(t.status));
     if (intent.taskId && tasks[intent.taskId]) {
       setView({ kind: 'task', taskId: intent.taskId });
@@ -96,6 +112,44 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [intent.nonce]);
 
+  // 打开页面之后才到的任务（重启恢复要先续期再查快照，常比页面晚到）：每次任务列表变化都再看一次。
+  useEffect(() => {
+    if (view.kind === 'task') {
+      setOffer(null);
+      return;
+    }
+    const pristine = view.kind === 'input' && !busy && !touched.current && question.trim() === '';
+    const a = lateDecisionTask(tasks, { intentTaskId: intent.taskId ?? null, pristine, dismissed: dismissed.current });
+    if (a?.kind === 'switch') setView({ kind: 'task', taskId: a.taskId });
+    setOffer(a?.kind === 'offer' ? a.taskId : null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tasks, view.kind, busy, question]);
+
+  const offerBanner =
+    offer && tasks[offer] ? (
+      <Banner
+        actions={
+          <>
+            <Button size="sm" variant="primary" onClick={() => setView({ kind: 'task', taskId: offer })}>
+              去看看
+            </Button>
+            <Button
+              size="sm"
+              variant="text"
+              onClick={() => {
+                dismissed.current = offer;
+                setOffer(null);
+              }}
+            >
+              先不看
+            </Button>
+          </>
+        }
+      >
+        上次没完成的分析已经恢复，还在进行：{tasks[offer]!.question}
+      </Banner>
+    ) : null;
+
   const start = async (plan: DecisionPlan, angles: SearchAngle[]) => {
     const clean = angles.map((a) => ({ ...a, query: a.query.trim() })).filter((a) => a.query);
     // 接口规范 API-08 / OpenAPI DecisionRequest：2–3 个角度（少于 2 个服务端会返回 400）。
@@ -123,15 +177,18 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
         notice={notice}
         onDismissNotice={() => setNotice(null)}
         onNewQuestion={() => {
+          leaveTask();
           setView({ kind: 'input' });
           setNotice(null);
         }}
         onRetry={(t) => {
+          leaveTask();
           setQuestion(t.question);
           setView({ kind: 'input' });
           void makePlan(t.question, origin);
         }}
         onEditAngles={(t) => {
+          leaveTask();
           setQuestion(t.question);
           void makePlan(t.question, origin);
         }}
@@ -161,6 +218,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       >
         <p className="t-heading">{plan.question}</p>
         <p className="t-meta">看山会从这几个角度在知乎搜索真实回答。可以改关键词，保留 2–3 个。</p>
+        {offerBanner}
         {angles.map((a, i) => (
           <div key={a.angleId} className="row">
             <span className="letter letter--a">{i + 1}</span>
@@ -194,6 +252,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       <p className="t-title">你在纠结什么？</p>
       <p className="t-meta">看山会把问题拆成 2–3 个检索角度，先找来知乎上的真实回答，再整理共识、分歧、少数派和风险。</p>
       {notice && <Banner tone="warn">{notice}</Banner>}
+      {offerBanner}
       <div className="field">
         <textarea
           className="textarea"
@@ -203,7 +262,10 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
           aria-label="你的问题"
           aria-invalid={!!error}
           placeholder="例如：毕业后第一份工作，去大厂还是去创业公司？"
-          onChange={(e) => setQuestion(e.target.value)}
+          onChange={(e) => {
+            touched.current = true;
+            setQuestion(e.target.value);
+          }}
           onKeyDown={(e) => {
             if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
               e.preventDefault();
@@ -239,13 +301,30 @@ function steps(t: TaskView, now: number): TimelineStep[] {
   ];
 }
 
+/** 顶部总结：标出它是否和核对后的观点一致；原总结不展示时，文字是系统说明。 */
+function SummaryCard({ report }: { report: DecisionReport }) {
+  const b = summaryBadge(report.verification);
+  return (
+    <div className="card" style={b.systemNote ? { gap: 6 } : { gap: 6, background: 'var(--accent-soft)', borderColor: 'transparent' }}>
+      <p className={b.systemNote ? 't-meta' : undefined} style={b.systemNote ? { margin: 0 } : { margin: 0, fontSize: 14, lineHeight: '23px' }}>
+        {report.summary}
+      </p>
+      <div className="row">
+        <span className={`verify verify--${b.tone}`} title={b.title}>
+          {b.label}
+        </span>
+      </div>
+    </div>
+  );
+}
+
 /** 报告级核对状态。缺失（旧报告）时不显示任何“已核对”字样。 */
 function VerificationNote({ v }: { v: DecisionReport['verification'] }) {
   if (!v) return null;
   if (v.status === 'unavailable') {
     return <Banner tone="warn">这次没能完成逐条核对，下面的观点只检查了引用格式，请点证据编号对照原文判断。</Banner>;
   }
-  const parts = ['每条观点都对照它引用的回答核对过（摘要是整体归纳，没有逐句核对）'];
+  const parts = ['每条观点都对照它引用的回答核对过'];
   if (v.removed > 0) parts.push(`删掉了 ${v.removed} 条没有得到支持的观点`);
   if (v.uncertain > 0) parts.push(`${v.uncertain} 条标为“未能确认”`);
   return <p className="t-meta">{parts.join('；')}。</p>;
@@ -451,9 +530,7 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
             <p className="section-title" style={{ margin: 0 }}>看山的整理</p>
             <Tag>AI 归纳</Tag>
           </div>
-          <div className="card" style={{ background: 'var(--accent-soft)', borderColor: 'transparent' }}>
-            <p style={{ margin: 0, fontSize: 14, lineHeight: '23px' }}>{t.report.summary}</p>
-          </div>
+          <SummaryCard report={t.report} />
           <VerificationNote v={t.report.verification} />
           <Section title="大家基本同意" items={t.report.consensus} valid={valid} onOpen={setDrawer} />
           {t.report.disagreements.map((d, i) => (

@@ -332,7 +332,8 @@
         "verification": {
           "status": "checked",
           "removed": 0,
-          "uncertain": 0
+          "uncertain": 0,
+          "summary": "checked"
         }
       }
     }

@@ -22,7 +22,7 @@ export const DEPTH_LIMITS: Record<DecisionDepth, { evidence: number; chars: numb
 };
 
 const CLAIM_MAX = 200;
-const SUMMARY_MAX = 400;
+export const SUMMARY_MAX = 400;
 const LIMITATION_MAX = 160;
 const LIMITATIONS_MAX = 6;
 const SIDE_LABELS = ['A', 'B', 'C', 'D'];
@@ -122,7 +122,7 @@ export function repairMessages(original: ModelMessage[], previous: string, probl
 
 const URL_RE = /https?:\/\/|www\.|zhihu\.com|\.com\b|\.cn\b/i;
 /** “1800 赞”“高赞”“点赞最多”这类拿票数当论据的说法；“赞成”“赞扬”等不算。 */
-const VOTE_RE = /\d+\s*(?:个|位|多|万|千)?\s*(?:赞同|点赞|赞(?![成扬美叹许]))|高赞|赞同数|点赞数|获赞|赞数|点赞最多|赞同最多/;
+export const VOTE_RE = /\d+\s*(?:个|位|多|万|千)?\s*(?:赞同|点赞|赞(?![成扬美叹许]))|高赞|赞同数|点赞数|获赞|赞数|点赞最多|赞同最多/;
 
 type Json = Record<string, unknown>;
 const isObj = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);

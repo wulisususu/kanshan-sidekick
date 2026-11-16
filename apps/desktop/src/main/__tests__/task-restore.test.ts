@@ -181,3 +181,66 @@ describe('TaskRuntime.restore（重启后恢复）', () => {
     runtime.dispose();
   });
 });
+
+describe('SessionRecorder（评审回归：清除恢复记录后不能被自动保存写回）', async () => {
+  const { SessionRecorder } = await import('../store/session-recorder');
+  /** 手动推进的定时器。 */
+  const manualTimers = () => {
+    const pending = new Map<number, () => void>();
+    let n = 0;
+    return {
+      set: (fn: () => void) => (pending.set(++n, fn), n),
+      clear: (h: unknown) => void pending.delete(h as number),
+      runAll: () => {
+        const fns = [...pending.values()];
+        pending.clear();
+        fns.forEach((f) => f());
+      },
+      size: () => pending.size,
+    };
+  };
+  const setupRec = () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-rec-'));
+    const store = new SessionStore(dir, fakeCipher());
+    let tasks: PersistedTask[] = [task()];
+    const timers = manualTimers();
+    const rec = new SessionRecorder(store, { token: 'tok-old-abcdefghijklmnop', tasks: [] }, () => tasks, 800, timers);
+    return { dir, store, rec, timers, setTasks: (t: PersistedTask[]) => (tasks = t), file: join(dir, 'session.bin') };
+  };
+
+  it('平时：任务变化防抖保存，领到新 token 立即保存', () => {
+    const { store, rec, timers } = setupRec();
+    rec.persist();
+    expect(store.load()).toEqual({ ok: true, state: { token: null, tasks: [] } }); // 还没写
+    timers.runAll();
+    expect(store.load()).toMatchObject({ ok: true, state: { token: 'tok-old-abcdefghijklmnop', tasks: [{ taskId: 'tsk_ask_1' }] } });
+    rec.setToken('tok-new-abcdefghijklmnop');
+    expect(store.load()).toMatchObject({ ok: true, state: { token: 'tok-new-abcdefghijklmnop' } });
+  });
+
+  it('清除时有等待中的保存：被取消；之后任务继续更新、会话续期、退出保存都不再写回', () => {
+    const { rec, timers, file } = setupRec();
+    rec.persist(true);
+    expect(existsSync(file)).toBe(true);
+    rec.persist(); // 任务刚有更新，保存还在等
+    rec.forget();
+    expect(existsSync(file)).toBe(false);
+    expect(timers.size()).toBe(0);
+    timers.runAll();
+    rec.persist(); // 进行中的任务继续更新
+    timers.runAll();
+    rec.setToken('tok-renewed-abcdefghijklm'); // 续期
+    rec.persist(true); // 退出
+    expect(existsSync(file)).toBe(false);
+  });
+
+  it('清除之后发起新任务：只保存新任务（清除前的任务不写回），恢复正常保存', () => {
+    const { store, rec, setTasks } = setupRec();
+    rec.forget();
+    setTasks([task(), task({ taskId: 'tsk_ask_2', question: '［测试替身］清除之后的新问题' })]);
+    rec.persist(true);
+    const loaded = store.load();
+    expect(loaded.ok && loaded.state.tasks.map((t) => t.taskId)).toEqual(['tsk_ask_2']);
+    expect(loaded.ok && loaded.state.token).toBe('tok-old-abcdefghijklmnop');
+  });
+});

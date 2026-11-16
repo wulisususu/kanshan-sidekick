@@ -13,6 +13,7 @@ import { buildApp } from '../../src/app.js';
 import { EvidenceSet, toEvidence } from '../../src/core/decision/evidence.js';
 import { DecisionPlanner, ruleAngles } from '../../src/core/decision/planner.js';
 import { parseReport, selectForAnalysis } from '../../src/core/decision/report.js';
+import { settleSummary } from '../../src/core/decision/verify.js';
 import { UpstreamError } from '../../src/core/errors.js';
 import type { ModelMessage, ModelPort } from '../../src/core/model/port.js';
 import { QuotaManager } from '../../src/core/quota.js';
@@ -41,7 +42,7 @@ class ScriptedModel implements ModelPort {
   /** 语义核对调用（系统提示词是“事实核对助手”）单独记录；默认全部判为支持并给出全部引用。 */
   verifyCalls: ModelMessage[][] = [];
   verifyReply: Reply | ((claims: { id: string; text: string; evidence_ids: string[] }[]) => string) = (claims) =>
-    JSON.stringify({ results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })) });
+    JSON.stringify({ results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })), summary: { verdict: 'consistent', revised: '' } });
 
   async chatJson(opts: { messages: ModelMessage[] }, signal?: AbortSignal): Promise<string> {
     if (opts.messages[0]?.content.includes('事实核对助手')) {
@@ -704,15 +705,86 @@ describe('服务重启后的任务恢复', () => {
 
 describe('语义核对：结构校验之后逐条对照观点与引用的回答', () => {
   /** 便捷：按观点文本判定（c 的 text 来自 goodReport）。 */
-  const judge = (rule: (text: string, ids: string[]) => { verdict: string; supporting_ids?: string[] }) => (claims: { id: string; text: string; evidence_ids: string[] }[]) =>
-    JSON.stringify({ results: claims.map((c) => ({ id: c.id, supporting_ids: c.evidence_ids, ...rule(c.text, c.evidence_ids) })) });
+  const judge =
+    (rule: (text: string, ids: string[]) => { verdict: string; supporting_ids?: string[] }, summary?: { verdict: string; revised?: string }) =>
+    (claims: { id: string; text: string; evidence_ids: string[] }[]) =>
+      JSON.stringify({ results: claims.map((c) => ({ id: c.id, supporting_ids: c.evidence_ids, ...rule(c.text, c.evidence_ids) })), ...(summary ? { summary } : {}) });
+
+  /** 评审回归：顶部摘要复述了被否定的观点。 */
+  const quitReport = (summary: string) => {
+    const r = JSON.parse(goodReport());
+    r.summary = summary;
+    r.risks = [{ text: '［测试替身］建议立即辞职', evidence_ids: ['E2'], confidence: 'medium' }];
+    return JSON.stringify(r);
+  };
+  const dropQuit = (t: string) => (t.includes('立即辞职') ? { verdict: 'not_supported', supporting_ids: [] } : { verdict: 'supported' });
+
+  it('摘要复述了被删掉的观点、核对模型却判“一致”：原摘要不展示，换成系统说明（withheld）', async () => {
+    const { model, s } = await setup();
+    model.replies = [quitReport('［测试替身］多数回答建议立即辞职，但样本有限。')];
+    model.verifyReply = judge(dropQuit, { verdict: 'consistent', revised: '' });
+    const taskId = await decide(s);
+    const r = (await waitForTask(app!, s, taskId, terminal)).report;
+    expect(r.risks).toEqual([]);
+    expect(r.summary).not.toContain('辞职');
+    expect(r.summary).toContain('删掉了 1 条');
+    expect(r.verification).toMatchObject({ status: 'checked', removed: 1, summary: 'withheld' });
+    // 摘要作为数据交给核对模型
+    expect(model.verifyCalls[0]![1]!.content).toContain('<summary>\n"［测试替身］多数回答建议立即辞职，但样本有限。"\n</summary>');
+  });
+
+  it('核对模型判摘要不一致并给出合格改写：换成改写（revised）', async () => {
+    const { model, s } = await setup();
+    model.replies = [quitReport('［测试替身］多数回答建议立即辞职，但样本有限。')];
+    model.verifyReply = judge(dropQuit, { verdict: 'inconsistent', revised: '［测试替身］回答更看重能否接触核心业务，样本有限。' });
+    const taskId = await decide(s);
+    const r = (await waitForTask(app!, s, taskId, terminal)).report;
+    expect(r.summary).toBe('［测试替身］回答更看重能否接触核心业务，样本有限。');
+    expect(r.verification.summary).toBe('revised');
+  });
+
+  it.each([
+    ['改写仍复述被删观点', '［测试替身］大家还是建议立即辞职。'],
+    ['改写拿赞同数当论据', '［测试替身］高赞回答都认为关键在核心业务。'],
+    ['改写为空', ''],
+  ])('不一致且改写不合格（%s）：不展示摘要（withheld）', async (_name, revised) => {
+    const { model, s } = await setup();
+    model.replies = [quitReport('［测试替身］多数回答建议立即辞职，但样本有限。')];
+    model.verifyReply = judge(dropQuit, { verdict: 'inconsistent', revised });
+    const taskId = await decide(s);
+    const r = (await waitForTask(app!, s, taskId, terminal)).report;
+    expect(r.summary).not.toContain('辞职');
+    expect(r.verification.summary).toBe('withheld');
+  });
+
+  it('删了观点但核对没对摘要给出判断：不展示原摘要；没删观点也没判断：原样保留并标 unchecked', async () => {
+    const a = await setup();
+    a.model.replies = [quitReport('［测试替身］多数回答建议立即辞职，但样本有限。')];
+    a.model.verifyReply = judge(dropQuit);
+    const r1 = (await waitForTask(app!, a.s, await decide(a.s), terminal)).report;
+    expect(r1.verification.summary).toBe('withheld');
+    expect(r1.summary).not.toContain('辞职');
+    await app?.close();
+    app = undefined;
+    const b = await setup();
+    b.model.replies = [goodReport()];
+    b.model.verifyReply = judge(() => ({ verdict: 'supported' }));
+    const r2 = (await waitForTask(app!, b.s, await decide(b.s), terminal)).report;
+    expect(r2.verification.summary).toBe('unchecked');
+    expect(r2.summary).toBe('［测试替身］多数回答认为关键在于能否接触核心业务，但样本有限。');
+  });
+
+  it('被删观点和某条保留观点意思相同：摘要提到它不算复述被删观点', () => {
+    expect(settleSummary('［测试替身］有人带比公司规模更重要', { verdict: 'consistent', revised: '' }, ['有人带比公司规模更重要'], ['［测试替身］有人带比公司规模更重要']).state).toBe('checked');
+    expect(settleSummary('［测试替身］有人带比公司规模更重要', { verdict: 'consistent', revised: '' }, ['有人带比公司规模更重要'], []).state).toBe('withheld');
+  });
 
   it('全部支持：报告标 checked，每条观点标 supported；多一次模型调用、多扣 1 次额度', async () => {
     const { model, s } = await setup();
     model.replies = [goodReport()];
     const taskId = await decide(s);
     const snap = await waitForTask(app!, s, taskId, terminal);
-    expect(snap.report.verification).toEqual({ status: 'checked', removed: 0, uncertain: 0 });
+    expect(snap.report.verification).toEqual({ status: 'checked', removed: 0, uncertain: 0, summary: 'checked' });
     expect(snap.report.consensus[0].verification).toBe('supported');
     expect(model.verifyCalls).toHaveLength(1);
     expect(app!.quota.used('generalModel')).toBe(2); // 分析 1 + 核对 1（计划不在这条路径上）
@@ -825,7 +897,7 @@ describe('语义核对：结构校验之后逐条对照观点与引用的回答'
 // ---------- 相似证据（计划任务 4） ----------
 
 describe('相似证据：同一来源去重、搬运内容分组、立场不同不合并', async () => {
-  const { similarGroups, textSimilarity } = await import('../../src/core/decision/evidence.js');
+  const { sameStance, similarGroups, textSimilarity } = await import('../../src/core/decision/evidence.js');
   const { applyVerdicts, collectClaims } = await import('../../src/core/decision/verify.js');
   const at = '2026-11-14T06:00:00.000Z';
   const long = '［测试替身］我第一份工作去了大厂，前两年基本在做边缘业务，组里流程很重，能学到规范但接触不到核心系统。第三年换到核心组之后才真正成长，所以关键还是能不能进对团队。';
@@ -860,6 +932,23 @@ describe('相似证据：同一来源去重、搬运内容分组、立场不同�
     expect(ev).toHaveLength(3);
     expect(similarGroups(ev)).toEqual([['E1', 'E2']]);
     expect(textSimilarity(ev[0]!.excerpt, ev[2]!.excerpt)).toBeLessThan(0.8);
+  });
+
+  it('评审回归：经历描述相同、结尾“强烈推荐”与“强烈不推荐”：相似度超过阈值也不分组', () => {
+    const bg = '［测试替身］我在一家五百人的公司做了三年后端，前两年加班很多但带教认真，第三年开始独立负责一个模块，薪资涨了两次，年终也按时发。总的来说这家公司';
+    const ev = [
+      toEvidence(item(1, 1, { contentText: `${bg}强烈推荐。` }), 'E1', at)!,
+      toEvidence(item(2, 1, { contentText: `${bg}强烈不推荐。` }), 'E2', at)!,
+      toEvidence(item(3, 1, { contentText: `${bg}很推荐。` }), 'E3', at)!,
+      toEvidence(item(4, 1, { contentText: `${bg}我很后悔。` }), 'E4', at)!,
+    ];
+    expect(textSimilarity(ev[0]!.excerpt, ev[1]!.excerpt)).toBeGreaterThanOrEqual(0.8);
+    expect(sameStance(ev[0]!.excerpt, ev[1]!.excerpt)).toBe(false);
+    expect(sameStance(ev[2]!.excerpt, ev[3]!.excerpt)).toBe(false); // 推荐 / 后悔，没有否定词也算不同
+    expect(similarGroups(ev).flat()).not.toContain('E2');
+    expect(similarGroups(ev).flat()).not.toContain('E4');
+    // 搬运时加几个无关字：仍是同一立场
+    expect(sameStance(long, long.replace('所以关键还是', '所以说到底关键还是'))).toBe(true);
   });
 
   it('共识只引用同一组的两条：不算共识，挪到少数派（不让整份报告作废）；核对时同组两条也只算一条支持', () => {

@@ -185,9 +185,34 @@ export function textSimilarity(a: string, b: string): number {
   return inter / (sa.size + sb.size - inter);
 }
 
+/** 表示立场或否定的字词：两条摘录的不同之处里这些字词的数量对不上，就当作立场可能不同。 */
+const STANCE_MARKERS = ['不', '没', '别', '勿', '未', '非', '无', '推荐', '值得', '后悔', '劝', '坑', '避雷', '反对', '支持', '赞成', '建议', '千万', '划算', '浪费', '喜欢', '讨厌', '满意', '失望', '好', '差'];
+
+const normChars = (t: string) => Array.from(t.replace(/…$/, '').replace(/[\s\p{P}\p{S}]/gu, ''));
+const countOf = (text: string, m: string) => text.split(m).length - 1;
+
+/**
+ * 文字几乎相同的两条摘录，结论是否也一致（评审回归：经历相同、结尾“强烈推荐”与“强烈不推荐”相似度也会超过阈值）。
+ * 去掉共同的开头和结尾，只看中间不同的那一段：两边这一段里否定词、立场词的数量对不上，就判为立场可能不同。
+ * 搬运时加几个无关字（“所以说到底”）不受影响；判断不了的情况一律当作不同，保留为独立来源。
+ */
+export function sameStance(a: string, b: string): boolean {
+  const ca = normChars(a);
+  const cb = normChars(b);
+  let p = 0;
+  while (p < ca.length && p < cb.length && ca[p] === cb[p]) p++;
+  let q = 0;
+  while (q < ca.length - p && q < cb.length - p && ca[ca.length - 1 - q] === cb[cb.length - 1 - q]) q++;
+  // 前后共享的字可能正好是立场词的一部分（“推荐”/“不推荐”）：把差异段两边各扩一个字再数。
+  const da = ca.slice(Math.max(0, p - 1), ca.length - q + 1).join('');
+  const db = cb.slice(Math.max(0, p - 1), cb.length - q + 1).join('');
+  return STANCE_MARKERS.every((m) => countOf(da, m) === countOf(db, m));
+}
+
 /**
  * 内容几乎相同的证据分组（只返回至少 2 条的组，组内按编号排序）。每条证据仍保留自己的 ID 和链接，
  * 分组只用于“不能当成多条独立来源”。传递式合并：A≈B、B≈C 则三者一组。
+ * 合并前还要立场一致（sameStance）：文字再像，结论或否定说法不同也各算各的。
  */
 export function similarGroups(evidence: ZhihuEvidence[], threshold = SIMILAR_THRESHOLD): string[][] {
   const items = evidence.filter((e) => Array.from(e.excerpt).length >= SIMILAR_MIN_CHARS);
@@ -200,7 +225,7 @@ export function similarGroups(evidence: ZhihuEvidence[], threshold = SIMILAR_THR
   };
   for (let i = 0; i < items.length; i++) {
     for (let j = i + 1; j < items.length; j++) {
-      if (textSimilarity(items[i]!.excerpt, items[j]!.excerpt) >= threshold) parent.set(find(items[j]!.evidenceId), find(items[i]!.evidenceId));
+      if (textSimilarity(items[i]!.excerpt, items[j]!.excerpt) >= threshold && sameStance(items[i]!.excerpt, items[j]!.excerpt)) parent.set(find(items[j]!.evidenceId), find(items[i]!.evidenceId));
     }
   }
   const groups = new Map<string, string[]>();

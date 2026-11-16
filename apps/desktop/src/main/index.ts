@@ -16,6 +16,7 @@ import { HttpApiClient } from './api/http-client';
 import { MockApiClient } from './api/mock-client';
 import { ServiceMonitor } from './api/service-monitor';
 import { TaskRuntime } from './api/task-runtime';
+import { SessionRecorder } from './store/session-recorder';
 import { SessionStore, type SessionState } from './store/session-store';
 import { MemoryStore } from './store/memory';
 import { loadDeviceId, PrefsStore } from './store/prefs';
@@ -42,19 +43,11 @@ let runtime: TaskRuntime;
 /** 跨重启恢复：加密保存会话 token 与进行中任务（只在连接真实后端时使用）。 */
 let sessionStore: SessionStore | null = null;
 let sessionState: SessionState = { token: null, tasks: [] };
-let persistTimer: NodeJS.Timeout | null = null;
+let recorder: SessionRecorder | null = null;
 
 /** 保存会话与进行中任务（防抖；退出时立即保存）。安全存储不可用时 SessionStore 什么都不写。 */
 function persistSession(immediate = false): void {
-  if (!sessionStore || !runtime) return;
-  const write = () => {
-    persistTimer = null;
-    sessionState = { ...sessionState, tasks: runtime.persistable() };
-    sessionStore?.save(sessionState);
-  };
-  if (persistTimer) clearTimeout(persistTimer);
-  if (immediate) write();
-  else persistTimer = setTimeout(write, 800);
+  recorder?.persist(immediate);
 }
 let service: ServiceMonitor;
 let tray: Tray | null = null;
@@ -251,9 +244,11 @@ function registerIpc(): void {
   });
   h(IPC.taskList, () => runtime.list());
   h(IPC.taskForgetLocal, () => {
-    // 用户清除本地记录：删掉加密保存的会话凭证与进行中任务记录；当前运行中的订阅不受影响，之后也不再保存旧 token。
+    // 用户清除本地恢复记录：取消等待中的保存并删掉文件。正在进行的任务继续在本次运行里显示，
+    // 但不再写回恢复记录；之后续期也不写 token，直到用户发起新任务（见 SessionRecorder）。
     sessionState = { token: null, tasks: [] };
-    sessionStore?.clear();
+    if (recorder) recorder.forget();
+    else sessionStore?.clear();
   });
   h(IPC.taskResync, (_e, taskId: unknown) => (v.isTaskId(taskId) ? runtime.resync(taskId) : undefined));
 
@@ -364,7 +359,7 @@ app.whenReady().then(() => {
       initialToken: sessionState.token,
       onToken: (token) => {
         sessionState = { ...sessionState, token };
-        persistSession(true);
+        recorder?.setToken(token);
       },
     });
   }
@@ -396,6 +391,7 @@ app.whenReady().then(() => {
     },
     onFinished: onTaskFinished,
   });
+  if (sessionStore) recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
   // 恢复上次退出时还在进行的真实任务（演示模式不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
   if (httpClient && !prefs.get().demoMode && sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
