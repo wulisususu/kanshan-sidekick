@@ -22,7 +22,7 @@ SNAP="$BK/pre-$TS.tar.gz"
 
 mkdir -p "$BK"
 
-echo "== 1/5 快照当前线上代码 =="
+echo "== 1/6 快照当前线上代码 =="
 tar czf "$SNAP" -C "$APP_DIR" --exclude=node_modules --exclude=dist .
 echo "快照：$SNAP（$(du -h "$SNAP" | cut -f1)）"
 
@@ -41,25 +41,38 @@ rollback() {
     && echo "回滚后服务已恢复" || echo "回滚后仍不健康，需要人工介入" >&2
 }
 
-echo "== 2/5 同步代码（提交 $SHA）=="
+echo "== 2/6 校验（不通过就不动线上）=="
+cd "$SRC/backend"
+if ! npm ci --no-audit --no-fund >/tmp/kanshan-ci-install.log 2>&1; then
+  echo "依赖安装失败，见 /tmp/kanshan-ci-install.log" >&2; tail -20 /tmp/kanshan-ci-install.log >&2; exit 1
+fi
+if ! npm run typecheck >/tmp/kanshan-ci-typecheck.log 2>&1; then
+  echo "类型检查失败，线上未变动" >&2; tail -30 /tmp/kanshan-ci-typecheck.log >&2; exit 1
+fi
+if ! npm test >/tmp/kanshan-ci-test.log 2>&1; then
+  echo "测试失败，线上未变动" >&2; grep -E "✗|FAIL|failed|Error" /tmp/kanshan-ci-test.log | head -20 >&2; exit 1
+fi
+echo "校验通过：$(grep -E "Tests +[0-9]+ passed" /tmp/kanshan-ci-test.log | tail -1)"
+
+echo "== 3/6 同步代码（提交 $SHA）=="
 rsync -a --delete --exclude=node_modules --exclude=dist --exclude=data --exclude=.git --exclude=.deployed-commit \
   "$SRC/" "$APP_DIR/"
 chown -R kanshan:kanshan "$APP_DIR"
 chmod +x "$APP_DIR"/deploy/china/*.sh "$APP_DIR"/deploy/*.sh 2>/dev/null || true
 
-echo "== 3/5 安装依赖并构建 =="
+echo "== 4/6 构建 =="
 cd "$APP_DIR/backend"
 npm ci --no-audit --no-fund
 npm run build
 
-echo "== 4/5 重启服务 =="
+echo "== 5/6 重启服务 =="
 systemctl restart "$SERVICE"
 for _ in $(seq 1 40); do
   curl -fsS --noproxy '*' -m 2 "http://127.0.0.1:$PORT/api/v1/health" >/dev/null 2>&1 && break
   sleep 0.5
 done
 
-echo "== 5/5 健康检查 =="
+echo "== 6/6 健康检查 =="
 if ! health=$(curl -fsS --noproxy '*' -m 8 "http://127.0.0.1:$PORT/api/v1/health"); then
   echo "健康检查失败，开始回滚" >&2
   journalctl -u "$SERVICE" -n 30 --no-pager -o cat >&2 || true
