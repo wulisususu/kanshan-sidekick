@@ -6,17 +6,11 @@ import { join } from 'node:path';
 import { BrowserWindow, Menu, screen, shell, type Rectangle } from 'electron';
 import { IPC, type JuggleResult, type PanelOpenRequest, type PetEvent, type PetLayout } from '../shared/ipc';
 import { clampIntoWorkArea, placePanel, type Rect } from '../shared/geometry/panel';
+import { BOX, BOX_X, BOX_Y, EXP_EXTRA_H, EXP_EXTRA_W, PET_H, PET_W } from '../shared/pet/window-geometry';
 import type { PrefsStore } from './store/prefs';
 import { PetPointerWatch } from './pet-pointer';
 
 const here = import.meta.dirname;
-const PET_W = 280;
-const PET_H = 300;
-const EXP_EXTRA_W = 240;
-const EXP_EXTRA_H = 40;
-const BOX = 160;
-const BOX_X = (PET_W - BOX) / 2;
-const BOX_Y = PET_H - BOX - 12;
 const EDGE = 24;
 /** 主进程读取光标位置的周期（毫秒）。 */
 const POINTER_MS = 50;
@@ -175,7 +169,13 @@ export class WindowManager {
   setExpanded(expanded: boolean): PetLayout {
     if (expanded) {
       const wa = this.workAreaFor(this.box);
-      this.side = this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
+      const next: 'left' | 'right' = this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
+      if (next !== this.side) {
+        // 先告诉渲染进程新的展开方向，再改窗口尺寸：窗口挪位那一帧角色就不会按旧方向定位而闪一下
+        this.side = next;
+        if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
+      }
+      this.side = next;
     }
     this.expanded = expanded;
     this.applyPetBounds();
@@ -186,8 +186,11 @@ export class WindowManager {
   setPetFocusable(focusable: boolean): void {
     if (!this.pet) return;
     this.pet.setFocusable(focusable);
-    if (focusable) this.pet.focus();
-    else this.pet.blur();
+    if (focusable) {
+      this.pet.focus();
+      // Windows 上窗口第一次拿到焦点会把“从任务栏移除”的状态冲掉，任务栏就又冒出一个图标
+      this.pet.setSkipTaskbar(true);
+    } else this.pet.blur();
   }
 
   setIgnoreMouse(win: BrowserWindow | null, ignore: boolean): void {

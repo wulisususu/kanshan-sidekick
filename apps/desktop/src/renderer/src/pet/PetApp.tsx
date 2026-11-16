@@ -28,6 +28,7 @@ import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
 import { IconBall, IconBookmark, IconChat, IconGear, IconNews, IconScale } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
+import { BOX_X, MENU_INSET, PET_BOTTOM_INSET, PET_RIGHT_INSET } from '../../../shared/pet/window-geometry';
 import { PetPointerController } from '../../../shared/pet/pointer-state';
 
 const HOVER_WAKE_MS = 600;
@@ -507,9 +508,13 @@ export function PetApp() {
 
   const briefUnread = prefs.briefSeenAt === null || prefs.briefSeenAt.slice(0, 10) !== localDay(new Date());
   const badge = briefUnread || dueMemories.length > 0;
-  const petStyle: CSSProperties = { left: layout.petX, top: layout.petY };
   const sideLeft = layout.side === 'left';
-  const popX = sideLeft ? layout.petX - 12 - 240 : layout.petX + BOX + 12;
+  // 用「到窗口右边/下边的距离」定位角色：展开菜单时窗口向左上变长，浏览器按新尺寸重排，
+  // 角色在同一帧就还在原来的屏幕位置（用 left/top 会先用旧值画一帧，看起来往左闪一下）。
+  const petStyle: CSSProperties = sideLeft
+    ? { right: PET_RIGHT_INSET, bottom: PET_BOTTOM_INSET }
+    : { left: BOX_X, bottom: PET_BOTTOM_INSET };
+  const menuAnchor: CSSProperties = sideLeft ? { right: MENU_INSET, bottom: PET_BOTTOM_INSET } : { left: MENU_INSET, bottom: PET_BOTTOM_INSET };
   const previewX = sideLeft ? Math.max(4, layout.petX - 304) : Math.min(layout.width - 304, layout.petX + BOX + 8);
 
   return (
@@ -559,7 +564,7 @@ export function PetApp() {
       {dropState === 'ok' && <span className="drop-label" style={{ left: layout.petX + 10, top: layout.petY - 18 }}>松手交给看山</span>}
 
       {menuOpen && (
-        <div ref={menuRef} className="menu" role="menu" aria-label="看山快捷菜单" style={{ left: popX, top: Math.max(4, layout.petY + BOX - 300) }} onKeyDown={onMenuKey}>
+        <div ref={menuRef} className="menu" role="menu" aria-label="看山快捷菜单" style={menuAnchor} onKeyDown={onMenuKey}>
           {MENU_ITEMS.map((m) => (
             <button key={m.route} type="button" role="menuitem" className="menu__item" onClick={() => void choose(m.route)}>
               {m.icon}
