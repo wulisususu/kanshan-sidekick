@@ -20,3 +20,8 @@ Thumbs.db
 
 # 本地工具配置
 .claude/
+
+# 本机部署产物（成品、测试材料、交付文档），不进仓库
+/release/
+/tests/
+/delivery/
