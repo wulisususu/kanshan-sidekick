@@ -8,35 +8,22 @@ import type { TaskView } from '../../../../shared/task/model';
 import { isTerminal } from '../../../../shared/api/types';
 import { bridge } from '../../lib/bridge';
 import { loadDraft, saveDraft } from '../../lib/drafts';
-import { errorText } from '../../lib/format';
-import { Banner, Button, DataTag, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { dateLabel, errorText, hhmm } from '../../lib/format';
+import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
+import { Banner, Button, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
 
-const CONV_KEY = 'kanshan.qa.conversation';
+const MAX_HISTORY_CONVERSATIONS = 20;
+const HISTORY_TITLE_CHARS = 40;
 
-interface ConvMarker {
-  conversationId: string | null;
-  startedAt: string;
-}
-
-function readMarker(): ConvMarker {
-  try {
-    const m = JSON.parse(localStorage.getItem(CONV_KEY) ?? 'null') as ConvMarker | null;
-    if (m && typeof m.startedAt === 'string') return m;
-  } catch {
-    /* 读不到就开新会话 */
-  }
-  return { conversationId: null, startedAt: new Date(0).toISOString() };
-}
-
-function writeMarker(m: ConvMarker): void {
-  try {
-    localStorage.setItem(CONV_KEY, JSON.stringify(m));
-  } catch {
-    /* 本机偏好写入失败不影响使用 */
-  }
+function clipTitle(question: string): string {
+  const text = question.trim().replace(/\s+/g, ' ');
+  const chars = Array.from(text);
+  if (!chars.length) return '未命名问题';
+  return chars.length > HISTORY_TITLE_CHARS ? `${chars.slice(0, HISTORY_TITLE_CHARS).join('')}…` : text;
 }
 
 /** 直答按大块推送，前端以打字机方式显现（每 40ms 2–4 字），可跳过。 */
@@ -117,7 +104,9 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const tasks = usePanel((s) => s.tasks);
   const now = usePanel((s) => s.now);
   const motion = usePanel((s) => s.prefs.animation);
-  const [marker, setMarker] = useState<ConvMarker>(readMarker);
+  const refreshTasks = usePanel((s) => s.refreshTasks);
+  const [marker, setMarker] = useState<QaConvMarker>(readQaMarker);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<{ code: string; message: string } | null>(null);
@@ -157,10 +146,45 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   }, [tasks, marker, intent.taskId]);
   const active = turns.find((t) => !isTerminal(t.status)) ?? null;
 
+  const conversations = useMemo(() => {
+    const groups = new Map<string, TaskView[]>();
+    for (const task of Object.values(tasks)) {
+      if (task.kind !== 'ask' || !task.conversationId || task.status === 'cancelled') continue;
+      const list = groups.get(task.conversationId) ?? [];
+      list.push(task);
+      groups.set(task.conversationId, list);
+    }
+    return [...groups.entries()]
+      .map(([id, list]) => {
+        const sorted = list.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const last = sorted[sorted.length - 1];
+        return {
+          id,
+          question: sorted[0]?.question ?? '',
+          at: last?.createdAt ?? '',
+          count: sorted.length,
+          active: sorted.some((t) => !isTerminal(t.status)),
+        };
+      })
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, MAX_HISTORY_CONVERSATIONS);
+  }, [tasks]);
+
   useEffect(() => {
     const el = bodyRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setHistoryOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [historyOpen]);
 
   const send = async () => {
     const check = checkQuestion(input);
@@ -179,7 +203,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     }
     const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
     setMarker(m);
-    writeMarker(m);
+    writeQaMarker(m);
     setInput('');
     setNotice(null);
     stick.current = true;
@@ -188,9 +212,25 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const newConversation = () => {
     const m = { conversationId: null, startedAt: new Date().toISOString() };
     setMarker(m);
-    writeMarker(m);
+    writeQaMarker(m);
     setSubmitError(null);
     inputRef.current?.focus();
+  };
+
+  const openConversation = (conversationId: string) => {
+    const m = { conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeQaMarker(m);
+    setSubmitError(null);
+    setHistoryOpen(false);
+    stick.current = true;
+    inputRef.current?.focus();
+  };
+
+  const removeConversation = async (conversationId: string) => {
+    await bridge.qaHistory.remove(conversationId);
+    await refreshTasks();
+    if (marker.conversationId === conversationId) newConversation();
   };
 
   const n = charLength(input);
@@ -237,7 +277,14 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     <PanelPage
       title="随手问"
       onClose={close}
-      tag={turns.length > 0 && !active ? <Button size="sm" variant="text" onClick={newConversation}>新问题</Button> : undefined}
+      tag={
+        <div className="row" style={{ gap: 2 }}>
+          <Button size="sm" variant="text" onClick={() => setHistoryOpen(true)}>最近</Button>
+          {turns.length > 0 && !active && (
+            <Button size="sm" variant="text" onClick={newConversation}>新问题</Button>
+          )}
+        </div>
+      }
       footer={footer}
       bodyRef={bodyRef}
     >
@@ -275,6 +322,54 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             <Banner tone={submitError.code === 'QUOTA_EXHAUSTED' ? 'warn' : 'err'}>{submitError.message}</Banner>
           ))}
       </div>
+
+      {historyOpen && (
+        <>
+          <div className="dialog-scrim" style={{ background: 'rgba(22,24,29,.16)' }} onClick={() => setHistoryOpen(false)} />
+          <div className="drawer" role="dialog" aria-label="最近记录">
+            <div className="drawer__body">
+              <div className="row">
+                <p className="t-heading grow" style={{ margin: 0 }}>最近记录</p>
+                <IconButton label="关闭最近记录" onClick={() => setHistoryOpen(false)}>
+                  <IconClose />
+                </IconButton>
+              </div>
+              {conversations.length === 0 ? (
+                <p className="t-meta">还没有历史对话</p>
+              ) : (
+                conversations.map((c) => {
+                  const title = clipTitle(c.question);
+                  const current = c.id === marker.conversationId;
+                  return (
+                    <div key={c.id} className={`hist-item${current ? ' hist-item--current' : ''}`}>
+                      <button
+                        type="button"
+                        className="hist-item__main"
+                        aria-label={`打开对话：${title}`}
+                        aria-current={current ? 'true' : undefined}
+                        onClick={() => openConversation(c.id)}
+                      >
+                        <span className="hist-item__title">{title}</span>
+                        <span className="hist-item__meta">{c.count} 轮 · {dateLabel(c.at)} {hhmm(c.at)}</span>
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="text"
+                        disabled={c.active}
+                        title={c.active ? '正在回答，结束后可删除' : undefined}
+                        aria-label={`删除对话：${title}`}
+                        onClick={() => void removeConversation(c.id)}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </>
+      )}
     </PanelPage>
   );
 }

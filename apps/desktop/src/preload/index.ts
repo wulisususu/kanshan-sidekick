@@ -51,6 +51,10 @@ const bridge: DesktopBridge = {
     forgetLocal: () => invoke(IPC.taskForgetLocal),
     onUpdate: (cb) => listen(IPC.taskUpdate, cb),
   },
+  qaHistory: {
+    remove: (conversationId) => invoke(IPC.qaHistoryRemove, conversationId),
+    clearAll: () => invoke(IPC.qaHistoryClearAll),
+  },
   service: {
     status: () => invoke(IPC.serviceStatus),
     onStatus: (cb) => listen(IPC.serviceChanged, cb),

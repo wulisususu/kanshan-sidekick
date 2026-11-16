@@ -74,6 +74,30 @@ export class TaskRuntime {
     return this.entries.get(taskId)?.view ?? null;
   }
 
+  /** 删除本机历史时同步移出已结束的 ask；进行中的任务保留，结束后由 record 重新写入历史。 */
+  forgetConversation(conversationId: string): number {
+    if (!conversationId) return 0;
+    let n = 0;
+    for (const [taskId, entry] of this.entries) {
+      if (entry.view.kind === 'ask' && entry.view.conversationId === conversationId && isTerminal(entry.view.status)) {
+        this.entries.delete(taskId);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  forgetTerminalAsk(): number {
+    let n = 0;
+    for (const [taskId, entry] of this.entries) {
+      if (entry.view.kind === 'ask' && isTerminal(entry.view.status)) {
+        this.entries.delete(taskId);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** 登记服务端已创建的任务并开始订阅。 */
   track(created: TaskCreated, meta: TaskMeta, dataMode: DataMode): TaskView {
     const view = createTaskView({

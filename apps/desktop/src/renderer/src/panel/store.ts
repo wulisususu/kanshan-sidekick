@@ -15,6 +15,7 @@ interface PanelState {
   tasks: Record<string, TaskView>;
   now: number;
   init(): () => void;
+  refreshTasks(): Promise<void>;
   setPrefs(patch: PrefsPatch): Promise<string | null>;
 }
 
@@ -25,6 +26,10 @@ export const usePanel = create<PanelState>((set) => ({
   service: 'available',
   tasks: {},
   now: Date.now(),
+  async refreshTasks() {
+    const list = await bridge.tasks.list();
+    set({ tasks: Object.fromEntries(list.map((t) => [t.taskId, t])) });
+  },
   init() {
     void bridge.app.info().then((info) => set({ info }));
     void bridge.prefs.get().then((prefs) => set({ prefs }));

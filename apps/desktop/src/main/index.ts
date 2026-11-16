@@ -6,7 +6,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMon
 import { join } from 'node:path';
 import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult } from '../shared/ipc';
 import { effectiveApiMode, probeService } from './api/service-mode';
-import type { ApiResult } from '../shared/api/types';
+import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
 import type { TaskView } from '../shared/task/model';
@@ -23,6 +23,7 @@ import { SessionRecorder } from './store/session-recorder';
 import { SessionStore, type SessionState } from './store/session-store';
 import { MemoryStore } from './store/memory';
 import { DraftStore, isDraftKey } from './store/draft-store';
+import { QaHistoryStore } from './store/qa-history';
 import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
 import { WindowManager } from './windows';
@@ -48,6 +49,7 @@ let prefs: PrefsStore;
 let windows: WindowManager;
 let memory: MemoryStore;
 let drafts: DraftStore;
+let qaHistory: QaHistoryStore;
 let runtime: TaskRuntime;
 /** 跨重启恢复：加密保存会话 token 与进行中任务（只在连接真实后端时使用）。 */
 let sessionStore: SessionStore | null = null;
@@ -308,7 +310,22 @@ function registerIpc(): void {
     if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     return service.observe(await runtime.cancel(taskId));
   });
-  h(IPC.taskList, () => runtime.list());
+  h(IPC.taskList, () => {
+    const live = runtime.list();
+    const liveIds = new Set(live.map((t) => t.taskId));
+    return [...live, ...qaHistory.views().filter((t) => !liveIds.has(t.taskId))].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  });
+  h(IPC.qaHistoryRemove, (_e, conversationId: unknown) => {
+    if (typeof conversationId !== 'string' || !conversationId) return 0;
+    const removed = qaHistory.remove(conversationId);
+    runtime.forgetConversation(conversationId);
+    return removed;
+  });
+  h(IPC.qaHistoryClearAll, () => {
+    const removed = qaHistory.clearAll();
+    runtime.forgetTerminalAsk();
+    return removed;
+  });
   h(IPC.taskForgetLocal, () => {
     // 用户清除本地恢复记录：取消等待中的保存并删掉文件。正在进行的任务继续在本次运行里显示，
     // 但不再写回恢复记录；之后续期也不写 token，直到用户发起新任务（见 SessionRecorder）。
@@ -426,6 +443,11 @@ app.whenReady().then(() => {
     encrypt: (s) => safeStorage.encryptString(s),
     decrypt: (b) => safeStorage.decryptString(b),
   });
+  qaHistory = new QaHistoryStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
   mockClient = new MockApiClient({ scenario: () => mockScenario });
   // 体验码存储无条件创建：演示模式下也能先保存体验码，首次使用向导里选择「开始体验」时即开即用。
   accessStore = new AccessCodeStore(userData, {
@@ -491,6 +513,7 @@ app.whenReady().then(() => {
   runtime = new TaskRuntime({
     client,
     onUpdate: (view) => {
+      if (view.kind === 'ask' && isTerminal(view.status) && view.status !== 'cancelled') qaHistory.record(view);
       windows.broadcast(IPC.taskUpdate, view);
       persistSession();
     },

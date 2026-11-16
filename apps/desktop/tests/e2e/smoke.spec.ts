@@ -45,7 +45,7 @@ test('桌宠窗口启动，安全边界生效', async () => {
   const env = await pet.evaluate(() => ({ require: typeof (window as unknown as { require?: unknown }).require, process: typeof (window as unknown as { process?: unknown }).process, bridge: Object.keys(window.kanshan) }));
   expect(env.require).toBe('undefined');
   expect(env.process).toBe('undefined');
-  expect(env.bridge.sort()).toEqual(['api', 'app', 'drafts', 'game', 'memory', 'panel', 'pet', 'prefs', 'service', 'tasks']);
+  expect(env.bridge.sort()).toEqual(['api', 'app', 'drafts', 'game', 'memory', 'panel', 'pet', 'prefs', 'qaHistory', 'service', 'tasks']);
   const prefs = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ ci: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.contextIsolation, ni: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.nodeIntegration, sb: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.sandbox })));
   expect(prefs.every((p) => p.ci === true && p.ni === false && p.sb === true)).toBe(true);
   await pet.screenshot({ path: join(SHOTS, '01-pet.png') });

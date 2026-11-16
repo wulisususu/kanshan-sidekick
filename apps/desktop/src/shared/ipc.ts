@@ -211,6 +211,11 @@ export interface DesktopBridge {
     forgetLocal(): Promise<void>;
     onUpdate(cb: (view: TaskView) => void): () => void;
   };
+  /** 随手问会话历史（本机加密；删除整段会话）。 */
+  qaHistory: {
+    remove(conversationId: string): Promise<number>;
+    clearAll(): Promise<number>;
+  };
   service: {
     status(): Promise<ServiceStatus>;
     onStatus(cb: (s: ServiceStatus) => void): () => void;
@@ -289,6 +294,8 @@ export const IPC = {
   taskResync: 'task:resync',
   taskForgetLocal: 'task:forget-local',
   taskUpdate: 'task:update',
+  qaHistoryRemove: 'qa-history:remove',
+  qaHistoryClearAll: 'qa-history:clear-all',
   serviceStatus: 'service:status',
   serviceChanged: 'service:changed',
   petLayout: 'pet:layout',

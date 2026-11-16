@@ -7,6 +7,7 @@ import type { Prefs, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
+import { clearQaMarker } from '../../lib/qa-marker';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, Switch, Tag } from '../../design-system';
 import { IconChevron } from '../../design-system/icons';
 import { usePanel } from '../store';
@@ -385,7 +386,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
   const [drawer, setDrawer] = useState(false);
   const [memCount, setMemCount] = useState<number | null>(null);
   const info = usePanel((s) => s.info);
-  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false });
+  const [sel, setSel] = useState({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false, history: false });
   const [confirm, setConfirm] = useState(false);
   useEffect(() => {
     void bridge.memory.list().then((r) => setMemCount(r.ok ? r.data.length : null));
@@ -405,6 +406,11 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
     if (Object.keys(patch).length) await apply(patch);
     if (sel.resume) await bridge.tasks.forgetLocal();
     if (sel.drafts) await bridge.drafts.clearAll();
+    if (sel.history) {
+      await bridge.qaHistory.clearAll();
+      clearQaMarker();
+      await usePanel.getState().refreshTasks();
+    }
     if (sel.games) {
       try {
         localStorage.removeItem('kanshan.highvote.pack');
@@ -413,7 +419,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       }
     }
     setDrawer(false);
-    setSel({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false });
+    setSel({ memory: false, games: false, topics: false, later: false, resume: false, drafts: false, history: false });
     toast(`已清除 ${n} 项`);
   };
 
@@ -426,7 +432,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       <p className="set-row__title" style={{ fontWeight: 700 }}>会发送到看山服务器的</p>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>只留在这台电脑上的</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、未提交的草稿（加密，30 天自动过期）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、未提交的草稿（加密，30 天自动过期）、随手问历史（加密，最近 20 段）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
       {info?.safeStorageAvailable === false && (
         <Banner tone="warn">系统安全存储不可用：看山记得不能使用，关闭应用后进行中的任务也无法在下次启动时恢复。看山不会改用明文保存这些内容。</Banner>
       )}
@@ -446,6 +452,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
                   ['topics', '关注主题和看山报偏好', ''],
                   ['later', '“稍后看”的问题卡', `${prefs.laterCards.length} 张`],
                   ['drafts', '未提交的草稿', '随手问 / 帮我拿主意 / 记忆表单没有发出去的文字（加密保存，30 天自动过期）'],
+                  ['history', '随手问历史', info?.safeStorageAvailable === false ? '系统安全存储不可用：只在本次运行保留' : '最近 20 段问答（加密保存）'],
                   ['resume', '重启后恢复任务用的记录', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务。正在进行的任务会继续，但重启后不再恢复'],
                 ] as [keyof typeof sel, string, string][]
               ).map(([k, label, hint]) => (
