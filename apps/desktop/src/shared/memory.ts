@@ -32,6 +32,13 @@ export function groupOf(m: KanshanMemory, today: string): MemoryGroup {
 export const localDay = (d: Date): string =>
   `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 
+/** 把 ISO 时间转成本地日期；无效值返回 null（不能直接截 ISO 前 10 位，那是 UTC 日期）。 */
+export const localDayOf = (iso: string | null): string | null => {
+  if (!iso) return null;
+  const d = new Date(iso);
+  return Number.isNaN(d.getTime()) ? null : localDay(d);
+};
+
 export function addDays(day: string, n: number): string {
   const [y, m, d] = day.split('-').map(Number);
   const dt = new Date(y, m - 1, d + n);

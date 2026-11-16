@@ -22,7 +22,7 @@ import {
 import { hit, type HitMask } from '../../../shared/pet/hitmap';
 import { petTaskSignal, type TaskView } from '../../../shared/task/model';
 import { prepareText, type PreparedText } from '../../../shared/text/limit';
-import { localDay, dueReminders, type KanshanMemory } from '../../../shared/memory';
+import { localDay, localDayOf, dueReminders, type KanshanMemory } from '../../../shared/memory';
 import { bridge } from '../lib/bridge';
 import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
@@ -509,7 +509,7 @@ export function PetApp() {
 
   if (!layout) return null;
 
-  const briefUnread = prefs.briefSeenAt === null || prefs.briefSeenAt.slice(0, 10) !== localDay(new Date());
+  const briefUnread = localDayOf(prefs.briefSeenAt) !== localDay(new Date());
   const badge = briefUnread || dueMemories.length > 0;
   const sideLeft = layout.side === 'left';
   // 用「到窗口右边/下边的距离」定位角色：展开菜单时窗口向左上变长，浏览器按新尺寸重排，

@@ -2,10 +2,11 @@
  * 今日看山报（画板 10；接口规范 API-04）。
  * 主题只按本地关键词匹配（B10），不显示官方分类；“30 秒看懂”复用决策计划接口。
  */
-import { useCallback, useEffect, useMemo, useState, type CSSProperties } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { ApiResult, BriefData, HotTopic } from '../../../../shared/api/types';
 import { applyTopicFilter, rankByInterest, TOPIC_PRESETS, type RankedTopic } from '../../../../shared/brief/keywords';
 import { isAllowedThumb } from '../../../../shared/brief/cover';
+import { localDay, localDayOf } from '../../../../shared/memory';
 import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, Skeleton, StateView, useDelayedFlag } from '../../design-system';
@@ -57,6 +58,7 @@ export function DailyBrief({ navigate, close }: PageProps) {
   const [keyword, setKeyword] = useState('');
   const [bannerHidden, setBannerHidden] = useState(false);
   const showSkeleton = useDelayedFlag(loading);
+  const seenMarked = useRef(false);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -67,8 +69,7 @@ export function DailyBrief({ navigate, close }: PageProps) {
 
   useEffect(() => {
     void load();
-    void setPrefs({ briefSeenAt: new Date().toISOString() });
-  }, [load, setPrefs]);
+  }, [load]);
 
   const custom = prefs.topics.customKeywords;
   const followed = prefs.topics.followed;
@@ -82,6 +83,38 @@ export function DailyBrief({ navigate, close }: PageProps) {
     return res.data.items.map((item, index) => ({ item, index, reasons: [] }));
   }, [res, active, custom, followed, byInterest]);
   const items = ranked.map((r) => r.item);
+
+  // 已读只在“加载成功 + 有可展示条目 + 面板可见 + 列表完成首帧”后写入；
+  // 失败、空列表、筛选后无条目都不清除桌宠未读。
+  useEffect(() => {
+    if (seenMarked.current || loading || !res?.ok || detail || items.length === 0) return;
+    let first = 0;
+    let second = 0;
+    const mark = () => {
+      if (seenMarked.current || document.visibilityState !== 'visible') return;
+      seenMarked.current = true;
+      if (localDayOf(prefs.briefSeenAt) === localDay(new Date())) return;
+      void setPrefs({ briefSeenAt: new Date().toISOString() });
+    };
+    const schedule = () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+      first = window.requestAnimationFrame(() => {
+        second = window.requestAnimationFrame(mark);
+      });
+    };
+    if (document.visibilityState === 'visible') schedule();
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') schedule();
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.cancelAnimationFrame(first);
+      window.cancelAnimationFrame(second);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [loading, res, detail, items.length, prefs.briefSeenAt, setPrefs]);
+
   const activePreset = TOPIC_PRESETS.find((p) => p.id === active) ?? null;
   const toggleFollow = (id: string) =>
     void setPrefs({ topics: { ...prefs.topics, followed: followed.includes(id) ? followed.filter((x) => x !== id) : [...followed, id] } });
