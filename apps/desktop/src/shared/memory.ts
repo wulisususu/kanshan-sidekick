@@ -45,7 +45,12 @@ export function addDays(day: string, n: number): string {
   return localDay(dt);
 }
 
-/** 到期且今天还没提醒过的记忆。 */
+/** 到期且仍未处理的记忆（包含今天已提醒但尚未行动的）。 */
+export function dueMemories(list: KanshanMemory[], today: string): KanshanMemory[] {
+  return list.filter((m) => groupOf(m, today) === 'due');
+}
+
+/** 到期且今天还没提醒过的记忆（提醒触发用，和角标的到期未处理区分开）。 */
 export function dueReminders(list: KanshanMemory[], today: string): KanshanMemory[] {
   return list.filter((m) => groupOf(m, today) === 'due' && m.lastRemindedOn !== today);
 }

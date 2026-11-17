@@ -22,7 +22,7 @@ import {
 import { hit, type HitMask } from '../../../shared/pet/hitmap';
 import { petTaskSignal, type TaskView } from '../../../shared/task/model';
 import { prepareText, type PreparedText } from '../../../shared/text/limit';
-import { localDay, localDayOf, dueReminders, type KanshanMemory } from '../../../shared/memory';
+import { localDay, localDayOf, dueMemories as dueMemoryList, dueReminders, type KanshanMemory } from '../../../shared/memory';
 import { bridge } from '../lib/bridge';
 import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
@@ -81,6 +81,7 @@ export function PetApp() {
   const [dropState, setDropState] = useState<'none' | 'ok' | 'bad'>('none');
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [dueMemories, setDueMemories] = useState<KanshanMemory[]>([]);
+  const [reminderDue, setReminderDue] = useState<KanshanMemory[]>([]);
   const [outfits, setOutfits] = useState<Outfit[] | null>(null);
   const masks = useRef(new Map<PetAction, HitMask>());
   /** 穿透 / 可点击状态（shared/pet/pointer-state.ts）。over 通过 ref 取最新的热区判断。 */
@@ -138,7 +139,12 @@ export function PetApp() {
 
   const refreshMemories = useCallback(async () => {
     const r = await bridge.memory.list();
-    if (r.ok) setDueMemories(dueReminders(r.data.map((m) => ({ ...m, lastRemindedOn: null })), localDay(new Date())));
+    if (r.ok) {
+      const today = localDay(new Date());
+      // 角标看“到期未处理”；提醒气泡看“今天还没提醒过”，不要伪造 lastRemindedOn。
+      setDueMemories(dueMemoryList(r.data, today));
+      setReminderDue(dueReminders(r.data, today));
+    }
   }, []);
 
   const pushBubble = useCallback((b: Bubble) => {
@@ -510,7 +516,7 @@ export function PetApp() {
   if (!layout) return null;
 
   const briefUnread = localDayOf(prefs.briefSeenAt) !== localDay(new Date());
-  const badge = briefUnread || dueMemories.length > 0;
+  const badge = briefUnread || reminderDue.length > 0;
   const sideLeft = layout.side === 'left';
   // 用「到窗口右边/下边的距离」定位角色：展开菜单时窗口向左上变长，浏览器按新尺寸重排，
   // 角色在同一帧就还在原来的屏幕位置（用 left/top 会先用旧值画一帧，看起来往左闪一下）。

@@ -42,14 +42,24 @@ function useTypewriter(full: string, instant: boolean): [string, () => void] {
   return [full.slice(0, Math.min(shown, full.length)), () => setShown(full.length)];
 }
 
-function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void }) {
+function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void; onRetry: () => Promise<void>; retryDisabled: boolean }) {
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
   const [allSources, setAllSources] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const answerFailed = task.answerStatus === 'failed';
   const sourcesFailed = task.sourceStatus === 'failed';
   const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
   const typing = text.length < task.answer.length;
   const cancel = () => void bridge.tasks.cancel(task.taskId);
+  const retry = async () => {
+    if (retrying || retryDisabled) return;
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      setRetrying(false);
+    }
+  };
   const authors = distinctAuthorCount(task.sources);
   const shownSources = previewSources(task.sources, allSources);
 
@@ -114,6 +124,14 @@ function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: numb
             </div>
           )}
         </>
+      )}
+      {task.status === 'failed' && (
+        <div className="row">
+          <Button size="sm" variant="primary" disabled={retryDisabled || retrying} onClick={() => void retry()}>
+            {retrying ? '正在重新回答…' : '重新回答'}
+          </Button>
+          <span className="t-meta">沿用这个问题和当前会话</span>
+        </div>
       )}
     </div>
   );
@@ -228,6 +246,19 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     stick.current = true;
   };
 
+  const retryQuestion = async (question: string, conversationId: string | null) => {
+    setSubmitError(null);
+    const r = await bridge.tasks.ask({ question, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
+    if (!r.ok) {
+      setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+      return;
+    }
+    const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeQaMarker(m);
+    stick.current = true;
+  };
+
   const newConversation = () => {
     const m = { conversationId: null, startedAt: new Date().toISOString() };
     setMarker(m);
@@ -322,7 +353,15 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
           </div>
         )}
         {turns.map((t) => (
-          <Turn key={t.taskId} task={t} now={now} instantText={motion === 'off'} onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })} />
+          <Turn
+            key={t.taskId}
+            task={t}
+            now={now}
+            instantText={motion === 'off'}
+            onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })}
+            onRetry={() => retryQuestion(t.question, t.conversationId)}
+            retryDisabled={!!active || sending}
+          />
         ))}
         {submitError &&
           (submitError.code === 'NETWORK_ERROR' ? (

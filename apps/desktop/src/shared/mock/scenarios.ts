@@ -8,7 +8,7 @@ import mockContract from '../../../../../contracts/mock/scenarios.json';
 export interface MockProfile {
   brief: 'live' | 'stale' | 'empty' | 'unavailable';
   game: 'valid' | 'empty';
-  ask: 'success' | 'only-answer' | 'only-sources' | 'quota-fallback' | 'many-sources';
+  ask: 'success' | 'only-answer' | 'only-sources' | 'quota-fallback' | 'many-sources' | 'failed';
   decision: 'evidence-first' | 'analysis-fail';
   stream: 'normal' | 'reconnecting' | 'result-unknown';
   service: 'available' | 'quota-exhausted';
