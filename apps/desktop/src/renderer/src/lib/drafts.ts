@@ -24,6 +24,20 @@ export function saveDraft(key: string, content: string): void {
   );
 }
 
+/** 立即保存（用于重要的延后问题，避免面板马上关闭时防抖还没落盘）。 */
+export function saveDraftNow(key: string, content: string): void {
+  const pending = timers.get(key);
+  if (pending) {
+    window.clearTimeout(pending);
+    timers.delete(key);
+  }
+  if (!content.trim() || content === '{}') {
+    clearDraft(key);
+    return;
+  }
+  bridge.drafts.set(key, content);
+}
+
 /** 清除草稿。先取消挂起的防抖保存，避免“最后一次输入”在清除后又把草稿写回来。 */
 export function clearDraft(key: string): void {
   const pending = timers.get(key);

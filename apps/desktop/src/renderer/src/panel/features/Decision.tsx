@@ -2,7 +2,7 @@
  * 帮我拿主意（画板 09；接口规范 API-07/08/09/10/11/12）。
  * 证据先行；关闭面板、隐藏窗口、断线都不取消任务；只有“取消分析”会。
  */
-import { useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
 import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef } from '../../../../shared/api/types';
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
@@ -10,7 +10,7 @@ import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
 import { bridge } from '../../lib/bridge';
-import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
+import { clearDraft, loadDraft, saveDraft, saveDraftNow } from '../../lib/drafts';
 import { errorText, hhmm } from '../../lib/format';
 import {
   Banner,
@@ -37,6 +37,41 @@ interface Origin {
 }
 
 const PREF_KEY = (taskId: string) => `kanshan.decision.lean.${taskId}`;
+const PENDING_KEY = 'decision-pending';
+const SOURCE_CONTEXTS: DecisionSourceContext[] = ['panel', 'pet', 'hot-topic', 'high-vote'];
+
+interface PendingQuestion {
+  question: string;
+  origin: Origin;
+}
+
+function isPending(v: unknown): v is PendingQuestion {
+  if (!v || typeof v !== 'object') return false;
+  const p = v as { question?: unknown; origin?: unknown };
+  if (typeof p.question !== 'string' || !p.question.trim()) return false;
+  const o = p.origin as { sourceContext?: unknown; sourceRef?: unknown } | null;
+  if (!o || !SOURCE_CONTEXTS.includes(o.sourceContext as DecisionSourceContext)) return false;
+  if (o.sourceRef !== null) {
+    if (!o.sourceRef || typeof o.sourceRef !== 'object') return false;
+    const r = o.sourceRef as { questionId?: unknown; url?: unknown };
+    if (r.questionId !== undefined && r.questionId !== null && typeof r.questionId !== 'string') return false;
+    if (r.url !== undefined && r.url !== null && typeof r.url !== 'string') return false;
+  }
+  return true;
+}
+
+/** 每个分歧独立保存“我更认同”的选择；旧版单字符串不迁移。 */
+function readLeans(taskId: string): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(PREF_KEY(taskId));
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    return Object.fromEntries(Object.entries(parsed).filter(([, v]) => typeof v === 'string')) as Record<string, string>;
+  } catch {
+    return {};
+  }
+}
 
 /** 用户已经看过或关掉过提示的决策任务（面板存活期间）：晚到的任务看过一次就不再自动切过去。 */
 const seenTasks = new Set<string>();
@@ -52,6 +87,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   const [notice, setNotice] = useState<string | null>(null);
   /** 晚到的进行中任务（重启恢复）：用户已经在输入时不打断，只提示。 */
   const [offer, setOffer] = useState<string | null>(null);
+  /** 分析进行中时新带入的问题；独立于输入草稿，等当前任务结束后可继续。 */
+  const [pending, setPending] = useState<PendingQuestion | null>(null);
   /** 本次进入页面后用户是否动过（输入、生成计划、从任务页退出）。 */
   const touched = useRef(false);
   /** 本次进入页面后用户关掉过提示 / 刚从里面退出来的任务，不再自动切过去。 */
@@ -60,16 +97,24 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     touched.current = true;
     if (view.kind === 'task') dismissed.current.add(view.taskId);
   };
+  const rememberPending = (p: PendingQuestion) => {
+    setPending(p);
+    saveDraftNow(PENDING_KEY, JSON.stringify(p));
+  };
+  const forgetPending = () => {
+    setPending(null);
+    clearDraft(PENDING_KEY);
+  };
   useEffect(() => {
     if (view.kind === 'task') seenTasks.add(view.taskId);
   }, [view]);
 
-  const makePlan = async (q: string, o: Origin) => {
+  const makePlan = async (q: string, o: Origin): Promise<boolean> => {
     touched.current = true;
     const check = checkQuestion(q);
     if (!check.ok) {
       setError(check.reason === 'too-short' ? '先写下你的问题，至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题，至少 4 个字');
-      return;
+      return false;
     }
     setBusy(true);
     setError(null);
@@ -77,9 +122,10 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     setBusy(false);
     if (!r.ok) {
       setError(errorText(r.error.code, r.error.message));
-      return;
+      return false;
     }
     setView({ kind: 'plan', plan: r.data, angles: r.data.angles.slice(0, 3) });
+    return true;
   };
 
   // 进入页面：按 task_id 恢复；同一时间只允许一个决策任务
@@ -94,9 +140,16 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     }
     if (running) {
       setView({ kind: 'task', taskId: running.taskId });
-      if (intent.prefill || intent.handoff) setNotice('还有一个分析在进行中，先看完它；新的问题已经帮你记下了。');
-      if (intent.prefill) setQuestion(intent.prefill.text);
-      if (intent.handoff) setQuestion(intent.handoff.question);
+      if (intent.handoff) {
+        rememberPending({
+          question: intent.handoff.question,
+          origin: { sourceContext: intent.handoff.sourceContext, sourceRef: { questionId: intent.handoff.questionId, url: intent.handoff.url } },
+        });
+        setNotice('还有一个分析在进行中，先看完它；新的问题已经帮你记下了。');
+      } else if (intent.prefill) {
+        rememberPending({ question: intent.prefill.text, origin: { sourceContext: 'pet', sourceRef: null } });
+        setNotice('还有一个分析在进行中，先看完它；新的问题已经帮你记下了。');
+      }
       return;
     }
     if (intent.handoff) {
@@ -131,6 +184,15 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   useEffect(() => {
     saveDraft('decision', JSON.stringify(question));
   }, [question]);
+
+  // 独立恢复“分析进行中被带入的新问题”，不跟输入草稿互相清除。
+  useEffect(() => {
+    void loadDraft<PendingQuestion>(PENDING_KEY, (v) => (isPending(v) ? v : null)).then((p) => {
+      if (p) setPending((cur) => cur ?? p);
+    });
+    // 只在挂载时恢复一次
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // 打开页面之后才到的任务（重启恢复要先续期再查快照，常比页面晚到）：每次任务列表变化都再看一次。
   useEffect(() => {
@@ -172,6 +234,39 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       </Banner>
     ) : null;
 
+  const pendingBlocked = useMemo(() => Object.values(tasks).some((t) => t.kind === 'decision' && !isTerminal(t.status)), [tasks]);
+
+  const analyzePending = async () => {
+    if (!pending || busy || pendingBlocked) return;
+    const p = pending;
+    setQuestion(p.question);
+    setOrigin(p.origin);
+    setError(null);
+    const ok = await makePlan(p.question, p.origin);
+    if (ok) forgetPending();
+    else setView({ kind: 'input' });
+  };
+
+  const dismissPending = () => {
+    forgetPending();
+    setNotice(null);
+  };
+
+  const pendingBanner = pending ? (
+    <Banner
+      actions={
+        <>
+          <Button size="sm" variant="primary" disabled={busy || pendingBlocked} onClick={() => void analyzePending()}>
+            {pendingBlocked ? '当前分析完成后可继续' : '分析刚才的问题'}
+          </Button>
+          <Button size="sm" variant="text" onClick={dismissPending}>不用了</Button>
+        </>
+      }
+    >
+      刚才的问题已经记下：{pending.question}
+    </Banner>
+  ) : null;
+
   const start = async (plan: DecisionPlan, angles: SearchAngle[]) => {
     const clean = angles.map((a) => ({ ...a, query: a.query.trim() })).filter((a) => a.query);
     // 接口规范 API-08 / OpenAPI DecisionRequest：2–3 个角度（少于 2 个服务端会返回 400）。
@@ -195,10 +290,12 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   if (view.kind === 'task') {
     return (
       <TaskView
+        key={view.taskId}
         taskId={view.taskId}
         now={now}
         close={close}
         notice={notice}
+        pendingBanner={pendingBanner}
         onDismissNotice={() => setNotice(null)}
         onNewQuestion={() => {
           leaveTask();
@@ -246,6 +343,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
         <p className="t-heading">{plan.question}</p>
         <p className="t-meta">看山会从这几个角度在知乎搜索真实回答。可以改关键词，保留 2–3 个。</p>
         {offerBanner}
+        {pendingBanner}
         {angles.map((a, i) => (
           <div key={a.angleId} className="row">
             <span className="letter letter--a">{i + 1}</span>
@@ -280,6 +378,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       <p className="t-meta">看山会把问题拆成 2–3 个检索角度，先找来知乎上的真实回答，再整理共识、分歧、少数派和风险。</p>
       {notice && <Banner tone="warn">{notice}</Banner>}
       {offerBanner}
+      {pendingBanner}
       <div className="field">
         <textarea
           className="textarea"
@@ -390,6 +489,7 @@ interface TaskViewProps {
   now: number;
   close: () => void;
   notice: string | null;
+  pendingBanner: ReactNode;
   onDismissNotice: () => void;
   onNewQuestion: () => void;
   onRetry: (t: TaskView) => void;
@@ -399,10 +499,10 @@ interface TaskViewProps {
   toast: PageProps['toast'];
 }
 
-function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, onRetry, onEditAngles, onDeepened, navigate, toast }: TaskViewProps) {
+function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, onNewQuestion, onRetry, onEditAngles, onDeepened, navigate, toast }: TaskViewProps) {
   const t = usePanel((s) => s.tasks[taskId] ?? null);
   const [drawer, setDrawer] = useState<string | null>(null);
-  const [lean, setLean] = useState<string | null>(() => localStorage.getItem(PREF_KEY(taskId)));
+  const [leans, setLeans] = useState<Record<string, string>>(() => readLeans(taskId));
   const [deepening, setDeepening] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
 
@@ -448,10 +548,11 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
   const similarOf = (id: string) => t.report?.evidenceGroups?.find((g) => g.includes(id))?.filter((x) => x !== id);
   const cancel = () => void bridge.tasks.cancel(t.taskId).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
   const valid = (id: string) => evidenceIds.has(id);
-  const chooseLean = (label: string) => {
-    setLean(label);
+  const chooseLean = (key: string, label: string) => {
+    const next = { ...leans, [key]: label };
+    setLeans(next);
     try {
-      localStorage.setItem(PREF_KEY(taskId), label);
+      localStorage.setItem(PREF_KEY(taskId), JSON.stringify(next));
     } catch {
       /* 只保存在本机，失败不影响 */
     }
@@ -515,6 +616,7 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
       bodyRef={scrollRef}
     >
       {notice && <Banner tone="warn" actions={<Button size="sm" variant="text" onClick={onDismissNotice}>知道了</Button>}>{notice}</Banner>}
+      {pendingBanner}
       <p className="t-heading">{t.question}</p>
       <p className="t-meta">
         {t.angles.length || '—'} 个角度 · {t.evidence.length} 条回答{dataTag?.at ? ` · 抓取 ${hhmm(dataTag.at)}` : ''}
@@ -560,28 +662,31 @@ function TaskView({ taskId, now, close, notice, onDismissNotice, onNewQuestion, 
           <SummaryCard report={t.report} />
           <VerificationNote v={t.report.verification} />
           <Section title="大家基本同意" items={t.report.consensus} valid={valid} onOpen={setDrawer} />
-          {t.report.disagreements.map((d, i) => (
-            <div key={i} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <p className="section-title">分歧：{d.topic}</p>
-              {d.sides.map((s, j) => (
-                <div key={j} className="row" style={{ alignItems: 'flex-start' }}>
-                  <span className={`letter ${j === 0 ? 'letter--a' : 'letter--b'}`}>{s.label}</span>
-                  <div className="grow">
-                    <ClaimRow c={s.claim} valid={valid} onOpen={setDrawer} />
+          {t.report.disagreements.map((d, i) => {
+            const key = `${i}:${d.topic}`;
+            return (
+              <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <p className="section-title">分歧：{d.topic}</p>
+                {d.sides.map((s, j) => (
+                  <div key={j} className="row" style={{ alignItems: 'flex-start' }}>
+                    <span className={`letter ${j === 0 ? 'letter--a' : 'letter--b'}`}>{s.label}</span>
+                    <div className="grow">
+                      <ClaimRow c={s.claim} valid={valid} onOpen={setDrawer} />
+                    </div>
                   </div>
-                </div>
-              ))}
-              <div className="row">
-                <span className="t-meta">我更认同：</span>
-                {d.sides.map((s) => (
-                  <button key={s.label} type="button" className="chip" aria-pressed={lean === `${i}:${s.label}`} onClick={() => chooseLean(`${i}:${s.label}`)}>
-                    {s.label}
-                  </button>
                 ))}
-                <span className="t-meta">只保存在这台电脑上</span>
+                <div className="row">
+                  <span className="t-meta">我更认同：</span>
+                  {d.sides.map((s) => (
+                    <button key={s.label} type="button" className="chip" aria-pressed={leans[key] === s.label} onClick={() => chooseLean(key, s.label)}>
+                      {s.label}
+                    </button>
+                  ))}
+                  <span className="t-meta">只保存在这台电脑上</span>
+                </div>
               </div>
-            </div>
-          ))}
+            );
+          })}
           <Section title="少数派意见" items={t.report.minorityViews} valid={valid} onOpen={setDrawer} />
           <Section title="风险与踩坑" items={t.report.risks} valid={valid} onOpen={setDrawer} />
           <Section title="适用条件" items={t.report.applicability} valid={valid} onOpen={setDrawer} />

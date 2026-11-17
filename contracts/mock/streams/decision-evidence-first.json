@@ -329,6 +329,35 @@
                 }
               }
             ]
+          },
+          {
+            "topic": "［示意］年轻时应先积累经验还是先追求稳定",
+            "sides": [
+              {
+                "label": "A",
+                "claim": {
+                  "text": "［示意］年轻时多试错，长期收益更高。",
+                  "evidenceIds": [
+                    "E1",
+                    "E3"
+                  ],
+                  "confidence": "medium",
+                  "verification": "supported"
+                }
+              },
+              {
+                "label": "B",
+                "claim": {
+                  "text": "［示意］先把基本盘稳住，再考虑跳槽。",
+                  "evidenceIds": [
+                    "E2",
+                    "E5"
+                  ],
+                  "confidence": "medium",
+                  "verification": "supported"
+                }
+              }
+            ]
           }
         ],
         "minorityViews": [
