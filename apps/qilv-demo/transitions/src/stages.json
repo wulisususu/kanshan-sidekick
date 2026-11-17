@@ -1,17 +1,17 @@
 {
   "_note": "过场视频和前端共用的取景参数：两边都用 object-fit: cover + 这里的 objectPosition 铺满 16:9 舞台，视频首帧 = A 静景，末帧 = B 静景。",
   "stages": {
-    "monkey": {"image": "hs-monkey.png", "objectPosition": "50% 55%"},
-    "panda": {"image": "hs-panda.png", "objectPosition": "50% 68%"},
-    "cat": {"image": "hs-cat.png", "objectPosition": "50% 62%"},
-    "elephant": {"image": "hs-elephant.png", "objectPosition": "50% 42%"},
-    "hornbill": {"image": "hs-hornbill.png", "objectPosition": "50% 62%"},
-    "qh-gate": {"image": "qh-gate.png", "objectPosition": "50% 38%"},
-    "qh-arch": {"image": "qh-arch.png", "objectPosition": "50% 40%"},
-    "qh-bank": {"image": "qh-bank.png", "objectPosition": "50% 50%"},
-    "qh-boat": {"image": "qh-boat.png", "objectPosition": "50% 55%"},
-    "qh-canal": {"image": "qh-canal.png", "objectPosition": "50% 55%"},
-    "qh-stage": {"image": "qh-stage.png", "objectPosition": "50% 55%"}
+    "monkey": {"image": "hs-monkey.jpg", "objectPosition": "50% 55%"},
+    "panda": {"image": "hs-panda.jpg", "objectPosition": "50% 68%"},
+    "cat": {"image": "hs-cat.jpg", "objectPosition": "50% 62%"},
+    "elephant": {"image": "hs-elephant.jpg", "objectPosition": "50% 42%"},
+    "hornbill": {"image": "hs-hornbill.jpg", "objectPosition": "50% 62%"},
+    "qh-gate": {"image": "qh-gate.jpg", "objectPosition": "50% 38%"},
+    "qh-arch": {"image": "qh-arch.jpg", "objectPosition": "50% 40%"},
+    "qh-bank": {"image": "qh-bank.jpg", "objectPosition": "50% 50%"},
+    "qh-boat": {"image": "qh-boat.jpg", "objectPosition": "50% 55%"},
+    "qh-canal": {"image": "qh-canal.jpg", "objectPosition": "50% 55%"},
+    "qh-stage": {"image": "qh-stage.jpg", "objectPosition": "50% 55%"}
   },
   "transitions": [
     {"id": "T-HS-monkey-panda", "from": "monkey", "to": "panda", "occluder": "bamboo", "exitFocus": "72% 60%", "enterFocus": "62% 55%"},

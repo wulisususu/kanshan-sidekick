@@ -1,5 +1,7 @@
-# 素材与生成物：场景图授权未确认、刘看山官方素材不公开分发，一律只留在本机
-web/public/
+# 动漫化场景图（web/public/bg）和配音（web/public/audio）体积小，随仓库提交。
+# 以下不进仓库：刘看山官方动作 GIF（知乎 IP，不公开分发）、过场视频（约 90MB，可随时重渲）
+web/public/pet/
+web/public/transitions/
 transitions/public/
 transitions/out/
 

@@ -6,23 +6,25 @@ V1.2 导演流程的最小可玩版本：**动漫化静景 + 刘看山讲解（T
 > 这是独立网页 demo，**还没接入桌面端菜单，讲解也还没接知乎检索**（台词是人工核对过来源的固定脚本）。
 > 下一步方向见 [docs/看山奇旅_V1.3_需求草案_游戏化旅程.md](../../docs/看山奇旅_V1.3_需求草案_游戏化旅程.md)。
 
-## 素材不在仓库里
+## 哪些素材在仓库里
 
-场景图授权未确认、刘看山官方素材不公开分发，所以 `web/public/`、`transitions/public/` 整个被忽略。本机需要：
-
-| 素材 | 默认位置（仓库根目录，均已忽略） | 环境变量 |
+| 素材 | 在仓库里？ | 说明 |
 | --- | --- | --- |
-| 动漫化场景图 | `zhihu-images/红山森林动物园/`、`zhihu-images/秦淮河/南京夫子庙与秦淮河_动漫化/01_日系手绘插画_独立图/` | `QILV_IMAGES_DIR` |
-| 刘看山动作 GIF | `刘看山素材/刘看山动态/` | `KANSHAN_ASSETS_DIR` |
+| 动漫化场景图 `web/public/bg/*.jpg`（15 张，约 9.5MB） | ✅ | 前端静景与 Remotion 过场共用同一份；来源与授权状态见 [`web/public/bg/CREDITS.md`](web/public/bg/CREDITS.md) |
+| 配音 `web/public/audio/*.mp3`（62 句，约 2.9MB） | ✅ | 与 `web/src/audio.json` 的逐词时间轴配套 |
+| 刘看山官方动作 GIF `web/public/pet/` | ❌ | 知乎 IP，仅授权比赛使用、不公开分发；本机从 `刘看山素材/刘看山动态/`（或 `KANSHAN_ASSETS_DIR`）整理 |
+| 过场视频 `web/public/transitions/*.mp4`（12 段，约 90MB） | ❌ | 体积大，用 Remotion 重渲 |
+
+换场景图时，把新的动漫化原图放进仓库根目录 `zhihu-images/`（不要提交原图；或用 `QILV_IMAGES_DIR` 指定别处），再跑 `tools/prepare_assets.py`。
 
 ## 从零跑起来
 
 ```bash
-# 1. 整理素材 -> web/public/bg、web/public/pet、transitions/public/bg
+# 1. 刘看山动作 GIF -> web/public/pet（场景图已在仓库里；有 zhihu-images/ 时会顺带重新整理场景图）
 pip install pillow realesrgan-ncnn-py edge-tts     # realesrgan 可选（低清图超分，需 Vulkan 显卡）
 python tools/prepare_assets.py
 
-# 2. 配音（免费 Edge 在线神经语音，无需 Key；只合成缺失或改过的句子）
+# 2. 配音已在仓库里；改了台词才需要重跑（免费 Edge 在线神经语音，无需 Key；只合成改过的句子）
 cd web && python scripts/gen_tts.py               # 需要代理时加 --proxy http://host:port（默认读 HTTPS_PROXY）
 
 # 3. 过场视频（Remotion）-> web/public/transitions/*.mp4
@@ -46,7 +48,7 @@ Remotion 在 Windows 上用本机 Chrome 渲染（它自带的 Chrome Headless S
 | `web/src/App.tsx` | 舞台与状态机：开场选章 → 静景讲解 → 追问 / 选择 → 过场视频 → 下一站 → 明信片；视频失败或「减少动态」时淡入降级 |
 | `web/scripts/gen_tts.py` | Edge TTS（默认 `zh-CN-YunxiaNeural`）生成 mp3 + 逐词时间轴，按文本哈希增量合成 |
 | `web/scripts/add_qinhuai.py` | 第二章内容的生成脚本（幂等）；改秦淮河台词改这里再跑一遍 |
-| `transitions/src/stages.json` | **过场与前端共用的取景参数**（cover + objectPosition），以及过场清单 |
+| `transitions/src/stages.json` | **过场与前端共用的取景参数**（cover + objectPosition）和过场清单；Remotion 的 publicDir 指向 `web/public`，两边读同一份静景 |
 | `transitions/src/SceneTransition.tsx` | 过场：A 缓推 → 遮挡物扫过（`leaves` 树叶 / `bamboo` 竹林 / `lanterns` 红灯笼 / `water` 水中灯影，`dusk` 白天入夜）→ B 从推近回落；首帧 = A 静景、末帧 = B 静景 |
 | `tools/prepare_assets.py` | 素材整理与低清图超分 |
 | `_e2e/walk.mjs`、`walk-qh.mjs` | puppeteer 走完两章并截图（需先启动 dev；`CHROME_PATH` 指定浏览器） |

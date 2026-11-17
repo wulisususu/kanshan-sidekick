@@ -7,9 +7,8 @@
   - 刘看山官方动作 GIF：刘看山素材/刘看山动态/（KANSHAN_ASSETS_DIR）
 
 输出：
-  web/public/bg/*.jpg          前端静景（1600~1920 宽）
-  web/public/pet/*.gif         刘看山动作
-  transitions/public/bg/*.png  Remotion 渲染过场用的同一批静景
+  web/public/bg/*.jpg          静景（1600~1920 宽）；前端与 Remotion 过场共用（已随仓库提交，换图后重跑）
+  web/public/pet/*.gif         刘看山动作（不进仓库）
 
 宽度不足 1920 的图（秦淮河 02–06 是六宫格裁图，只有 722 宽）会先用 Real-ESRGAN 动漫模型
 （pip install realesrgan-ncnn-py，需 Vulkan 显卡）放大；没装就退回 Lanczos 并提示。
@@ -66,7 +65,7 @@ def main() -> None:
     ap.add_argument("--no-sr", action="store_true", help="不用 Real-ESRGAN，直接 Lanczos 放大")
     args = ap.parse_args()
     if not IMAGES or not IMAGES.is_dir():
-        sys.exit("找不到 zhihu-images/：放到仓库根目录，或设置 QILV_IMAGES_DIR")
+        print("[skip] 找不到 zhihu-images/（仓库里已有整理好的 web/public/bg，可不重做）；只整理刘看山动作")
 
     sr = None
     if not args.no_sr:
@@ -78,10 +77,8 @@ def main() -> None:
             print(f"[warn] Real-ESRGAN 不可用（{type(e).__name__}），低清图改用 Lanczos 放大")
 
     web_bg = DEMO / "web" / "public" / "bg"
-    tr_bg = DEMO / "transitions" / "public" / "bg"
     web_bg.mkdir(parents=True, exist_ok=True)
-    tr_bg.mkdir(parents=True, exist_ok=True)
-    for name, (rel, width) in SCENES.items():
+    for name, (rel, width) in SCENES.items() if IMAGES and IMAGES.is_dir() else []:
         src = IMAGES / rel
         if not src.exists():
             print(f"[skip] 缺源图 {rel}")
@@ -91,7 +88,6 @@ def main() -> None:
             im = sr.process_pil(im)
         out = im.resize((width, round(im.height * width / im.width)), Image.LANCZOS)
         out.save(web_bg / f"{name}.jpg", quality=90)
-        out.save(tr_bg / f"{name}.png")
         print(f"[bg] {name:20s} {rel}  ->  {out.size[0]}x{out.size[1]}")
 
     pet_out = DEMO / "web" / "public" / "pet"

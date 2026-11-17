@@ -9,3 +9,5 @@ Config.setPixelFormat('yuv420p');
 const chrome = process.env.REMOTION_CHROME ?? (process.platform === 'win32' ? 'C:/Program Files/Google/Chrome/Application/chrome.exe' : '');
 if (chrome) Config.setBrowserExecutable(chrome);
 Config.setConcurrency(12);
+// 静景与前端共用同一份文件（web/public/bg/*.jpg），过场末帧与前端显示的静景逐像素同源
+Config.setPublicDir('../web/public');
