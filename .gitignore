@@ -32,3 +32,6 @@ Thumbs.db
 
 # 打包产物（前端联调分发包）
 /dist/
+
+# WorkBuddy 工作区记忆（本地）
+.workbuddy/
