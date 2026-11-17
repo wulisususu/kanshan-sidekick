@@ -1,0 +1,927 @@
+{
+  "kinds": {
+    "official": {
+      "label": "官方资料",
+      "tone": "blue"
+    },
+    "media": {
+      "label": "媒体报道",
+      "tone": "blue"
+    },
+    "guide": {
+      "label": "第三方攻略",
+      "tone": "amber"
+    },
+    "common": {
+      "label": "物种常识",
+      "tone": "green"
+    },
+    "story": {
+      "label": "看山串场",
+      "tone": "gray"
+    },
+    "unknown": {
+      "label": "资料不足",
+      "tone": "red"
+    },
+    "poem": {
+      "label": "古诗文",
+      "tone": "green"
+    }
+  },
+  "sources": {
+    "official-about": {
+      "type": "official",
+      "title": "园区简介",
+      "publisher": "南京市红山森林动物园官网",
+      "date": "2026-11 查阅",
+      "url": "https://www.njhszoo.com/about",
+      "quote": "为 270 多种、3500 余只野生动物构建了“城市家园”；一切为了动物；每年救助迷途、受伤的鸟类、兽类等近千只"
+    },
+    "official-map": {
+      "type": "official",
+      "title": "园区导览图",
+      "publisher": "南京市红山森林动物园官网",
+      "date": "2026-11 查阅",
+      "url": "https://www.njhszoo.com/map",
+      "quote": "场馆：猕猴世界、大熊猫、猫科星球、中国猫科、象、犀鸟雨林……"
+    },
+    "thepaper-2024": {
+      "type": "media",
+      "title": "红山森林动物园：从动物展示到生命守护",
+      "publisher": "澎湃新闻（转载）",
+      "date": "2024-08-13",
+      "url": "https://www.thepaper.cn/newsDetail_forward_28393270",
+      "quote": "2008年……各种野生动物还生活在水泥房、铁丝笼里，靠着动物表演和有偿投喂；2011年取消动物表演；2014年取消付费投喂项目"
+    },
+    "rmlt-2024": {
+      "type": "media",
+      "title": "红山森林动物园的转型之路",
+      "publisher": "人民论坛网",
+      "date": "2024-08-13",
+      "url": "https://www.rmlt.com.cn/2024/0813/709786.shtml",
+      "quote": "2009年开始，陆续改造了中国猫科馆、猩猩馆、虎区等24个场馆；每天我们还会想各种办法把食物隐藏起来，人为制造觅食难度"
+    },
+    "bendibao": {
+      "type": "guide",
+      "title": "南京红山森林动物园有哪些动物馆",
+      "publisher": "南京本地宝（聚合攻略，站方声明未核实）",
+      "date": "2025-04-29",
+      "url": "http://nj.bendibao.com/tour/2023124/161539.shtm",
+      "quote": "大象馆于1997年8月建成，2012年进行丰容改造，两头亚洲象“路麦”和“麦哥”；犀鸟馆2011年在小红山新建，760平方米，展出双角犀鸟、花冠皱盔犀鸟"
+    },
+    "xhby-2025": {
+      "type": "media",
+      "title": "红山森林动物园南门新区10月18日起开放",
+      "publisher": "新华报业网",
+      "date": "2025-09-17",
+      "url": "https://www.xhby.net/content/s68ca7e3ce4b08690e4b7c374.html",
+      "quote": "噪犀鸟等首次在红山展出；现有的大象馆区域将升级改造成七彩云南展区"
+    },
+    "chinadaily-2023": {
+      "type": "media",
+      "title": "说起文庙，如果只知道北京孔庙，那就out了！",
+      "publisher": "中国日报网（来源：道中华）",
+      "date": "2023-08-31",
+      "url": "https://cn.chinadaily.com.cn/a/202308/31/WS64f01b1ca310936092f1f9fe.html",
+      "quote": "南京夫子庙，始建于东晋咸康三年(337年)。"
+    },
+    "thepaper-2018-qh": {
+      "type": "media",
+      "title": "古建奇谈：六朝金粉地，十里秦淮河",
+      "publisher": "澎湃号·政务（安居北京）",
+      "date": "2018-03-06",
+      "url": "https://m.thepaper.cn/newsDetail_forward_2019005",
+      "quote": "根据王导提议“治国以培育人材为重”，立太学于秦淮河南岸；孔庙是宋仁宗景祐元年（1034年）就东晋学宫扩建而成的；因为祭奉的是孔夫子，故又称夫子庙"
+    },
+    "chinawriter-2024": {
+      "type": "media",
+      "title": "秦淮两岸的文事（《福建文学》2024年第7期）",
+      "publisher": "中国作家网",
+      "date": "2024-08-01",
+      "url": "https://www.chinawriter.com.cn/n1/2024/0729/c419003-40287961.html",
+      "quote": "夫子庙前有一块明朝万历年间的照壁……长110米，高10米，全部由墙砖砌成；南京人宣称，他们的泮池，便是秦淮河……世界上仅此一例"
+    },
+    "njfzm-scenic": {
+      "type": "official",
+      "title": "景点风采",
+      "publisher": "南京夫子庙景区官网",
+      "date": "2026-11 查阅",
+      "url": "https://www.njfzm.net/fzm-website/scenic/",
+      "quote": "秦淮河、南京夫子庙大成殿、贡院街、古秦淮牌坊、南京中国科举博物馆·江南贡院、王导谢安纪念馆、李香君故居……"
+    },
+    "yzwb-2025-08": {
+      "type": "media",
+      "title": "文化中国行｜贡院街：千年文脉与市井烟火的交响",
+      "publisher": "扬子晚报（来源：荔枝新闻）",
+      "date": "2025-08-08",
+      "url": "https://www.yzwb.net/news/yw/202508/t20250808_247206.html",
+      "quote": "在明清江南贡院鼎盛时期拥有20644间号舍，可容纳2万余名考生同时应试。"
+    },
+    "ourchinastory-2026": {
+      "type": "media",
+      "title": "高铁沿线游｜南京开卷之旅 赴古代科举考场",
+      "publisher": "中国文化研究院",
+      "date": "2026-06-28",
+      "url": "https://www.ourchinastory.com/cn/amp/17064",
+      "quote": "直至2017年中国科举博物馆在江南贡院遗址开幕；包括地面的江南贡院遗址、明远楼遗址和地底的博物馆"
+    },
+    "gmw-2023": {
+      "type": "media",
+      "title": "秦淮河的由来，你知道吗？",
+      "publisher": "光明网（来源：南京日报）",
+      "date": "2023-07-03",
+      "url": "https://m.gmw.cn/2023-07/03/content_1303426001.htm",
+      "quote": "南京城有一条河叫淮水，也叫龙藏浦；是秦始皇下令凿断方山附近的长陇……当然，这只是一个传说；内秦淮河道流经夫子庙，全长五公里，也就是古今闻名的“十里秦淮”"
+    },
+    "chinawriter-2020": {
+      "type": "media",
+      "title": "朱自清与俞平伯的友谊",
+      "publisher": "中国作家网（来源：封面新闻）",
+      "date": "2020-12-23",
+      "url": "https://www.chinawriter.com.cn/n1/2020/1223/c404063-31976075.html",
+      "quote": "他们约好以《桨声灯影里的秦淮河》为题，各自写一篇散文"
+    },
+    "yzwb-2026-10": {
+      "type": "media",
+      "title": "国庆假期日均万人“夜泊秦淮”，八方游客“泛舟入戏”",
+      "publisher": "扬子晚报（紫金山新闻）",
+      "date": "2026-10-05",
+      "url": "https://www.yzwb.net/news/jiangsu/nanjing/202610/t20261005_399775.html",
+      "quote": "夫子庙泮池码头的内秦淮河游船售票处；“天下文枢”的牌坊、“二龙戏珠”的大照壁、古朴典雅的文德桥；《桨声灯影》光影秀致敬朱自清、俞平伯经典散文"
+    },
+    "ihchina-qhdh": {
+      "type": "official",
+      "title": "秦淮灯会",
+      "publisher": "中国非物质文化遗产网",
+      "date": "公布时间 2006（第一批）",
+      "url": "https://www.ihchina.cn/project_details/15014/",
+      "quote": "秦淮灯会 · 公布时间：2006(第一批)"
+    }
+  },
+  "scenes": {
+    "monkey": {
+      "name": "猕猴世界",
+      "image": "hs-monkey.jpg",
+      "objectPosition": "50% 55%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "monkey-1",
+          "kind": "story",
+          "pose": "greet",
+          "text": "嗨，我是刘看山！今天带你逛南京红山森林动物园。先说好，今天的主角不是我，是它们。"
+        },
+        {
+          "id": "monkey-2",
+          "kind": "official",
+          "sources": [
+            "official-about"
+          ],
+          "text": "红山在南京城北。官网说，这里给 270 多种、3500 多只野生动物，建了一个“城市家园”。",
+          "say": "红山在南京城北。官网说，这里给两百七十多种、三千五百多只野生动物，建了一个城市家园。"
+        },
+        {
+          "id": "monkey-3",
+          "kind": "media",
+          "sources": [
+            "thepaper-2024"
+          ],
+          "text": "可在 2008 年，这里的动物还住在水泥房和铁丝笼里，园子靠动物表演和有偿投喂运转。",
+          "say": "可在二零零八年，这里的动物还住在水泥房和铁丝笼里，园子靠动物表演和有偿投喂运转。"
+        },
+        {
+          "id": "monkey-4",
+          "kind": "media",
+          "sources": [
+            "thepaper-2024"
+          ],
+          "text": "后来，红山在 2011 年取消了动物表演，2014 年又取消了付费投喂。",
+          "say": "后来，红山在二零一一年取消了动物表演，二零一四年又取消了付费投喂。"
+        },
+        {
+          "id": "monkey-5",
+          "kind": "media",
+          "sources": [
+            "rmlt-2024"
+          ],
+          "detail": {
+            "image": "hs-monkey-detail.jpg",
+            "caption": "猴群在石头和吊桥间活动（动漫化示意）"
+          },
+          "text": "你看这片猴山，石头、横木、高高低低，全是给猕猴攀爬的。饲养员还会把食物藏起来，故意给它们制造觅食难度。"
+        },
+        {
+          "id": "monkey-6",
+          "kind": "story",
+          "pose": "wander",
+          "text": "接下来想去哪儿？去看大熊猫，还是去猫科星球找大猫？"
+        }
+      ],
+      "followups": [
+        {
+          "q": "为什么要故意让猴子找不到吃的？",
+          "a": {
+            "id": "monkey-q1",
+            "kind": "common",
+            "sources": [
+              "rmlt-2024"
+            ],
+            "text": "野外的猕猴，一天里有大把时间都在找吃的。食物藏起来，它们就得翻、找、动脑子，日子不无聊。动物园管这个叫“丰容”。"
+          }
+        },
+        {
+          "q": "取消表演以后，游客变少了吗？",
+          "a": {
+            "id": "monkey-q2",
+            "kind": "unknown",
+            "text": "这个我还没找到能核对的权威数字，先不乱说。你可以点右上角的“来源”，看看我手里有哪些资料。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看大熊猫",
+          "to": "panda",
+          "transition": "T-HS-monkey-panda"
+        },
+        {
+          "label": "去猫科星球",
+          "to": "cat",
+          "transition": "T-HS-monkey-cat"
+        }
+      ],
+      "chapter": "NJ-HS"
+    },
+    "panda": {
+      "name": "大熊猫",
+      "image": "hs-panda.jpg",
+      "objectPosition": "50% 68%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "panda-1",
+          "kind": "story",
+          "pose": "greet",
+          "text": "到啦，大熊猫！它正坐在坡上，抱着东西慢慢啃呢。"
+        },
+        {
+          "id": "panda-2",
+          "kind": "official",
+          "sources": [
+            "official-map"
+          ],
+          "text": "在红山的官方导览图上，大熊猫是单独的一个场馆。"
+        },
+        {
+          "id": "panda-3",
+          "kind": "story",
+          "detail": {
+            "image": "hs-panda-detail.jpg",
+            "caption": "爬树的大熊猫（动漫化示意）"
+          },
+          "text": "看熊猫，很多人心里都在喊：动一下嘛！可它吃饭、睡觉、爬树，都按自己的节奏来，不是为了给我们看。"
+        },
+        {
+          "id": "panda-4",
+          "kind": "official",
+          "sources": [
+            "official-about"
+          ],
+          "pose": "wander",
+          "text": "红山有句话，叫“一切为了动物”。等它，比催它更重要。走，我们去看大象。"
+        }
+      ],
+      "followups": [
+        {
+          "q": "红山的熊猫叫什么名字？",
+          "a": {
+            "id": "panda-q1",
+            "kind": "unknown",
+            "text": "我看到有攻略说叫“平平”和“和和”，但那不是官方说法，我还没核实，就先不当真啦。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看亚洲象",
+          "to": "elephant",
+          "transition": "T-HS-panda-elephant"
+        }
+      ],
+      "chapter": "NJ-HS"
+    },
+    "cat": {
+      "name": "猫科星球",
+      "image": "hs-cat.jpg",
+      "objectPosition": "50% 62%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "cat-1",
+          "kind": "story",
+          "pose": "greet",
+          "text": "这里是猫科星球。画面里这位耳朵尖翘着两撮黑色长毛的，是狞猫。"
+        },
+        {
+          "id": "cat-2",
+          "kind": "official",
+          "sources": [
+            "official-map"
+          ],
+          "text": "红山的导览图上，猫科动物有两个场馆：猫科星球，和中国猫科。"
+        },
+        {
+          "id": "cat-3",
+          "kind": "media",
+          "sources": [
+            "rmlt-2024"
+          ],
+          "text": "从 2009 年开始，红山陆续改造了中国猫科馆、猩猩馆、虎区等 24 个场馆。",
+          "say": "从二零零九年开始，红山陆续改造了中国猫科馆、猩猩馆、虎区等二十四个场馆。"
+        },
+        {
+          "id": "cat-4",
+          "kind": "story",
+          "pose": "wander",
+          "text": "大猫们需要能藏、能爬、能晒太阳的地方。它身后的树、草和石头，都是它的家具。走，我们去看大象。"
+        }
+      ],
+      "followups": [
+        {
+          "q": "狞猫是中国本土的猫吗？",
+          "a": {
+            "id": "cat-q1",
+            "kind": "common",
+            "text": "不是哦。狞猫主要生活在非洲、西亚到南亚一带。想认识中国本土的野猫，可以去旁边的“中国猫科”馆。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看亚洲象",
+          "to": "elephant",
+          "transition": "T-HS-cat-elephant"
+        }
+      ],
+      "chapter": "NJ-HS"
+    },
+    "elephant": {
+      "name": "亚洲象",
+      "image": "hs-elephant.jpg",
+      "objectPosition": "50% 42%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "elephant-1",
+          "kind": "story",
+          "pose": "greet",
+          "text": "哇，两头亚洲象，脑袋都快贴到一起了。"
+        },
+        {
+          "id": "elephant-2",
+          "kind": "guide",
+          "sources": [
+            "bendibao"
+          ],
+          "text": "按本地攻略网站的介绍，红山的大象馆 1997 年建成，2012 年做过丰容改造，住着两头亚洲象：“路麦”和“麦哥”。",
+          "say": "按本地攻略网站的介绍，红山的大象馆一九九七年建成，二零一二年做过丰容改造，住着两头亚洲象，路麦和麦哥。"
+        },
+        {
+          "id": "elephant-3",
+          "kind": "media",
+          "sources": [
+            "xhby-2025"
+          ],
+          "text": "不过提醒你一句：2025 年的新闻说，大象馆这片要升级改造成“七彩云南”展区。出发前，最好先看看官方的最新公告。",
+          "say": "不过提醒你一句：二零二五年的新闻说，大象馆这片要升级改造成七彩云南展区。出发前，最好先看看官方的最新公告。"
+        },
+        {
+          "id": "elephant-4",
+          "kind": "story",
+          "pose": "wander",
+          "text": "最后一站，我们去小红山看犀鸟。"
+        }
+      ],
+      "followups": [
+        {
+          "q": "七彩云南展区什么时候开？",
+          "a": {
+            "id": "elephant-q1",
+            "kind": "unknown",
+            "text": "我还没查到确定的开放时间。这种会变的信息，还是以红山官方公告为准。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看犀鸟",
+          "to": "hornbill",
+          "transition": "T-HS-elephant-hornbill"
+        }
+      ],
+      "chapter": "NJ-HS"
+    },
+    "hornbill": {
+      "name": "犀鸟",
+      "image": "hs-hornbill.jpg",
+      "objectPosition": "50% 62%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "hornbill-1",
+          "kind": "story",
+          "pose": "greet",
+          "text": "最后一站，犀鸟！看它嘴巴上面那一截，像不像戴了顶头盔？"
+        },
+        {
+          "id": "hornbill-2",
+          "kind": "guide",
+          "sources": [
+            "bendibao"
+          ],
+          "detail": {
+            "image": "hs-hornbill-detail.jpg",
+            "caption": "展翅的犀鸟（动漫化示意）"
+          },
+          "text": "攻略里写，犀鸟馆 2011 年建在小红山，有 760 平方米，住着双角犀鸟、花冠皱盔犀鸟它们。",
+          "say": "攻略里写，犀鸟馆二零一一年建在小红山，有七百六十平方米，住着双角犀鸟、花冠皱盔犀鸟它们。"
+        },
+        {
+          "id": "hornbill-3",
+          "kind": "media",
+          "sources": [
+            "xhby-2025"
+          ],
+          "text": "2025 年秋天南门新区开放，噪犀鸟也是第一次在红山亮相。",
+          "say": "二零二五年秋天南门新区开放，噪犀鸟也是第一次在红山亮相。"
+        },
+        {
+          "id": "hornbill-4",
+          "kind": "story",
+          "pose": "wander",
+          "text": "今天我们一场表演都没看，只看了动物自己过日子。这大概就是红山想告诉我们的：动物园真正的主角，是它们。"
+        }
+      ],
+      "followups": [
+        {
+          "q": "红山还救助野生动物吗？",
+          "a": {
+            "id": "hornbill-q1",
+            "kind": "official",
+            "sources": [
+              "official-about"
+            ],
+            "text": "官网说，红山承担江苏省和南京市的野生动物救护任务，每年救助迷途、受伤的鸟兽近千只。"
+          }
+        }
+      ],
+      "choices": [],
+      "chapter": "NJ-HS"
+    },
+    "qh-gate": {
+      "chapter": "NJ-QH",
+      "name": "夫子庙",
+      "image": "qh-gate.jpg",
+      "objectPosition": "50% 38%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "qh-gate-1",
+          "kind": "story",
+          "text": "第二章，我们到秦淮河边的夫子庙啦。门楼上写着“南京夫子庙”。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-gate-2",
+          "kind": "media",
+          "text": "公元 337 年，东晋的王导提议“治国以培育人材为重”，在秦淮河南岸立了太学。",
+          "sources": [
+            "chinadaily-2023",
+            "thepaper-2018-qh"
+          ],
+          "say": "公元三百三十七年，东晋的王导提议，治国以培育人材为重，在秦淮河南岸立了太学。"
+        },
+        {
+          "id": "qh-gate-3",
+          "kind": "media",
+          "text": "到了宋代景祐元年，也就是 1034 年，人们在学宫前扩建孔庙、祭奉孔夫子，所以它又叫“夫子庙”。",
+          "sources": [
+            "thepaper-2018-qh"
+          ],
+          "say": "到了宋代景祐元年，也就是一零三四年，人们在学宫前扩建孔庙、祭奉孔夫子，所以它又叫夫子庙。"
+        },
+        {
+          "id": "qh-gate-4",
+          "kind": "media",
+          "text": "南京人还爱说：夫子庙的泮池，就是秦淮河本身。把天然活水引进学宫，“世界上仅此一例”。",
+          "sources": [
+            "chinawriter-2024"
+          ]
+        },
+        {
+          "id": "qh-gate-5",
+          "kind": "story",
+          "text": "趁天还亮，先去逛逛古街？还是直接去河边，等天黑看灯？",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "门口那面大照壁有多长？",
+          "a": {
+            "id": "qh-gate-q1",
+            "kind": "media",
+            "text": "有文章写，夫子庙前那面明朝万历年间的照壁，长 110 米、高 10 米，全部用墙砖砌成。",
+            "sources": [
+              "chinawriter-2024"
+            ],
+            "say": "有文章写，夫子庙前那面明朝万历年间的照壁，长一百一十米、高十米，全部用墙砖砌成。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "逛逛古街",
+          "to": "qh-arch",
+          "transition": "T-QH-gate-arch"
+        },
+        {
+          "label": "等天黑去河边",
+          "to": "qh-bank",
+          "transition": "T-QH-gate-bank"
+        }
+      ]
+    },
+    "qh-arch": {
+      "chapter": "NJ-QH",
+      "name": "古秦淮牌坊",
+      "image": "qh-arch.jpg",
+      "objectPosition": "50% 40%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "qh-arch-1",
+          "kind": "story",
+          "text": "这座牌坊上写着“古秦淮”，两边的老街挂满了红灯笼。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-arch-2",
+          "kind": "official",
+          "text": "夫子庙景区官网的景点名单里，就有古秦淮牌坊，还有贡院街和江南贡院。",
+          "sources": [
+            "njfzm-scenic"
+          ]
+        },
+        {
+          "id": "qh-arch-3",
+          "kind": "media",
+          "text": "说到江南贡院：明清鼎盛的时候，它有 20644 间号舍，能让两万多名考生同时考试。",
+          "sources": [
+            "yzwb-2025-08"
+          ],
+          "say": "说到江南贡院：明清鼎盛的时候，它有两万零六百四十四间号舍，能让两万多名考生同时考试。"
+        },
+        {
+          "id": "qh-arch-4",
+          "kind": "media",
+          "text": "2017 年，中国科举博物馆在贡院遗址开幕。地面上是明远楼遗址，博物馆藏在地底下。",
+          "sources": [
+            "ourchinastory-2026"
+          ],
+          "say": "二零一七年，中国科举博物馆在贡院遗址开幕。地面上是明远楼遗址，博物馆藏在地底下。"
+        },
+        {
+          "id": "qh-arch-5",
+          "kind": "story",
+          "text": "天快黑了，我们去河边看灯吧。",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "一间号舍有多大？",
+          "a": {
+            "id": "qh-arch-q1",
+            "kind": "unknown",
+            "text": "我手里的资料只说了数量，没写一间有多大。等我查到可靠的尺寸再告诉你。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去秦淮河边",
+          "to": "qh-bank",
+          "transition": "T-QH-arch-bank"
+        }
+      ]
+    },
+    "qh-bank": {
+      "chapter": "NJ-QH",
+      "name": "秦淮河畔",
+      "image": "qh-bank.jpg",
+      "objectPosition": "50% 50%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "qh-bank-1",
+          "kind": "story",
+          "text": "天黑啦！这就是秦淮河。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-bank-2",
+          "kind": "media",
+          "text": "内秦淮河流经夫子庙，全长五公里，就是古今闻名的“十里秦淮”。",
+          "sources": [
+            "gmw-2023"
+          ]
+        },
+        {
+          "id": "qh-bank-3",
+          "kind": "media",
+          "text": "它古时候叫淮水，也叫龙藏浦。“秦淮”这个名字，是唐朝以后才流传开来的。",
+          "sources": [
+            "gmw-2023"
+          ]
+        },
+        {
+          "id": "qh-bank-4",
+          "kind": "media",
+          "text": "还有个传说：秦始皇下令凿断方山附近的长陇，让河水穿城而过。不过，这只是一个传说。",
+          "sources": [
+            "gmw-2023"
+          ]
+        },
+        {
+          "id": "qh-bank-5",
+          "kind": "story",
+          "text": "坐画舫游河，还是沿着河岸走走？",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "秦淮灯会是什么？",
+          "a": {
+            "id": "qh-bank-q1",
+            "kind": "official",
+            "text": "秦淮灯会是第一批国家级非物质文化遗产，2006 年公布。具体哪天亮灯，每年以官方公告为准。",
+            "sources": [
+              "ihchina-qhdh"
+            ],
+            "say": "秦淮灯会是第一批国家级非物质文化遗产，二零零六年公布。具体哪天亮灯，每年以官方公告为准。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "坐画舫",
+          "to": "qh-boat",
+          "transition": "T-QH-bank-boat"
+        },
+        {
+          "label": "沿河走走",
+          "to": "qh-canal",
+          "transition": "T-QH-bank-canal"
+        }
+      ]
+    },
+    "qh-boat": {
+      "chapter": "NJ-QH",
+      "name": "夜游画舫",
+      "image": "qh-boat.jpg",
+      "objectPosition": "50% 55%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "qh-boat-1",
+          "kind": "story",
+          "text": "上船啦！画舫顶上亮着一整圈灯。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-boat-2",
+          "kind": "media",
+          "text": "夜游的船从夫子庙泮池码头出发，一路能看到“天下文枢”牌坊、“二龙戏珠”大照壁，还有文德桥。",
+          "sources": [
+            "yzwb-2026-10"
+          ]
+        },
+        {
+          "id": "qh-boat-3",
+          "kind": "media",
+          "text": "1923 年，朱自清和俞平伯一起夜游秦淮河，约好用同一个题目各写一篇散文，就是《桨声灯影里的秦淮河》。",
+          "sources": [
+            "chinawriter-2020"
+          ],
+          "say": "一九二三年，朱自清和俞平伯一起夜游秦淮河，约好用同一个题目各写一篇散文，就是桨声灯影里的秦淮河。"
+        },
+        {
+          "id": "qh-boat-4",
+          "kind": "media",
+          "text": "现在河上还有一场《桨声灯影》光影秀，就是向他俩的文章致敬。",
+          "sources": [
+            "yzwb-2026-10"
+          ]
+        },
+        {
+          "id": "qh-boat-5",
+          "kind": "story",
+          "text": "下一站，去看河上的戏台。",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "两篇文章是什么时候写成的？",
+          "a": {
+            "id": "qh-boat-q1",
+            "kind": "media",
+            "text": "俞平伯那篇写于 1923 年 8 月 22 日，朱自清那篇写于同年 10 月 11 日。",
+            "sources": [
+              "chinawriter-2020"
+            ],
+            "say": "俞平伯那篇写于一九二三年八月二十二日，朱自清那篇写于同年十月十一日。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看戏台",
+          "to": "qh-stage",
+          "transition": "T-QH-boat-stage"
+        }
+      ]
+    },
+    "qh-canal": {
+      "chapter": "NJ-QH",
+      "name": "河道夜色",
+      "image": "qh-canal.jpg",
+      "objectPosition": "50% 55%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "qh-canal-1",
+          "kind": "story",
+          "text": "沿着河岸走，两边是亮灯的老房子和石栏杆。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-canal-2",
+          "kind": "poem",
+          "text": "唐代杜牧写过：“烟笼寒水月笼沙，夜泊秦淮近酒家。”",
+          "sources": [
+            "thepaper-2018-qh"
+          ]
+        },
+        {
+          "id": "qh-canal-3",
+          "kind": "poem",
+          "text": "刘禹锡写附近的乌衣巷：“旧时王谢堂前燕，飞入寻常百姓家。”",
+          "sources": [
+            "thepaper-2018-qh"
+          ]
+        },
+        {
+          "id": "qh-canal-4",
+          "kind": "story",
+          "text": "诗里写的是城市的兴衰。前面，就是河上的戏台了。",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "“王谢”是谁？",
+          "a": {
+            "id": "qh-canal-q1",
+            "kind": "common",
+            "text": "指东晋的王导、谢安两大家族。夫子庙景区里就有一座王导谢安纪念馆。",
+            "sources": [
+              "njfzm-scenic"
+            ]
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去看戏台",
+          "to": "qh-stage",
+          "transition": "T-QH-canal-stage"
+        }
+      ]
+    },
+    "qh-stage": {
+      "chapter": "NJ-QH",
+      "name": "水岸戏台",
+      "image": "qh-stage.jpg",
+      "objectPosition": "50% 55%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "qh-stage-1",
+          "kind": "story",
+          "text": "最后一站，河对岸亮灯的戏台，倒影铺满了水面。",
+          "pose": "greet"
+        },
+        {
+          "id": "qh-stage-2",
+          "kind": "unknown",
+          "text": "这张画是照着一篇知乎游记里的照片画的。这座戏台叫什么，我还没核实；画上的匾额是作画时加的，原照片里没有。"
+        },
+        {
+          "id": "qh-stage-3",
+          "kind": "official",
+          "text": "秦淮的夜，最热闹的还是灯会。秦淮灯会是第一批国家级非物质文化遗产。",
+          "sources": [
+            "ihchina-qhdh"
+          ]
+        },
+        {
+          "id": "qh-stage-4",
+          "kind": "story",
+          "text": "从学宫、贡院，到桨声灯影，一条河装下了半部金陵。下回，我们换条路再来。",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "李香君故居也在这附近吗？",
+          "a": {
+            "id": "qh-stage-q1",
+            "kind": "official",
+            "text": "在的，夫子庙景区官网的景点名单里就有李香君故居。具体怎么走，以景区导览为准。",
+            "sources": [
+              "njfzm-scenic"
+            ]
+          }
+        }
+      ],
+      "choices": []
+    }
+  },
+  "chapters": [
+    {
+      "id": "NJ-HS",
+      "city": "南京",
+      "title": "红山森林动物园",
+      "question": "一座动物园真正的主角是谁？",
+      "start": "monkey",
+      "kicker": "看山奇旅 · 南京篇 · 第一章",
+      "postcard": {
+        "image": "hs-hornbill-detail.jpg",
+        "msg": "今天我们没看表演，只看了动物自己过日子。"
+      },
+      "zhihu": {
+        "status": "pending",
+        "note": "这里在正式版会调用知乎搜索，展示带作者、发布时间和赞同数的真实回答。本 demo 还没接入实时检索，下面是 V1.1 方案里已登记、尚未审校的两篇知乎文章。",
+        "links": [
+          {
+            "title": "红山森林动物园游园观察与环境丰容（2018，仅作历史观点）",
+            "url": "https://zhuanlan.zhihu.com/p/39982967"
+          },
+          {
+            "title": "红山动物园品牌与保护理念讨论",
+            "url": "https://zhuanlan.zhihu.com/p/665353460"
+          }
+        ]
+      },
+      "next": "NJ-QH"
+    },
+    {
+      "id": "NJ-QH",
+      "city": "南京",
+      "title": "夫子庙—秦淮河",
+      "question": "一河灯火，半部金陵",
+      "kicker": "看山奇旅 · 南京篇 · 第二章",
+      "start": "qh-gate",
+      "postcard": {
+        "image": "qh-boat.jpg",
+        "msg": "从学宫、贡院到桨声灯影，一条河装下了半部金陵。"
+      },
+      "zhihu": {
+        "status": "pending",
+        "note": "本章画面的参考照片来自下面第一篇知乎游记（动漫化重绘，授权待确认）。正式版会在这里调用知乎搜索，展示带作者、时间和赞同数的真实回答；本 demo 尚未接入实时检索，以下文章也还没有逐篇审校。",
+        "links": [
+          {
+            "title": "夫子庙与秦淮河实地游记（本章参考照片来源）",
+            "url": "https://zhuanlan.zhihu.com/p/56324667"
+          },
+          {
+            "title": "江南贡院与考场分区实地游记",
+            "url": "https://www.zhihu.com/tardis/bd/art/624627317"
+          },
+          {
+            "title": "乌衣巷与王谢故事实地游记",
+            "url": "https://www.zhihu.com/tardis/bd/art/624627547"
+          },
+          {
+            "title": "李香君故居实地游记",
+            "url": "https://zhuanlan.zhihu.com/p/624595992"
+          }
+        ]
+      }
+    }
+  ]
+}

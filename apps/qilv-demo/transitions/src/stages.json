@@ -1,0 +1,30 @@
+{
+  "_note": "过场视频和前端共用的取景参数：两边都用 object-fit: cover + 这里的 objectPosition 铺满 16:9 舞台，视频首帧 = A 静景，末帧 = B 静景。",
+  "stages": {
+    "monkey": {"image": "hs-monkey.png", "objectPosition": "50% 55%"},
+    "panda": {"image": "hs-panda.png", "objectPosition": "50% 68%"},
+    "cat": {"image": "hs-cat.png", "objectPosition": "50% 62%"},
+    "elephant": {"image": "hs-elephant.png", "objectPosition": "50% 42%"},
+    "hornbill": {"image": "hs-hornbill.png", "objectPosition": "50% 62%"},
+    "qh-gate": {"image": "qh-gate.png", "objectPosition": "50% 38%"},
+    "qh-arch": {"image": "qh-arch.png", "objectPosition": "50% 40%"},
+    "qh-bank": {"image": "qh-bank.png", "objectPosition": "50% 50%"},
+    "qh-boat": {"image": "qh-boat.png", "objectPosition": "50% 55%"},
+    "qh-canal": {"image": "qh-canal.png", "objectPosition": "50% 55%"},
+    "qh-stage": {"image": "qh-stage.png", "objectPosition": "50% 55%"}
+  },
+  "transitions": [
+    {"id": "T-HS-monkey-panda", "from": "monkey", "to": "panda", "occluder": "bamboo", "exitFocus": "72% 60%", "enterFocus": "62% 55%"},
+    {"id": "T-HS-monkey-cat", "from": "monkey", "to": "cat", "occluder": "leaves", "exitFocus": "30% 45%", "enterFocus": "60% 58%"},
+    {"id": "T-HS-panda-elephant", "from": "panda", "to": "elephant", "occluder": "bamboo", "exitFocus": "80% 40%", "enterFocus": "50% 45%"},
+    {"id": "T-HS-cat-elephant", "from": "cat", "to": "elephant", "occluder": "leaves", "exitFocus": "40% 35%", "enterFocus": "50% 45%"},
+    {"id": "T-HS-elephant-hornbill", "from": "elephant", "to": "hornbill", "occluder": "leaves", "exitFocus": "20% 30%", "enterFocus": "62% 60%"},
+    {"id": "T-QH-gate-arch", "from": "qh-gate", "to": "qh-arch", "occluder": "lanterns", "exitFocus": "50% 55%", "enterFocus": "50% 45%"},
+    {"id": "T-QH-gate-bank", "from": "qh-gate", "to": "qh-bank", "occluder": "lanterns", "dusk": true, "exitFocus": "50% 50%", "enterFocus": "70% 55%"},
+    {"id": "T-QH-arch-bank", "from": "qh-arch", "to": "qh-bank", "occluder": "lanterns", "dusk": true, "exitFocus": "50% 50%", "enterFocus": "70% 55%"},
+    {"id": "T-QH-bank-boat", "from": "qh-bank", "to": "qh-boat", "occluder": "water", "exitFocus": "78% 70%", "enterFocus": "40% 75%"},
+    {"id": "T-QH-bank-canal", "from": "qh-bank", "to": "qh-canal", "occluder": "lanterns", "exitFocus": "75% 55%", "enterFocus": "55% 55%"},
+    {"id": "T-QH-boat-stage", "from": "qh-boat", "to": "qh-stage", "occluder": "water", "exitFocus": "45% 75%", "enterFocus": "50% 55%"},
+    {"id": "T-QH-canal-stage", "from": "qh-canal", "to": "qh-stage", "occluder": "water", "exitFocus": "55% 60%", "enterFocus": "50% 55%"}
+  ]
+}

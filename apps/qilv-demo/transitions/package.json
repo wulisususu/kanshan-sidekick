@@ -1,0 +1,20 @@
+{
+  "name": "kanshan-qilv-transitions",
+  "private": true,
+  "version": "0.1.0",
+  "description": "看山奇旅 demo：红山森林动物园 A→B 过场视频（Remotion）",
+  "scripts": {
+    "studio": "remotion studio",
+    "render:all": "node render-all.mjs"
+  },
+  "dependencies": {
+    "@remotion/cli": "4.0.544",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.544"
+  },
+  "devDependencies": {
+    "@types/react": "19.2.2",
+    "typescript": "5.9.3"
+  }
+}

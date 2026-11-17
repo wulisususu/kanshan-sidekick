@@ -1,0 +1,12 @@
+# 素材与生成物：场景图授权未确认、刘看山官方素材不公开分发，一律只留在本机
+web/public/
+transitions/public/
+transitions/out/
+
+node_modules/
+web/dist/
+_e2e/shots*/
+_e2e/*.png
+_e2e/*.log
+_preview/
+_export/
