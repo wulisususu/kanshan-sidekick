@@ -258,6 +258,31 @@ describe('PetPointerWatch（主进程光标推送）', () => {
   });
 });
 
+describe('空闲判断（首次引导“空闲才弹”）', () => {
+  it('默认空闲；面板打开 / 菜单展开 / 颠球中 / 桌宠隐藏时不算空闲', () => {
+    const { wm, pet } = setup();
+    expect(wm.isIdle()).toBe(true);
+
+    wm.setExpanded(true);
+    expect(wm.isIdle()).toBe(false);
+    wm.setExpanded(false);
+    expect(wm.isIdle()).toBe(true);
+
+    const { panel, game } = openPanelAndStartGame(wm);
+    expect(wm.isIdle()).toBe(false);
+    game.emit('closed');
+    expect(wm.isIdle()).toBe(false); // 面板还开着（被颠球临时隐藏也算忙）
+    panel.emit('closed');
+    expect(wm.isIdle()).toBe(true);
+
+    wm.showPet(false);
+    expect(wm.isIdle()).toBe(false);
+    wm.showPet(true);
+    expect(wm.isIdle()).toBe(true);
+    pet.destroy();
+  });
+});
+
 describe('菜单到面板的衔接', () => {
   it('返回菜单会关闭面板并通知桌宠重新打开快捷菜单', () => {
     const { wm, pet } = setup();

@@ -168,6 +168,32 @@ test('C：健康可达但会话未校验时不显示连接成功；领取会话�
   }
 });
 
+test('E：用户正在使用功能时引导不强切界面，只给可点的气泡提示', async () => {
+  const env = launchEnv();
+  env.KANSHAN_API_BASE = 'http://127.0.0.1:9'; // 无关紧要：本场景不验证连接，只看空闲判断
+  delete env.KANSHAN_DISABLE_ONBOARDING;
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
+  try {
+    // 赶在 3 秒定时器之前进入随手问（模拟用户启动后立刻开始使用）
+    const pet = await petOf(app);
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
+    const panel = await panelOf(app);
+    await expect(panel.getByLabel('输入问题')).toBeVisible();
+
+    // 3 秒到点：不劫持当前面板（仍是随手问），桌宠上出现可点的引导气泡
+    await panel.waitForTimeout(4500);
+    await expect(panel.getByRole('heading', { name: '欢迎使用看山' })).toHaveCount(0);
+    await expect(panel.getByLabel('输入问题')).toBeVisible();
+    await expect(pet.getByText('第一次来？点这里 30 秒连上真实服务')).toBeVisible();
+
+    // 引导未完成：偏好仍是演示模式，下次启动空闲时才会再弹
+    const prefs = await pet.evaluate(() => window.kanshan.prefs.get());
+    expect(prefs.onboardedAt).toBeNull();
+  } finally {
+    await app.close();
+  }
+});
+
 test('D：设置里的连接开关先验证会话——失败保持演示并标“授权失效”，成功才切真实模式', async () => {
   // 会话接口可切换成败/成：先拒绝体验码，重试成功后再打开开关验证切换。
   let sessionsOk = false;

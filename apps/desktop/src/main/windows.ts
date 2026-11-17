@@ -282,6 +282,11 @@ export class WindowManager {
     return !!this.panel && !this.panel.isDestroyed() && this.panel.isVisible();
   }
 
+  /** 「空闲才弹」判断（首次引导等）：面板没开、菜单没展开、不在颠球、桌宠可见。 */
+  isIdle(): boolean {
+    return !this.isPanelOpen() && !this.expanded && !this.game && !!this.pet && !this.pet.isDestroyed() && this.pet.isVisible();
+  }
+
   /**
    * 打开面板。面板已可见：直接导航（页面内前进动画）。面板不存在或在后台（预热 / 颠球时隐藏）：
    * 先按桌宠位置摆好，再显示，并告诉页面从桌宠那一侧进入（enterFrom）。

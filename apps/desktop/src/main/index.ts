@@ -564,10 +564,19 @@ app.whenReady().then(() => {
   registerQuickAsk(prefs.get().quickAskShortcut);
 
   // 首次使用闭环（P0）：未强制真实模式、也没完成过引导时，启动 3 秒后自动打开首次使用向导。
-  // 用户没做选择（onboardedAt 仍为 null）下次启动继续弹；KANSHAN_DISABLE_ONBOARDING 供 e2e 隔离。
+  // 只在空闲（面板没开 / 菜单没展开 / 不在颠球 / 桌宠可见）时弹；用户正在操作就只给一个
+  // 不打断的气泡提示，本次不强切界面，下次启动空闲时再弹。KANSHAN_DISABLE_ONBOARDING 供 e2e 隔离。
   if (envMode !== 'http' && !prefs.get().onboardedAt && process.env.KANSHAN_DISABLE_ONBOARDING !== '1') {
     setTimeout(() => {
-      if (!prefs.get().onboardedAt) windows.openPanel({ route: 'onboarding' });
+      if (prefs.get().onboardedAt) return;
+      if (windows.isIdle()) {
+        windows.openPanel({ route: 'onboarding' });
+        return;
+      }
+      windows.sendPet({
+        type: 'bubble',
+        bubble: { id: 'onboard-hint', kind: 'info', text: '第一次来？点这里 30 秒连上真实服务', target: 'onboarding', createdAt: Date.now(), expiresAt: Date.now() + 60_000 },
+      });
     }, 3000);
   }
 
