@@ -5,6 +5,9 @@
 > **方法论**：Superpowers `writing-plans` + `test-driven-development` + `verification-before-completion`
 > **需求依据**：`docs/看山奇旅_V1.3_需求草案_游戏化旅程.md`
 > **计划日期**：2026-11-18
+> **修订 R1（2026-11-18）**：产品方案确认——**原「动漫化中国地图选城」整体替换为「动漫旅行沙盘 + 冒险路线」**。
+> 本次修订：删除行政区交互地图 / 省份 SVG / 地图 SDK 相关任务；F3 重写为沙盘，新增 F3B 冒险路线，F6 收敛为沙盘上的旅途事件；
+> 保留 F0 测试基线、F1 状态拆分、F2 体验修复、F4 杭州章节、F5 API 客户端、F7 桌面入口。
 
 ---
 
@@ -13,6 +16,7 @@
 | 项目 | 实测结论 |
 | --- | --- |
 | 基线提交 | `0adf2fe feat(qilv)：动漫化场景图与配音随仓库提交` = `origin/feat/qilv-demo` 分支头 |
+| 计划提交 | `1da8f96`（本文件 R0 版）在本地分支 `ai/qilv/frontend`，工作区干净，未推送 |
 | 构建 | `npm install`（69 包）+ `npm run build` 通过，产物 253.68 kB |
 | 现有代码 | `web/src/App.tsx` 单文件 544 行，承载全部状态；`styles.css` 874 行 |
 | 现有内容 | `content.json`：2 章（NJ-HS 红山 5 站、NJ-QH 秦淮 6 站）、11 场景、16 来源、7 种资料类型 |
@@ -20,23 +24,83 @@
 | **测试框架** | ❌ **不存在**。`web/package.json` 只有 dev/build/preview/tts，无 vitest/jest → 新增 F0 前置阶段 |
 | **qilv 后端契约** | ❌ **不存在**。`contracts/openapi.yaml` 与 `backend/src/features/` 均无 qilv，只有 daily-brief/decision/high-vote-game/quick-ask/zhihu-account |
 | **杭州素材** | ❌ **不存在**。`web/public/bg/` 仅南京 15 张 |
-| **中国地图底图** | ❌ **不存在**。`web/public/` 仅 `bg/`、`audio/` |
+| **沙盘素材** | ❌ **不存在**。`web/public/` 仅 `bg/`、`audio/` → 由图片 AI 按 §0.4 契约交付 |
+| **刘看山 GIF** | ❌ **不在仓库**（`web/public/pet/` 缺失，知乎 IP 不公开分发）→ 本机从 `刘看山素材/` 整理 |
+| **过场视频** | ❌ **不在仓库**（`web/public/transitions/*.mp4` 约 90MB，需 Remotion 重渲） |
 
-### 已拍板的 4 项决策
+> ⚠️ 后两项意味着**降级路径是当前唯一可跑通的路径**，因此「素材缺失降级」在本计划中不是兜底任务，而是 P0 主路径（见 F4-3、F3-5）。
+
+### 已拍板的决策
 
 | # | 问题 | 决策 |
 | --- | --- | --- |
 | D1 | F5 无后端契约 | **按 V1.3 §5 接口表自定义前端 TS 类型 + Mock 传输层**。契约落地后只替换传输层，不动业务代码 |
-| D2 | F3 地图底图合规 | **素材组核准的静态插画地图**；仓库暂无 → 占位底图 + `regions.json` 热区坐标，素材到位即生效 |
+| D2 | ~~地图底图合规~~ | **R1 作废**。改为动漫旅行沙盘，见 D5 |
 | D3 | F4 杭州素材 | **只做数据结构 + 降级路径**，素材到位零代码改动生效 |
 | D4 | TDD 无框架 | **新增 vitest + @testing-library/react + jsdom**（与 backend / apps/desktop 现有习惯一致） |
+| **D5** | **沙盘 vs 行政区地图** | **R1 新增**：采用**艺术化旅行画卷**，城市按真实地理**大致方位**布局、不要求精确比例；**不绘制国界 / 省界，不标注行政区划，不冒充精确中国地图**；因此不受地图服务商合规约束，也不需要审图号。禁止引入 Three.js / Cesium / 地图 SDK |
+| **D6** | **路线真实性** | **R1 新增**：路线为**示意性路径**，不展示真实里程 / 耗时 / 导航。若后端未提供估算，界面只显示「示意路线」，不编造数字 |
 
 ### 文件边界（严格遵守）
 
-- ✅ 可改：`apps/qilv-demo/web/src/**`、`apps/qilv-demo/web/package.json`、`vitest.config.ts`、`tsconfig.json`、`web/public/map/**`（新增占位与配置）
+- ✅ 可改：`apps/qilv-demo/web/src/**`、`apps/qilv-demo/web/package.json`、`vitest.config.ts`、`tsconfig.json`
+- ✅ 可新建：`apps/qilv-demo/web/public/sandbox/**`（仅占位素材与 README 契约说明；正式图由图片 AI 覆盖同名文件）
 - ✅ 可改（F7 限定）：`apps/desktop/src/` 中奇旅入口相关最小改动
-- ❌ 禁改：`backend/**`、`contracts/**`、`apps/qilv-demo/transitions/**`、`web/public/bg/**`（背景文件）
-- ❌ 禁做：改写后端接口、生成图片 / 视频、为新页面推倒原有播放器
+- ❌ 禁改：`backend/**`、`contracts/**`、`apps/qilv-demo/transitions/**`、`web/public/bg/**`（正式图片源文件）、`web/public/audio/**`
+- ❌ 禁做：改写后端接口、生成 / 修改正式图片与视频、为新页面推倒原有播放器、引入重量级 3D / 地图依赖
+
+### 0.4 跨 AI 协作契约（前端定义，他方交付）
+
+> 原则：**同名文件覆盖，不跨角色改对方文件**。前端只产出占位文件与本契约；正式素材由对应 AI 覆盖同名路径，前端零代码改动生效。
+
+#### 给图片 AI 的素材契约
+
+| 文件路径 | 规格 | 用途 | 缺失时前端行为 |
+| --- | --- | --- | --- |
+| `web/public/sandbox/world.jpg` | 16:9，≥2560×1440，JPG | 沙盘底图（远景山水画卷，温暖动漫风） | 渲染 CSS 渐变占位画卷，热点仍可用 |
+| `web/public/sandbox/world-far.png` | 同上，带透明通道 | 远景层（视差，可选 P1） | 跳过该层，不报错 |
+| `web/public/sandbox/world-near.png` | 同上，带透明通道 | 近景层（视差，可选 P1） | 跳过该层，不报错 |
+| `web/public/sandbox/city-nanjing.png` | 正方形 ≥512×512，透明底 | 南京地标（秦淮灯火、画舫、牌坊元素） | 渲染 CSS 绘制的占位灯笼徽记 |
+| `web/public/sandbox/city-hangzhou.png` | 同上 | 杭州地标（西湖、断桥、三潭元素） | 渲染 CSS 绘制的占位水波徽记 |
+| `web/public/sandbox/city-shanghai.png` | 同上 | 上海地标（P1，未开放态灰显） | 同上 |
+
+**硬约束**：底图与地标**不得包含国界线、省界线、行政区划名称、经纬网格**；不烧录文字标签、UI 与刘看山（角色与城市名由前端叠加层渲染）。
+
+#### 给动画 AI 的素材契约
+
+| 文件路径 | 规格 | 用途 | 缺失时前端行为 |
+| --- | --- | --- | --- |
+| `web/public/pet/walk.gif` | 透明底，侧向行走循环 | 刘看山沿路线行进（P1 精细动画） | 回退到现有 `wander.gif`；再缺失则用 CSS 平移静态图 |
+| `web/public/pet/{idle,greet,wander}.gif` | 现有官方动作 | 舞台与沙盘待机 | 回退到中性占位图（现有机制） |
+| 过场视频 | 复用 `transitions/` 现有 12 段 | 城市转场 | 已有 `videoFailed` 淡入降级 |
+
+**约定**：动画 AI 不改 `transitions/src/*`（由其自身流程维护），前端只负责播放控制、状态同步与降级。
+
+#### 给后端 AI 的数据契约
+
+前端在 `web/src/api/types.ts` 按 V1.3 §5 预定义类型，**明确标注「后端未实现」**。联调前前端只用 Mock。需后端确认的最小字段集：
+
+```ts
+// POST /qilv/journey/plan  入: {from, to, mode(自由文本)}  出:
+type JourneyPlan = {
+  journeyId: string;
+  waypoints: {cityId: string; name: string}[];   // 途经点（城市 id，与前端 sandbox.json 对齐）
+  segments: {fromCityId: string; toCityId: string}[];
+  estimate: {distanceKm: number; days: number} | null;  // 无真实服务时必须为 null，前端据此只显示「示意路线」
+  disclaimer: string;                              // 如「里程为估算，非导航」
+};
+// POST /qilv/journey/event 入: {journeyId, segmentIndex, happened[]} 出:
+type JourneyEvent = {
+  eventId: string;
+  kind: 'scenery' | 'people' | 'food' | 'status' | 'incident';
+  text: string;
+  simulated: boolean;        // true 时前端显示「旅途模拟」标识
+  options: {id: string; label: string}[];          // 可为空 → 前端改为自由文字输入
+  sources: string[];
+};
+```
+
+**纪律**：上述为**建议契约，非已实现接口**。前端不得把它当成已上线；后端落地后以 `contracts/openapi.yaml` 为准，前端只替换 `httpTransport.ts`。
 
 ---
 
@@ -289,67 +353,169 @@
 
 ---
 
-## F3（3–4h）中国地图与城市页
+## F3（3–4h）动漫旅行沙盘与城市选择
 
-> **合规前提**：公开展示的中国地图禁止自制 / 魔改 GeoJSON。本阶段**不生成任何底图**，只实现容器与热区，底图由素材组交付（须含完整国界、台湾、南海诸岛与审图号）。
+> **R1 重写**。原「中国行政区交互地图」已废弃（不再做省份 SVG、行政区热区、地图 SDK）。
+> 本阶段做**艺术化旅行画卷**：城市按真实地理大致方位布局，用动漫地标场景代替文字按钮。
+> **纪律（D5）**：不绘制国界 / 省界，不标注行政区划，不冒充精确中国地图。
 
-### 任务 F3-1：定义地图区域配置
+### 任务 F3-1（约 1h）定义沙盘配置与素材契约
 
-- 文件路径：`apps/qilv-demo/web/src/map/regions.json`（新建）
-- 要做的：纯百分比坐标的热区配置（相对底图宽高，与具体底图解耦）：
+- 文件路径：`apps/qilv-demo/web/src/sandbox/sandbox.json`（新建）
+- 要做的：归一化坐标（0–1，相对底图宽高，与底图分辨率解耦）的城市热点配置：
   ```json
   {
-    "_note": "热区坐标为相对底图的百分比。底图须由素材组交付并含审图号，本文件不含任何边界线数据。",
-    "baseMap": {"src": "/map/china-base.jpg", "reviewNumber": "待素材组填写", "credit": "待素材组填写"},
+    "_note": "艺术化旅行画卷的城市热点。坐标为归一化 x/y（0-1），按真实地理大致方位布局，不代表精确比例，不含任何行政区划或界线数据。",
+    "world": {
+      "base": "/sandbox/world.jpg",
+      "layers": {"far": "/sandbox/world-far.png", "near": "/sandbox/world-near.png"}
+    },
     "cities": [
-      {"id": "nanjing", "name": "南京", "province": "江苏", "x": 68.5, "y": 45.2, "open": true,
-       "chapters": ["NJ-HS", "NJ-QH"],
-       "tags": [{"label": "红山看动物", "chapter": "NJ-HS"}, {"label": "夜游秦淮", "chapter": "NJ-QH"}]},
-      {"id": "hangzhou", "name": "杭州", "province": "浙江", "x": 70.1, "y": 49.8, "open": true,
-       "chapters": ["HZ-XH"],
-       "tags": [{"label": "西湖十景", "chapter": "HZ-XH"}]},
-      {"id": "shanghai", "name": "上海", "province": "上海", "x": 72.8, "y": 47.5, "open": false,
-       "chapters": [], "tags": []}
+      {
+        "id": "nanjing", "name": "南京", "x": 0.42, "y": 0.46,
+        "landmark": "/sandbox/city-nanjing.png", "placeholderMotif": "lantern",
+        "status": "open", "tagline": "秦淮灯火与红山的动物们",
+        "intro": "六朝烟水气，夜里最好看。",
+        "chapters": ["NJ-HS", "NJ-QH"]
+      },
+      {
+        "id": "hangzhou", "name": "杭州", "x": 0.52, "y": 0.58,
+        "landmark": "/sandbox/city-hangzhou.png", "placeholderMotif": "ripple",
+        "status": "open", "tagline": "一湖春水，断桥残雪",
+        "intro": "西湖边走一走，四季都不一样。",
+        "chapters": ["HZ-XH"]
+      },
+      {
+        "id": "shanghai", "name": "上海", "x": 0.60, "y": 0.50,
+        "landmark": "/sandbox/city-shanghai.png", "placeholderMotif": "tower",
+        "status": "coming-soon", "tagline": "即将开放",
+        "intro": "刘看山还在收拾行李。",
+        "chapters": []
+      }
     ]
   }
   ```
-- 验证：下一任务的测试会消费它
+- 文件路径：`apps/qilv-demo/web/public/sandbox/README.md`（新建）
+- 要做的：把 §0.4 的图片 AI 素材契约表写进去（尺寸、透明度、命名、禁止烧录文字 / 界线），供图片 AI 直接按表交付覆盖同名文件。
+- 验证：`npm test sandbox` 在下一任务中消费该配置
 
-### 任务 F3-2：RED — 地图与导航测试
+### 任务 F3-2（约 0.5h）RED — 沙盘交互测试
 
-- 文件路径：`apps/qilv-demo/web/src/map/ChinaMap.test.tsx`（新建）
-- 测试（针对还不存在的组件）：
-  1. 渲染后出现「南京」「杭州」「上海」三个城市热区
-  2. `open: false` 的上海热区带 `aria-disabled="true"`，点击**不**触发 `onEnterCity`
-  3. 点南京触发 `onEnterCity('nanjing')`
-  4. 底图文件不存在时（`img` 触发 `onError`）渲染占位文案「底图待素材组交付」，且热区仍可点击
-  5. 悬停南京出现「红山看动物」「夜游秦淮」标签
-- 验证：`npm test ChinaMap` → **红**
+- 文件路径：`apps/qilv-demo/web/src/sandbox/Sandbox.test.tsx`（新建）
+- 测试（针对还不存在的 `Sandbox` 组件）：
+  1. 渲染后出现「南京」「杭州」「上海」三个城市热点
+  2. 南京、杭州坐标落在**各自配置的归一化位置**上（断言 inline style 的 left/top 百分比），且南京在杭州的**左上方**（验证相对方位合理）
+  3. `status: 'coming-soon'` 的上海带 `aria-disabled="true"`、显示「即将开放」，点击**不**触发 `onEnterCity`
+  4. 点南京触发 `onEnterCity('nanjing')`
+  5. 悬停南京出现城市名、tagline 与简介
+  6. **键盘可达**：Tab 聚焦到南京热点后按 Enter / Space 触发 `onEnterCity`；方向键在开放城市间移动焦点
+  7. 底图 `onError` 时渲染 CSS 占位画卷，**热点仍可点击**
+  8. 地标图 `onError` 时按 `placeholderMotif` 渲染 CSS 占位徽记
+- 验证：`npm test Sandbox` → **红（组件不存在）**
 
-### 任务 F3-3：GREEN — 实现 ChinaMap 与 CityPage
+### 任务 F3-3（约 1.5h）GREEN — 实现 Sandbox 组件
 
-- 文件路径：`apps/qilv-demo/web/src/map/ChinaMap.tsx`（新建）
-  - 底图 `<img src={baseMap.src} onError={...}>`，失败时显示占位层但不隐藏热区
-  - 热区按 `x%/y%` 绝对定位；开放城市悬停抬起 + 发光 + 标签卡弹出；未开放城市灰显 + 悬停提示「刘看山还没去过，先听听文字版？」
-  - 底图加载成功时在角落渲染审图号与来源（合规要求）
-- 文件路径：`apps/qilv-demo/web/src/map/CityPage.tsx`（新建）
-  - 城市的章节卡片列表（封面复用 `content.json` 的 `scenes[ch.start].image`、标题、kicker、标签）
-  - 顶部「‹ 返回地图」、「回主页」
-- 验证：`npm test ChinaMap` → **绿**
+- 文件路径：`apps/qilv-demo/web/src/sandbox/Sandbox.tsx`（新建）
+- 要做的：
+  - 画卷容器 `container-type: size`，底图 `<img onError>` → 失败置 `baseFailed` 渲染 CSS 渐变占位（暖色远山剪影，纯 CSS，不引素材）
+  - 城市热点按 `left: x*100%` / `top: y*100%` 绝对定位，`<button>` 承载（天然键盘可达 + `aria-disabled`）
+  - 开放城市：悬停 / 聚焦时 `scale(1.08)` + `filter: drop-shadow` 发光 + 信息卡弹出（城市名、tagline、简介、「可游玩」标识）
+  - 未开放城市：灰度 `filter: grayscale(1) opacity(.6)`，角标「即将开放」，`aria-disabled="true"` 且 `onClick` 直接 return
+  - 方向键在开放热点间移动焦点（按 x 坐标排序取相邻）
+  - 可选视差层 `far` / `near`：加载失败则跳过（不阻断）
+- 文件路径：`apps/qilv-demo/web/src/sandbox/sandbox.css`（新建，或并入 styles.css）
+- 验证：`npm test Sandbox` → **绿（8 项全通）**
 
-### 任务 F3-4：接入路由（启动入口 → 地图 → 城市 → 舞台）
+### 任务 F3-4（约 0.5h）镜头推进转场与返回
 
 - 文件路径：`apps/qilv-demo/web/src/stage/machine.ts`
-- 扩展 `Phase`：`'launch' | 'map' | 'city' | 'intro' | 'stage' | ...`，新增 action `OPEN_MAP` / `ENTER_CITY` / `BACK`
-- 文件路径：`apps/qilv-demo/web/src/App.tsx`
-- 顶层按 phase 分发渲染；`phase='launch'` 时渲染启动卡（3–5 秒刘看山整装待发，可点击跳过，用现有 `greet.gif`，不新增素材）
+- 扩展 `Phase`：新增 `'launch' | 'sandbox' | 'zooming'`；新增 action `OPEN_SANDBOX` / `ENTER_CITY` / `ZOOM_DONE` / `BACK_TO_SANDBOX`
+- 要做的：点城市 → `zooming`（CSS `transform: scale()` 以该城市热点为 `transform-origin` 推进 + 云雾淡出，约 700ms）→ `ZOOM_DONE` → 进入该城市章节选择 / 舞台。
+  `prefers-reduced-motion` 时跳过推进直接淡入（复用现有降级惯例）。
 - 文件路径：`apps/qilv-demo/web/src/stage/machine.test.ts`
-- 补测试：`BACK` 从 city 回 map、从 map 回 launch；在 stage 中 `BACK` 回 city
+- 补测试：`ENTER_CITY` → phase=`zooming` 且记录 cityId；`ZOOM_DONE` → phase=`intro`；`BACK_TO_SANDBOX` 从 stage / intro 回 `sandbox`；未开放城市的 `ENTER_CITY` 被 reducer 拒绝（状态不变）
+- 验证：`npm test machine` → 绿
+
+### 任务 F3-5（约 0.5h）接入 App 与降级主路径
+
+- 文件路径：`apps/qilv-demo/web/src/App.tsx`
+- 要做的：顶层按 phase 分发：`launch`（启动卡，可跳过）→ `sandbox` → `zooming` → `intro`（该城市章节选择）→ `stage`。
+  顶栏加「‹ 返回沙盘」。**原有舞台渲染 JSX 完全不动**。
+- 验证（三重）：
+  1. `npm test` 全绿
+  2. `npm run build` 通过
+  3. 手动验收：沙盘在**无任何 sandbox 素材**时仍可完整操作（占位画卷 + 占位徽记 + 热点可点可键控）；进南京 → 走原两章 → 返回沙盘 → 进杭州；窗口缩到 900px 宽不溢出
+  4. `node _e2e/walk.mjs` + `walk-qh.mjs` 两章原流程不受影响
+- 提交：`feat(qilv)：动漫旅行沙盘与城市选择（占位素材可跑通）`
+
+---
+
+## F3B（3–4h）冒险路线
+
+> **R1 新增**。在沙盘上叠加「选起点 → 选终点 → 示意路线 → 刘看山沿线行进」的旅行玩法。
+> **纪律（D6）**：路线为示意性路径；无真实服务时不显示里程 / 耗时 / 导航。
+> **数据与视觉分离**：路线几何由 `routes.ts` 纯函数算出，视觉层只消费 SVG path 字符串。
+
+### 任务 F3B-1（约 1h）RED+GREEN — 路线几何纯函数
+
+- 文件路径：`apps/qilv-demo/web/src/sandbox/routes.test.ts`（新建）
+- 测试（针对还不存在的 `buildRoutePath` / `pointAtProgress`）：
+  1. 两城市归一化坐标 → 返回合法 SVG path 字符串（以 `M` 开头，含二次贝塞尔 `Q`，弯曲而非直线）
+  2. 路径起点等于起点城市坐标、终点等于终点城市坐标（容差 0.001）
+  3. 多段路线（南京→杭州→上海）返回分段数组，段数 = 城市数-1
+  4. `pointAtProgress(path, 0)` 返回起点、`(path, 1)` 返回终点、`(path, 0.5)` 在两者之间（用于刘看山沿线移动）
+  5. 起点终点相同时返回 `null`（不画退化路径）
+- 文件路径：`apps/qilv-demo/web/src/sandbox/routes.ts`（新建）
+- 要做的：纯函数，无 DOM 依赖：
+  ```ts
+  export type Pt = {x: number; y: number};
+  // 二次贝塞尔：控制点取中点并沿法线偏移，形成自然弯道
+  export function buildRoutePath(from: Pt, to: Pt, curvature = 0.18): string | null;
+  export function buildRouteSegments(cities: Pt[]): string[];
+  export function pointAtProgress(from: Pt, to: Pt, t: number, curvature?: number): Pt;
+  ```
+- 验证：`npm test routes` → 先红后绿（5 项）
+
+### 任务 F3B-2（约 0.5h）RED — 路线交互与起终点选择测试
+
+- 文件路径：`apps/qilv-demo/web/src/sandbox/RouteLayer.test.tsx`（新建）
+- 测试：
+  1. 选中起点后该城市热点带 `data-role="origin"`
+  2. 再选终点后渲染 `<svg>` 内 `<path data-testid="route-path">`，`d` 属性非空
+  3. 终点未选时**不**渲染路线
+  4. 点「清除路线」后路线消失、起终点标记清空
+  5. 未开放城市不能作为起点或终点
+  6. `estimate: null` 时**不显示**任何里程 / 天数文案，只显示「示意路线」标识（D6 守卫）
+  7. `estimate` 有值时显示数字并同时显示 `disclaimer`
+- 验证：`npm test RouteLayer` → **红**
+
+### 任务 F3B-3（约 1h）GREEN — 实现 RouteLayer
+
+- 文件路径：`apps/qilv-demo/web/src/sandbox/RouteLayer.tsx`（新建）
+- 要做的：
+  - `<svg viewBox="0 0 100 100" preserveAspectRatio="none">` 覆盖画卷，消费 `routes.ts` 的 path
+  - 路线样式：发光轨迹（`stroke-dasharray` 虚线 + `filter: drop-shadow` 暖光）+ 流动动画（`stroke-dashoffset` 位移）
+  - 起终点徽记（旗帜 / 终点标记，纯 CSS/SVG 绘制，不依赖素材）
+  - 「示意路线」水印标识常驻；`estimate` 为 null 时**不渲染任何数字**
+  - `prefers-reduced-motion` 时关闭流动动画，保留静态路线
+- 文件路径：`apps/qilv-demo/web/src/sandbox/Sandbox.tsx`
+- 要做的：热点点击改为可配置行为——「进入城市」或「设为起点 / 终点」（由上层 `mode` 决定），避免与 F3 的进城冲突
+- 验证：`npm test RouteLayer` → **绿（7 项）**
+
+### 任务 F3B-4（约 1h）刘看山沿线行进与降级
+
+- 文件路径：`apps/qilv-demo/web/src/sandbox/Traveler.tsx`（新建）
+- 要做的：
+  - 按 `pointAtProgress` 把角色定位到路线上，`progress` 由上层状态驱动（0→1）
+  - 动作素材优先级：`walk.gif` → `wander.gif` → **CSS 平移的静态占位图**（三级降级，对应素材现状）
+  - `prefers-reduced-motion` 时不做逐帧移动，直接跳到目标点
+- 文件路径：`apps/qilv-demo/web/src/sandbox/Traveler.test.tsx`（新建）
+- 测试：`progress=0/0.5/1` 时定位正确；`walk.gif` 加载失败回退 `wander.gif`；两者都失败时仍渲染占位且位置正确（不消失）
 - 验证：
   1. `npm test` 全绿
   2. `npm run build` 通过
-  3. 手动验收：刷新页面回到启动页不白屏；浏览器后退键不把应用退出到空白；点上海无反应并给提示；窗口缩到 900px 宽时地图与卡片不溢出
-- 提交：`feat(qilv)：启动入口、中国地图与城市页（底图待素材组交付）`
+  3. 手动验收：选南京为起点、杭州为终点 → 出现弯曲发光路线 → 刘看山沿线移动 → 到达后可进入杭州舞台；全程**无 sandbox 与 pet 素材**时仍可完成
+- 提交：`feat(qilv)：冒险路线（SVG 示意路径、起终点选择、刘看山沿线行进）`
 
 ---
 
@@ -392,7 +558,7 @@
 - 验证：
   1. `npm test` 全绿
   2. `npm run build` 通过
-  3. 手动验收：从地图进杭州 → 走完 4 站 → 出明信片；全程背景为占位图但无白屏、无卡死、过场正常降级
+  3. 手动验收：从沙盘进杭州 → 走完 4 站 → 出明信片；全程背景为占位图但无白屏、无卡死、过场正常降级
 - 提交：`feat(qilv)：杭州西湖章节数据与素材缺失降级`
 
 ---
@@ -456,41 +622,51 @@
 
 ---
 
-## F6（3–4h）奇旅交互页面
+## F6（3–4h）旅途事件与旅程闭环
 
-### 任务 F6-1：RED — 旅程状态机测试
+> **R1 改写**。原 F6「起终点选择 + 路线展示」已移入 **F3B**（视觉与几何），本阶段只做**事件玩法与旅程状态**，避免重复开发。
+> 依赖：F3B（路线已可展示）、F5（API 客户端与 Mock）。
 
+### 任务 F6-1（约 0.5h）RED — 旅程状态机测试
 - 文件路径：`apps/qilv-demo/web/src/journey/machine.test.ts`（新建）
 - 测试：
   1. 选起点南京 + 终点杭州 + 交通方式自由文本「骑行」→ 状态 `planning`
-  2. 收到 plan（距离 / 天数 / 途经省市 / 路线点）→ `onRoad`，路线点数 > 0
-  3. 事件推进：收到 event → 用户选项回应 / 文字回应 → 事件入 `completed`，继续下一事件
-  4. **返回不丢已完成事件**：`BACK` 再 `RESUME` 后 `completed` 数组不变
+  2. 收到 plan → `onRoad`，`segments` 非空；`estimate: null` 时状态里 `showEstimate === false`（D6 守卫）
+  3. 事件推进：收到 event → 用户选项回应 **或** 自由文字回应 → 事件入 `completed`，继续下一事件
+  4. **返回不丢已完成事件**：`BACK_TO_SANDBOX` 再 `RESUME` 后 `completed` 数组不变
   5. **重复点击不重复创建任务**：`PLAN` 在 `planning` 中再次触发 → 忽略（幂等守卫）
   6. 「快进到达」→ 跳过剩余事件直接 `arrived`
+  7. 事件 `simulated: true` 时状态暴露 `needsSimulatedBadge`（界面须标「旅途模拟」）
 - 验证：`npm test journey` → **红**
 
-### 任务 F6-2：GREEN — 实现旅程状态机与页面
+### 任务 F6-2（约 1.5h）GREEN — 实现旅程状态机与事件卡
 
 - 文件路径：`apps/qilv-demo/web/src/journey/machine.ts`（新建）：纯 reducer，含幂等守卫
-- 文件路径：`apps/qilv-demo/web/src/journey/JourneyPage.tsx`（新建）：
-  - 起终点选择（复用 `regions.json` 的开放城市）
-  - 交通方式自由输入框（文字；语音按 V1.3 §7 问题 4 暂不进比赛版）
-  - 路线展示（在 F3 的地图容器上叠加路线折线 + 刘看山小人沿线移动）
-  - 事件卡：讲述 + 来源 + 2–3 选项 **或** 自由文字回应
+- 文件路径：`apps/qilv-demo/web/src/journey/EventCard.tsx`（新建）：
+  - 事件讲述 + 来源卡（复用 F5 的来源映射）
+  - 2–3 选项按钮 **或** 自由文字输入（`options` 为空时自动切换）
+  - `simulated` 为 true 时显示「旅途模拟」角标
   - 「快进到达」按钮
-  - 等待期放「在路上」动画（复用现有 `wander.gif`，不新增素材）
-- 验证：`npm test journey` → **绿**
+- 文件路径：`apps/qilv-demo/web/src/journey/JourneyPanel.tsx`（新建）：
+  - 交通方式自由输入（文字；语音按 V1.3 §7 问题 4 不进比赛版）
+  - 叠加在沙盘之上，复用 F3B 的 `RouteLayer` 与 `Traveler`，**不重复实现路线**
+  - 等待期显示「在路上」提示（复用 `Traveler` 的行进动画）
+- 验证：`npm test journey` → **绿（7 项）**
 
-### 任务 F6-3：接 API 与顺路景点
+### 任务 F6-3（约 1h）接 API、顺路景点与降级
 
-- 文件路径：`apps/qilv-demo/web/src/journey/JourneyPage.tsx`
-- 要做的：`QilvApiClient` 驱动 plan / event / reply；路线经过开放城市时插入「要不要顺路去看看？」→ 可进入该城市章节舞台后返回旅程（返回时 `completed` 不丢）
+- 文件路径：`apps/qilv-demo/web/src/journey/JourneyPanel.tsx`
+- 要做的：
+  - `QilvApiClient` 驱动 plan / event / reply
+  - 路线经过开放城市时插入「要不要顺路去看看？」→ 进入该城市舞台后返回旅程（`completed` 不丢）
+  - **网络失败 / 动画缺失降级**：API 不可用时用内置 Mock 事件脚本（显式标注「离线演示」）+ 静态路线 + 纯文字事件完成全流程
+- 文件路径：`apps/qilv-demo/web/src/journey/fallback.test.ts`（新建）
+- 测试：API 抛错时旅程仍可从 plan 走到 arrived，且界面标识为离线
 - 验证：
   1. `npm test` 全绿
   2. `npm run build` 通过
-  3. 手动验收：南京 → 杭州完整旅程跑通（Mock 数据）；中途返回地图再回来，已完成事件保留；连点「出发」只创建一个任务
-- 提交：`feat(qilv)：旅程模式（起终点、交通方式自由输入、路上事件与快进）`
+  3. 手动验收：南京 → 杭州完整旅程跑通（Mock）；中途返回沙盘再回来，已完成事件保留；连点「出发」只创建一个任务；断网下仍能走完
+- 提交：`feat(qilv)：旅途事件与旅程闭环（选项/文字回应、快进、离线降级）`
 
 ---
 
@@ -529,9 +705,34 @@
   2. `cd apps/desktop && npm test && npm run typecheck` 全绿
   3. `node _e2e/walk.mjs` + `node _e2e/walk-qh.mjs` 两章原流程完成
   4. 桌宠原有功能无回归：看山报 / 随手问 / 帮我拿主意 / 游乐场 / 看山记得 / 设置 逐项打开正常
-  5. 奇旅从菜单打开 → 启动页 → 地图 → 南京 / 杭州 → 舞台 → 旅程 → 退出，全程无白屏无死锁
+  5. 奇旅从菜单打开 → 启动页 → **沙盘** → 南京 / 杭州 → 舞台 → 冒险路线 / 旅途事件 → 退出，全程无白屏无死锁
   6. `npm run check:bundle`（桌面端）确认产物不含密钥与未授权素材
 - 提交 PR，等待合并
+
+---
+
+## 首批验收范围（P0 / P1）对应关系
+
+| # | P0 验收项 | 对应任务 |
+| --- | --- | --- |
+| 1 | 打开看山奇旅显示动漫旅行沙盘 | F3-3、F3-5 |
+| 2 | 南京与杭州按合理相对方位显示 | F3-1（坐标）、F3-2（测试 2 断言方位） |
+| 3 | 鼠标和键盘均可选择城市 | F3-2（测试 6）、F3-3 |
+| 4 | 城市悬停有明确视觉反馈 | F3-2（测试 5）、F3-3 |
+| 5 | 选择城市后进入现有景点舞台 | F3-4、F3-5 |
+| 6 | 可返回沙盘并选其他城市 | F3-4（`BACK_TO_SANDBOX`）、F3-5 |
+| 7 | 可选起点终点并显示示意路线 | F3B-1、F3B-2、F3B-3 |
+| 8 | 旅途事件可通过 Mock 触发并完成交互 | F5-3、F6-2、F6-3 |
+| 9 | 图片或动画缺失有可用降级 | F3-3（占位画卷/徽记）、F3B-4（三级降级）、F4-3、F6-3 |
+| 10 | 原有南京景点 / 配音 / 对白推进 / 过场不失效 | F1-4、F2-4、F3-5、F7-4 的 `walk.mjs` 回归 |
+
+| P1 可选项 | 对应任务 | 状态 |
+| --- | --- | --- |
+| 上海城市入口 | F3-1 已配 `coming-soon` 占位 | 开放只需改 status + 补章节 |
+| 刘看山沿线精细动画 | F3B-4（`walk.gif` 优先级已留） | 等动画 AI 交付 |
+| 沙盘镜头平移与缩放 | F3-4 已做进城推进；自由平移缩放 | P1，不在首批 |
+| 多段旅行路线与沿途事件 | F3B-1（`buildRouteSegments` 已支持多段） | 视觉已支持，事件编排 P1 |
+| 城市解锁与明信片收藏 | 现有明信片已存在；解锁系统 | P1，不在首批 |
 
 ---
 
@@ -539,12 +740,26 @@
 
 | # | 风险 | 影响阶段 | 处置 |
 | --- | --- | --- | --- |
-| R1 | qilv 后端契约未落地 | F5、F6 | 已按 D1 用前端侧类型 + Mock 隔离；契约发布后只替换 `httpTransport.ts` |
-| R2 | 中国地图底图未交付（合规必须素材组核准、含审图号） | F3 | 已按 D2 做占位 + 热区配置；**底图到位前不得对外演示地图页** |
+| R1 | qilv 后端契约未落地 | F5、F6 | 已按 D1 用前端侧类型 + Mock 隔离；契约发布后只替换 `httpTransport.ts`。**不得把 §0.4 建议契约当成已实现** |
+| R2 | ~~中国地图底图合规~~ | ~~F3~~ | **R1 已消解**：改为艺术化沙盘，不绘界线、不冒充行政区地图，无需审图号 |
 | R3 | 杭州背景图与过场视频未交付 | F4 | 已按 D3 做降级路径；演示时需说明「示意图」 |
 | R4 | 跨目录只读导入 `transitions/src/stages.json` 可能受 tsconfig 限制 | F4 | 备选方案已写明（vite alias），仍为只读 |
 | R5 | 比赛演示稳定性（V1.3 §4.4） | F5、F6 | 固定演示路线 + Mock 优先；现场检索作为加分项 |
+| **R6** | **`web/public/pet/*.gif` 与 `transitions/*.mp4` 均不在仓库** | F2、F3B、F4 | 降级路径升为 P0 主路径；三级降级（F3B-4）保证无素材可跑 |
+| **R7** | **沙盘素材未交付** | F3、F3B | CSS 占位画卷 + 占位徽记；图片 AI 按 §0.4 覆盖同名文件即生效 |
+
+## 依赖与冲突自检（R1 修订后）
+
+| 检查项 | 结论 |
+| --- | --- |
+| 前后依赖顺序 | F0 → F1 → F2 → F3 → F3B → F4 → F5 → F6 → F7。F3B 依赖 F3（沙盘容器与坐标）；F6 依赖 F3B（路线视觉）+ F5（API）。顺序无环 |
+| 重复开发 | 已消除：原 F6 的「起终点 + 路线展示」与新 F3B 重叠 → 路线归 F3B，事件归 F6 |
+| 文件冲突 | F3B-3 需改 F3-3 产出的 `Sandbox.tsx`（加 `mode` 参数）——同一阶段内顺序执行，不并行 |
+| 超权限 | 新增路径均在 `web/src/sandbox/**`、`web/public/sandbox/**`；未触及 `backend/**`、`contracts/**`、`transitions/**`、`web/public/bg/**` |
+| 废弃残留 | 原 `web/src/map/**`（ChinaMap / CityPage / regions.json）从未创建，无需清理；计划内引用已全部替换 |
+| 新增依赖 | 零新增运行时依赖（SVG + CSS 原生实现）；仅 F0 的测试devDependencies |
 
 ## 安全审查记录
 
 （F7-1 完成后填写）
+
