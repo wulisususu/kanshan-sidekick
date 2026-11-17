@@ -26,6 +26,9 @@
     "game-empty": {
       "game": "empty"
     },
+    "game-unavailable": {
+      "game": "unavailable"
+    },
     "ask-stream-success": {
       "ask": "success"
     },

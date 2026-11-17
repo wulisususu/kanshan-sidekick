@@ -11,7 +11,7 @@ import { loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel, errorText, hhmm } from '../../lib/format';
 import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
 import { distinctAuthorCount, previewSources, sourceAuthorSummary } from '../../lib/sources';
-import { Banner, Button, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
 import { IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
@@ -144,6 +144,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const refreshTasks = usePanel((s) => s.refreshTasks);
   const [marker, setMarker] = useState<QaConvMarker>(readQaMarker);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<{ code: string; message: string } | null>(null);
@@ -416,7 +417,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
                         disabled={c.active}
                         title={c.active ? '正在回答，结束后可删除' : undefined}
                         aria-label={`删除对话：${title}`}
-                        onClick={() => void removeConversation(c.id)}
+                        onClick={() => setConfirmDelete(c.id)}
                       >
                         删除
                       </Button>
@@ -427,6 +428,21 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             </div>
           </div>
         </>
+      )}
+
+      {confirmDelete && (
+        <ConfirmDialog
+          title="删除这段对话？"
+          body="删除后无法恢复。"
+          confirmLabel="删除"
+          danger
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => {
+            const id = confirmDelete;
+            setConfirmDelete(null);
+            void removeConversation(id);
+          }}
+        />
       )}
     </PanelPage>
   );

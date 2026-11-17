@@ -203,6 +203,7 @@ export class MockApiClient implements ApiClient {
 
   async pack(limit: number): Promise<ApiResult<GamePack>> {
     await this.latency(300);
+    if (this.profile.game === 'unavailable') return this.fail(503, { code: 'UPSTREAM_UNAVAILABLE', message: '题包暂时取不到，请稍后再试', retryable: true });
     if (this.profile.game === 'empty') return this.ok({ packId: null, generatedAt: null, capturedAt: null, questions: [] });
     return this.ok({ ...MOCK_PACK, questions: MOCK_PACK.questions.slice(0, Math.min(50, limit)) });
   }

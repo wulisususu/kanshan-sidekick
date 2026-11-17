@@ -120,9 +120,17 @@ test('随手问历史跨重启找回、继续追问、切换和删除', async ()
     await expect(panel.locator('.q-bubble')).toHaveCount(2);
     await expect(panel.getByText(q2, { exact: true })).toBeVisible();
 
-    // 删除非当前会话：q3 消失，当前 q1 不受影响
+    // 删除非当前会话：先取消确认，记录仍在；确认后 q3 消失，当前 q1 不受影响
     await historyButton(panel).click();
     await deleteItem(panel, q3).click();
+    const deleteDialog = panel.getByRole('alertdialog', { name: '删除这段对话？' });
+    await expect(deleteDialog).toBeVisible();
+    await deleteDialog.getByRole('button', { name: '取消', exact: true }).click();
+    await expect(deleteDialog).toBeHidden();
+    await expect(deleteItem(panel, q3)).toBeVisible();
+    await deleteItem(panel, q3).click();
+    await expect(deleteDialog).toBeVisible();
+    await deleteDialog.getByRole('button', { name: '删除', exact: true }).click();
     await expect(deleteItem(panel, q3)).toHaveCount(0);
     await expect(panel.locator('.hist-item')).toHaveCount(1);
     await expect(panel.locator('.hist-item--current')).toContainText(q1);
@@ -132,6 +140,8 @@ test('随手问历史跨重启找回、继续追问、切换和删除', async ()
     // 删除当前会话：抽屉空态，turns 清空
     await historyButton(panel).click();
     await deleteItem(panel, q1).click();
+    await expect(panel.getByRole('alertdialog', { name: '删除这段对话？' })).toBeVisible();
+    await panel.getByRole('alertdialog', { name: '删除这段对话？' }).getByRole('button', { name: '删除', exact: true }).click();
     await expect(panel.getByText('还没有历史对话')).toBeVisible();
     await panel.getByRole('button', { name: '关闭最近记录' }).click();
     await expect(panel.locator('.q-bubble')).toHaveCount(0);

@@ -9,7 +9,7 @@ import { answer, currentQuestion, isFinished, isResumable, keyAction, next, reco
 import { bridge } from '../../lib/bridge';
 import { clearHighVoteProgress, readHighVoteProgress, saveHighVoteProgress, type HighVoteProgress } from '../../lib/highvote-progress';
 import { decorativeMotion } from '../../lib/appearance';
-import { author, count, dateLabel, hhmm } from '../../lib/format';
+import { author, count, dateLabel, errorText, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, StateView, Tag } from '../../design-system';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
@@ -133,6 +133,8 @@ export function HighVote({ navigate, close, toast }: PageProps) {
   const [mode, setMode] = useState<{ dataMode: 'live' | 'cache' | 'mock'; offline: boolean } | null>(null);
   const [loading, setLoading] = useState(true);
   const [empty, setEmpty] = useState(false);
+  const [loadError, setLoadError] = useState<{ title: string; text: string } | null>(null);
+  const [reloadKey, setReloadKey] = useState(0);
   const [summary, setSummary] = useState(false);
   /** 作答前 / 后都可以展开阅读，展开不算作答（设计稿 v0.3）。 */
   const [expanded, setExpanded] = useState<Partial<Record<OptionId, boolean>>>({});
@@ -157,12 +159,18 @@ export function HighVote({ navigate, close, toast }: PageProps) {
   );
 
   useEffect(() => {
+    let alive = true;
+    setLoading(true);
+    setEmpty(false);
+    setLoadError(null);
     void (async () => {
       const saved = readHighVoteProgress();
-      const r = await bridge.api.highVotePack(20);
+      const r = await bridge.api.highVotePack(20).catch(() => null);
+      if (!alive) return;
       setLoading(false);
+      const failed = r && !r.ok ? r : null;
       let current: GamePack | null = null;
-      if (r.ok) {
+      if (r?.ok) {
         current = r.data;
         setPack(current);
         if (current.questions.length > 0) {
@@ -186,12 +194,22 @@ export function HighVote({ navigate, close, toast }: PageProps) {
         if (!current) setMode({ dataMode: 'cache', offline: true });
         return;
       }
+      if (!current) {
+        const network = !failed || failed.error.code === 'NETWORK_ERROR';
+        setLoadError({
+          title: network ? '网络断开了' : '题包没取到',
+          text: `${failed ? errorText(failed.error.code, failed.error.message) : '请求没有完成，请检查网络后重试。'} 本机也没有缓存题包。`,
+        });
+        return;
+      }
       clearHighVoteProgress();
-      if (current) begin(current);
-      else setEmpty(true);
+      begin(current);
     })();
+    return () => {
+      alive = false;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [reloadKey]);
 
   // 本轮进度 + 每题对错随状态落盘；结束或新开局时清除，历史最佳仍由 prefs 保存。
   useEffect(() => {
@@ -303,6 +321,24 @@ export function HighVote({ navigate, close, toast }: PageProps) {
     return (
       <PanelPage title="高赞猜猜猜" onBack={() => navigate('playground')} onClose={close}>
         <p className="t-meta">正在取题包…</p>
+      </PanelPage>
+    );
+  }
+
+  if (loadError) {
+    return (
+      <PanelPage title="高赞猜猜猜" onBack={() => navigate('playground')} onClose={close}>
+        <StateView
+          action="sleepy"
+          title={loadError.title}
+          text={loadError.text}
+          actions={
+            <>
+              <Button variant="primary" onClick={() => setReloadKey((v) => v + 1)}>重试</Button>
+              <Button onClick={() => navigate('playground')}>回游乐场</Button>
+            </>
+          }
+        />
       </PanelPage>
     );
   }
