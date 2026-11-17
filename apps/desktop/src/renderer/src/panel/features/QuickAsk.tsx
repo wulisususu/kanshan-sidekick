@@ -142,7 +142,13 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const now = usePanel((s) => s.now);
   const motion = usePanel((s) => s.prefs.animation);
   const refreshTasks = usePanel((s) => s.refreshTasks);
-  const [marker, setMarker] = useState<QaConvMarker>(readQaMarker);
+  const entryMode = intent.qaIntent ?? (intent.taskId ? 'resume-conversation' : intent.prefill || intent.followUp ? 'new-topic' : 'follow-up-current');
+  const [marker, setMarker] = useState<QaConvMarker>(() => {
+    if (entryMode === 'new-topic') return { conversationId: null, startedAt: new Date().toISOString() };
+    const stored = readQaMarker();
+    if (entryMode === 'resume-conversation' && intent.conversationId) return { conversationId: intent.conversationId, startedAt: stored.startedAt };
+    return stored;
+  });
   const [historyOpen, setHistoryOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [input, setInput] = useState('');
@@ -162,6 +168,33 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     } else if (intent.followUp) setInput(intent.followUp);
     inputRef.current?.focus();
   }, [intent.nonce, intent.prefill, intent.followUp]);
+
+  // 跨功能带入的问题默认新话题，不继承随手问当前会话；显式恢复/继续时才沿用。
+  useEffect(() => {
+    if (entryMode === 'new-topic') {
+      const m = { conversationId: null, startedAt: new Date().toISOString() };
+      setMarker(m);
+      writeQaMarker(m);
+      setSubmitError(null);
+    } else if (entryMode === 'resume-conversation' && intent.conversationId) {
+      const m = { conversationId: intent.conversationId, startedAt: readQaMarker().startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      setSubmitError(null);
+    }
+    // 只在进入意图变化时处理，不跟随后续发送变化的 marker
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent.nonce]);
+
+  // task_id 恢复：任务属于哪个会话就恢复哪个会话（tasks 可能晚到）。
+  useEffect(() => {
+    if (entryMode !== 'resume-conversation' || intent.conversationId || !intent.taskId) return;
+    const task = tasks[intent.taskId];
+    if (!task?.conversationId || task.conversationId === marker.conversationId) return;
+    const m = { conversationId: task.conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeQaMarker(m);
+  }, [entryMode, intent.taskId, intent.conversationId, tasks, marker.conversationId, marker.startedAt]);
 
   // 草稿（P1 连续性）：没有显式带入时恢复上次未发送的问题；输入防抖保存，发送成功清空输入即自动清除。
   useEffect(() => {

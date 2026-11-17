@@ -143,7 +143,7 @@ export function DailyBrief({ navigate, close }: PageProps) {
           <div className="banner banner--neutral">
             <div>热榜只给了标题{detail.summary ? '和一句话' : ''}。想看知乎上大家具体怎么说，可以让看山去找真实回答：</div>
             <div className="banner__actions">
-              <Button size="sm" onClick={() => navigate('quick-ask', { prefill: { text: detail.title.replace(/^［示意］/, ''), originalLength: detail.title.length, exceedsLimit: false } })}>
+              <Button size="sm" onClick={() => navigate('quick-ask', { prefill: { text: detail.title.replace(/^［示意］/, ''), originalLength: detail.title.length, exceedsLimit: false }, qaIntent: 'new-topic' })}>
                 问看山（附知乎来源）
               </Button>
             </div>
@@ -249,7 +249,7 @@ export function DailyBrief({ navigate, close }: PageProps) {
           actions={
             <>
               <Button variant="primary" onClick={() => void load()}>重试</Button>
-              <Button onClick={() => navigate('quick-ask')}>去随手问</Button>
+              <Button onClick={() => navigate('quick-ask', { qaIntent: 'new-topic' })}>去随手问</Button>
             </>
           }
         />

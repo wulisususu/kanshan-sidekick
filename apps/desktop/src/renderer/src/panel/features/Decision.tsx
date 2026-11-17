@@ -579,7 +579,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   } else if (t.status === 'succeeded' && t.report) {
     footer = (
       <>
-        <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { followUp: `关于“${t.question}”，` })}>继续追问</Button>
+        <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { followUp: `关于“${t.question}”，`, qaIntent: 'new-topic' })}>继续追问</Button>
         {t.depth !== 'full' && t.evidenceComplete !== false && (
           <Button size="sm" disabled={deepening} onClick={() => void deepen()}>
             深入分析

@@ -438,7 +438,7 @@ export function PetApp() {
   const submitPreview = async (route: 'decision' | 'quick-ask') => {
     const text = preview;
     await closePreview();
-    if (text) await bridge.pet.openPanel({ route, prefill: text });
+    if (text) await bridge.pet.openPanel({ route, prefill: text, qaIntent: 'new-topic' });
   };
 
   // ---------- 拖动 / 单击 ----------

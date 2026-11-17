@@ -129,8 +129,12 @@ export interface PetLayout {
 
 export interface PanelOpenRequest {
   route: PanelRoute;
-  /** 拖放 / 划词确认后填入，不自动提交（A3）。 */
+  /** 拖放 / 划词确认后带入，不自动提交（A3）。 */
   prefill?: PreparedText;
+  /** 随手问进入意图：新话题不继承旧会话；继续当前会话；恢复显式指定的会话。 */
+  qaIntent?: 'new-topic' | 'follow-up-current' | 'resume-conversation';
+  /** resume-conversation 时显式指定的会话。 */
+  conversationId?: string;
   taskId?: string;
   memoryId?: string;
   /** 从看山报或高赞题带入决策台。 */

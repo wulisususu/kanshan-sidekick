@@ -117,7 +117,7 @@ export function Favorites({ navigate, close }: PageProps) {
           <Button
             variant="primary"
             block
-            onClick={() => navigate('quick-ask', { prefill: prepared(`帮我导读这篇知乎${TYPE_LABEL[detail.contentType]}：${title}\n${detail.summary ? `摘要：${detail.summary}\n` : ''}告诉我它的核心观点、适合谁看、有哪些值得注意的地方。`) })}
+            onClick={() => navigate('quick-ask', { prefill: prepared(`帮我导读这篇知乎${TYPE_LABEL[detail.contentType]}：${title}\n${detail.summary ? `摘要：${detail.summary}\n` : ''}告诉我它的核心观点、适合谁看、有哪些值得注意的地方。`), qaIntent: 'new-topic' })}
           >
             让看山导读（随手问，附知乎来源）
           </Button>

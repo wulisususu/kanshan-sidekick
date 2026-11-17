@@ -150,7 +150,7 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
       return;
     }
     toast('已连接真实服务');
-    navigate('quick-ask');
+    navigate('quick-ask', { qaIntent: 'new-topic' });
   };
 
   /** 选择演示数据：显式关闭真实服务意图，并压回演示模式。 */

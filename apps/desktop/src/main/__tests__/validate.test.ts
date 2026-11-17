@@ -31,8 +31,11 @@ describe('IPC 入参校验', () => {
     expect(decisionRequest({ ...base, angles: [1, 2, 3, 4].map((i) => ({ angleId: `${i}`, query: 'x' })) })).toBeNull();
     expect(decisionRequest({ ...base, sourceRef: { url: 'https://evil.com' } })).toBeNull();
   });
-  it('面板打开请求过滤未知路由', () => {
+  it('面板打开请求过滤未知路由，并保留随手问进入意图/会话', () => {
     expect(panelOpen({ route: 'quick-ask' })).toEqual({ route: 'quick-ask' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'new-topic' })).toEqual({ route: 'quick-ask', qaIntent: 'new-topic' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'resume-conversation', conversationId: 'conv_1' })).toEqual({ route: 'quick-ask', qaIntent: 'resume-conversation', conversationId: 'conv_1' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'bogus' })).toEqual({ route: 'quick-ask' });
     expect(panelOpen({ route: 'admin' })).toBeNull();
   });
 });

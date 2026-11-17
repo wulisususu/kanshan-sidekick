@@ -66,6 +66,8 @@ export function panelOpen(v: unknown): PanelOpenRequest | null {
   if (r.prefill && isStr(r.prefill.text, TEXT_LIMIT * 4) && typeof r.prefill.originalLength === 'number') {
     out.prefill = { text: r.prefill.text, originalLength: r.prefill.originalLength, exceedsLimit: !!r.prefill.exceedsLimit };
   }
+  if (r.qaIntent === 'new-topic' || r.qaIntent === 'follow-up-current' || r.qaIntent === 'resume-conversation') out.qaIntent = r.qaIntent;
+  if (r.conversationId && isStr(r.conversationId, 200)) out.conversationId = r.conversationId;
   if (r.taskId && isTaskId(r.taskId)) out.taskId = r.taskId;
   if (r.memoryId && isStr(r.memoryId, 80)) out.memoryId = r.memoryId;
   if (r.handoff && isStr(r.handoff.question, 500) && (r.handoff.sourceContext === 'hot-topic' || r.handoff.sourceContext === 'high-vote')) {
