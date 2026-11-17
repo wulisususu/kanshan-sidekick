@@ -30,6 +30,7 @@ const SESSION_FAIL_TEXT: Record<NonNullable<SessionProbe['reason']>, string> = {
   'access-code': '体验码未通过服务校验',
   quota: '服务额度或频率暂时不可用',
 };
+export { SESSION_FAIL_TEXT };
 
 function StatusRow({ label, state, detail, action }: { label: string; state: 'ok' | 'bad' | 'busy' | 'unknown'; detail?: string; action?: React.ReactNode }) {
   return (

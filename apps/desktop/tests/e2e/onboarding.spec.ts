@@ -167,3 +167,67 @@ test('C：健康可达但会话未校验时不显示连接成功；领取会话�
     stub.close();
   }
 });
+
+test('D：设置里的连接开关先验证会话——失败保持演示并标“授权失效”，成功才切真实模式', async () => {
+  // 会话接口可切换成败/成：先拒绝体验码，重试成功后再打开开关验证切换。
+  let sessionsOk = false;
+  const stub = createServer((req, res) => {
+    if (req.url?.includes('/api/v1/health')) {
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end('{"data":{"status":"ok","version":"stub","now":"2026-11-17T00:00:00Z"}}');
+      return;
+    }
+    if (req.url?.includes('/api/v1/sessions')) {
+      if (sessionsOk) {
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end('{"data":{"sessionToken":"stub-token","expiresAt":"2099-01-01T00:00:00.000Z","features":{"dailyBrief":true,"highVote":true,"quickAsk":true,"decision":true,"oauth":true}}}');
+      } else {
+        res.writeHead(401, { 'content-type': 'application/json' });
+        res.end('{"error":{"code":"ACCESS_CODE_REQUIRED","message":"体验码无效","retryable":false}}');
+      }
+      return;
+    }
+    res.writeHead(404, { 'content-type': 'application/json' });
+    res.end('{"error":{"code":"NOT_FOUND","message":"not found","retryable":false}}');
+  });
+  await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r));
+  const port = (stub.address() as AddressInfo).port;
+  const env = launchEnv();
+  env.KANSHAN_API_BASE = `http://127.0.0.1:${port}`;
+  env.KANSHAN_ACCESS_CODE = 'test_access_code_123456';
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
+  try {
+    // 先用演示数据关掉自动弹出的向导，再进设置
+    await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html')), { timeout: 12_000 }).toBe(true);
+    const onboarding = await panelOf(app);
+    await onboarding.getByRole('button', { name: '使用演示数据' }).click().catch(() => undefined);
+
+    const pet = await petOf(app);
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
+    const panel = await panelOf(app);
+    const sw = panel.getByRole('switch', { name: '连接真实服务' });
+    await expect(sw).toBeVisible();
+
+    // 会话被拒：开关不落定，显示“授权失效”，仍处演示模式
+    await sw.click();
+    await expect(panel.getByText('授权失效')).toBeVisible({ timeout: 10_000 });
+    let prefs = await pet.evaluate(() => window.kanshan.prefs.get());
+    expect(prefs.useRealService).toBe(false);
+    expect(prefs.demoMode).toBe(true);
+    await expect(sw).not.toBeChecked();
+
+    // 服务端恢复后重试通过（仍是演示模式，提示可连接），再打开开关：验证成功才提交真实模式
+    sessionsOk = true;
+    await panel.getByRole('button', { name: '重试' }).click();
+    await expect(panel.getByText('验证通过，打开「连接真实服务」即可使用真实回答。')).toBeVisible({ timeout: 10_000 });
+    await sw.click();
+    await expect(panel.getByText('已连接且认证成功')).toBeVisible({ timeout: 10_000 });
+    prefs = await pet.evaluate(() => window.kanshan.prefs.get());
+    expect(prefs.useRealService).toBe(true);
+    expect(prefs.demoMode).toBe(false);
+    expect(await pet.evaluate(() => window.kanshan.app.info().then((i) => i.apiMode))).toBe('http');
+  } finally {
+    await app.close();
+    stub.close();
+  }
+});

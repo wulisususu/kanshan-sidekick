@@ -2,11 +2,12 @@
  * 设置与隐私（画板 14）。改动即时生效；系统级设置失败时开关回到原位并说明原因。
  * 知乎账号：服务端未配置授权时显示“暂未开放”；配置齐全后可绑定（见 ZhihuAccount.tsx）。
  */
-import { useEffect, useState } from 'react';
-import type { Prefs, ThemeMode } from '../../../../shared/ipc';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { Prefs, SessionProbe, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
+import { SESSION_FAIL_TEXT } from './Onboarding';
 import { clearHighVoteProgress } from '../../lib/highvote-progress';
 import { clearQaMarker } from '../../lib/qa-marker';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, Switch, Tag } from '../../design-system';
@@ -144,10 +145,36 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   const [sub, setSub] = useState<Sub>(intent.section === 'account' ? 'account' : 'home');
   const [error, setError] = useState<string | null>(null);
   const [zhihu, setZhihu] = useState<ZhihuAccountStatus | 'disabled' | null>(null);
+  // 服务连接行（P0）：开关切换必须先真实领取一次会话验证通过，成功才提交真实模式。
+  const [session, setSession] = useState<SessionProbe | null>(null);
+  const [verifying, setVerifying] = useState(false);
+  const verifySeq = useRef(0);
 
   useEffect(() => {
     if (intent.section === 'account') setSub('account');
   }, [intent.nonce, intent.section]);
+
+  /** 用当前体验码领取会话做真实验证（与首次向导同一条链路，一次性客户端，不影响当前会话）。 */
+  const verifyService = useCallback(async (): Promise<SessionProbe> => {
+    const seq = ++verifySeq.current;
+    setVerifying(true);
+    let r: SessionProbe;
+    try {
+      r = await bridge.app.probeSession();
+    } catch {
+      r = { ok: false, latencyMs: null, reason: 'network' };
+    }
+    if (verifySeq.current !== seq) return r;
+    setSession(r);
+    setVerifying(false);
+    return r;
+  }, []);
+
+  // 打开设置首页且已处于真实模式时自动验证一次，状态如实显示（不凭 apiMode 宣称“已连接”）。
+  useEffect(() => {
+    if (sub !== 'home' || info?.apiMode !== 'http' || session !== null) return;
+    void verifyService();
+  }, [sub, info?.apiMode, session, verifyService]);
 
   // 首页“知乎账号”一行的状态标签
   useEffect(() => {
@@ -270,35 +297,77 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">
         <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
       </Row>
-      {info && (
-        <Row
-          title="服务连接"
-          hint={
-            info.serviceForced
+      {info && (() => {
+        // 五态：演示模式 / 正在验证 / 已连接且认证成功 / 连接失败 / 授权失效（体验码被拒）。
+        // apiMode 只是“使用模式”，是否真的连上以会话验证结果为准；最近一次验证失败优先于模式文案展示。
+        const http = info.apiMode === 'http';
+        const failed = session !== null && !session.ok;
+        const failText = failed
+          ? `${session!.reason === 'access-code' ? '体验码未通过服务校验，更换后重试' : SESSION_FAIL_TEXT[session!.reason ?? 'network']}${session!.message ? `（${session!.message}）` : ''}`
+          : null;
+        const tag = verifying ? (
+          <Tag>正在验证…</Tag>
+        ) : failed ? (
+          session!.reason === 'access-code' ? <Tag tone="err">授权失效</Tag> : <Tag tone="err">连接失败</Tag>
+        ) : !http ? (
+          <Tag tone="mock">演示模式</Tag>
+        ) : session?.ok ? (
+          <Tag tone="live">已连接</Tag>
+        ) : (
+          <Tag>未验证</Tag>
+        );
+        const hint = verifying
+          ? '正在用当前体验码领取会话验证连接…'
+          : failText
+            ? `${failText}${http ? '，回答可能失败，重试或更换体验码' : '，仍使用演示数据'}`
+            : info.serviceForced
               ? '由启动器指定连接真实服务，不能在这里切换。'
-              : info.apiMode === 'http'
-                ? '已连接真实服务：回答与数据都是实时的。'
-                : '尚未连接真实服务：当前所有内容都是演示数据。'
-          }
-        >
-          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-            <Tag tone={info.apiMode === 'http' ? 'live' : 'mock'}>{info.apiMode === 'http' ? '实时' : '演示'}</Tag>
-            {!info.serviceForced && (
-              <Switch
-                label="连接真实服务"
-                checked={prefs.useRealService}
-                onChange={(v) => {
-                  if (v && info.accessCode === 'none') {
-                    setError('先填好体验码，再连接真实服务');
-                    return;
-                  }
-                  void apply(v ? { useRealService: true, demoMode: false } : { useRealService: false });
-                }}
-              />
-            )}
-          </div>
-        </Row>
-      )}
+              : !http
+                ? session?.ok
+                  ? '验证通过，打开「连接真实服务」即可使用真实回答。'
+                  : '尚未连接真实服务：当前所有内容都是演示数据。'
+                : session?.ok
+                  ? '已连接且认证成功：回答与数据都是实时的。'
+                  : '真实模式还没做过连接验证。';
+        const retryable = failed && !verifying;
+        return (
+          <Row title="服务连接" hint={hint}>
+            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+              {tag}
+              {retryable && <Button size="sm" onClick={() => void verifyService()}>重试</Button>}
+              {http && !retryable && !verifying && !session?.ok && (
+                <Button size="sm" disabled={info.accessCode === 'none'} onClick={() => void verifyService()}>验证</Button>
+              )}
+              {!info.serviceForced && (
+                <Switch
+                  label="连接真实服务"
+                  disabled={verifying}
+                  checked={prefs.useRealService}
+                  onChange={(v) => {
+                    if (!v) {
+                      void apply({ useRealService: false });
+                      return;
+                    }
+                    if (info.accessCode === 'none') {
+                      setError('先填好体验码，再连接真实服务');
+                      return;
+                    }
+                    // 打开开关 ≠ 连接成功：先真实领取会话，通过才提交真实模式；失败保持演示并可重试。
+                    void (async () => {
+                      const r = await verifyService();
+                      if (!r.ok) {
+                        toast(r.reason === 'access-code' ? '体验码未通过校验，仍使用演示数据' : '没能连上服务，仍使用演示数据');
+                        return;
+                      }
+                      if (await apply({ useRealService: true, demoMode: false })) toast('已连接真实服务');
+                    })();
+                  }}
+                />
+              )}
+            </div>
+          </Row>
+        );
+      })()}
       {info && <AccessCodeRow source={info.accessCode} toast={toast} />}
       <Row title="把看山放回右下角">
         <Button size="sm" onClick={() => void bridge.prefs.resetPetPosition()}>复位</Button>
