@@ -6,6 +6,8 @@
 
 ## 项目文档
 
+- **看山奇旅（新主线产品定版）**：[V1.1 南京六景区与素材清单](docs/看山奇旅_产品方案_V1.1.md) · [V1.0 初始定版（归档）](docs/看山奇旅_产品方案_V1.0.md)
+
 - **产品需求与技术基线（给团队阅读）**：[V1.2 Markdown](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.md) · [V1.2 Word 归档版](知乎黑客松_刘看山AI桌面伙伴_产品需求与技术方案_v1.2.docx)
 - **AI 前端执行任务单（给 Claude / Coding Agent 执行）**：[FRONTEND_EXECUTION_PLAN.md](docs/ai/FRONTEND_EXECUTION_PLAN.md)
 - **F0 设计稿（设计方向已批准）**：[设计稿 PDF（4 页 15 张画板）](docs/design/export/刘看山F0设计稿_全部15张画板.pdf) · [设计规范](docs/design/DESIGN_SPEC.md) · [交互说明](docs/design/INTERACTION_MAP.md) · [状态覆盖矩阵](docs/design/STATE_COVERAGE.md) · [决策记录](docs/design/F0_DECISIONS.md)。画板中的问题、答主、赞同数和摘录均为示意数据
