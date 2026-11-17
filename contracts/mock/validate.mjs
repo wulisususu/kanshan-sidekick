@@ -11,7 +11,7 @@ const requiredScenarios = [
   'brief-live', 'brief-stale', 'brief-empty', 'game-valid', 'game-empty',
   'ask-stream-success', 'ask-only-answer', 'ask-only-sources', 'ask-quota-fallback',
   'decision-evidence-first', 'decision-analysis-fail', 'task-reconnecting',
-  'task-result-unknown',
+  'task-result-unknown', 'qilv-narrate-success', 'qilv-event-success',
 ];
 for (const name of requiredScenarios) assert.ok(name in scenarios.scenarios, `missing scenario: ${name}`);
 
@@ -48,11 +48,13 @@ assert.ok(unavailable.meta.requestId && unavailable.meta.servedAt);
 const knownEvents = new Set([
   'task.status', 'decision.plan', 'search.progress', 'decision.evidence', 'analysis.stage',
   'decision.report', 'ask.answer.delta', 'ask.sources', 'ask.meta', 'task.done', 'task.error',
+  'qilv.line', 'qilv.sources', 'qilv.event',
 ]);
 for (const path of [
   'streams/ask-success.json', 'streams/ask-only-answer.json', 'streams/ask-only-sources.json',
   'streams/ask-quota-fallback.json', 'streams/decision-evidence-first.json',
   'streams/decision-analysis-fail.json', 'streams/decision-deepen.json', 'streams/decision-deepen-fail.json',
+  'streams/qilv-narrate-success.json', 'streams/qilv-event-success.json',
 ]) {
   const events = await readJson(path);
   assert.ok(Array.isArray(events), `${path} must be an event array`);
@@ -72,6 +74,8 @@ for (const route of [
   '/api/v1/game/high-vote/pack', '/api/v1/ask', '/api/v1/decision/plan',
   '/api/v1/decision:', '/api/v1/decision/{taskId}/deepen',
   '/api/v1/tasks/{taskId}', '/api/v1/tasks/{taskId}/events', '/api/v1/tasks/{taskId}/cancel',
+  '/api/v1/qilv/narrate', '/api/v1/qilv/journey/plan', '/api/v1/qilv/journey/event',
+  '/api/v1/qilv/journey/reply', '/api/v1/qilv/journey/arrive',
 ]) assert.ok(openapi.includes(route), `OpenAPI route missing: ${route}`);
 
 console.log('Shared Mock contract checks passed.');

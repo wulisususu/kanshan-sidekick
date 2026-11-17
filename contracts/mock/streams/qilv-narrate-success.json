@@ -1,0 +1,10 @@
+[
+  { "at": 0, "type": "task.status", "data": { "status": "running", "stage": "searching" } },
+  { "at": 100, "type": "search.progress", "data": { "completed": 1, "total": 3 } },
+  { "at": 200, "type": "search.progress", "data": { "completed": 3, "total": 3 } },
+  { "at": 300, "type": "qilv.line", "data": { "index": 0, "text": "［示意］红山的猕猴山上，猴群是绝对的主角。", "kind": "story", "sourceIds": ["src-demo-1"] } },
+  { "at": 400, "type": "qilv.line", "data": { "index": 1, "text": "［示意］园区提倡不投喂，让动物保持自然行为。", "kind": "fact", "sourceIds": [] } },
+  { "at": 500, "type": "qilv.line", "data": { "index": 2, "text": "［示意］走吧，下一站去看大熊猫。", "kind": "link", "sourceIds": [] } },
+  { "at": 600, "type": "qilv.sources", "data": { "sources": [ { "title": "［示意］红山动物园猴山游记", "url": "https://www.zhihu.com/question/123456789/answer/987654321", "authorName": "示意答主", "voteUpCount": 128, "excerpt": "［示意］猴山的猕猴会自己荡绳梯……", "capturedAt": "2026-11-18T00:00:00.000Z" } ] } },
+  { "at": 700, "type": "task.done", "data": { "status": "succeeded", "finishedAt": "2026-11-18T00:00:03.000Z" } }
+]

@@ -48,6 +48,15 @@ export interface QuickAskEnginePort {
   run(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks): Promise<void>;
 }
 
+/** 奇旅 V1.3：景点讲解任务输入（B2 实现；知乎检索 → 润色 → qilv.line/qilv.sources）。 */
+export interface QilvNarrationInput {
+  sceneId: string;
+}
+
+export interface QilvNarrationEnginePort {
+  run(ctx: TaskContext<QilvNarrationInput>): Promise<void>;
+}
+
 export interface DecisionTaskInput {
   question: string;
   planId: string | null;

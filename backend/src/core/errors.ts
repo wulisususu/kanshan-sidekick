@@ -28,6 +28,9 @@ export const ERROR_CODES: Record<ApiErrorCode, CodeSpec> = {
   ZHIHU_NOT_BOUND: { status: 409, retryable: false, message: '还没有绑定知乎账号' },
   ZHIHU_AUTH_EXPIRED: { status: 409, retryable: false, message: '知乎授权已过期，请重新授权' },
   ACCESS_CODE_REQUIRED: { status: 403, retryable: false, message: '需要有效的体验码' },
+  QILV_UNKNOWN_CITY: { status: 404, retryable: false, message: '看山还没去过这个地方，先选已开放的城市' },
+  QILV_JOURNEY_NOT_FOUND: { status: 404, retryable: false, message: '查询不到这段旅程' },
+  QILV_EVENT_ANSWERED: { status: 409, retryable: false, message: '这个路上事件已经回应过了' },
 };
 
 export interface AppErrorOptions {

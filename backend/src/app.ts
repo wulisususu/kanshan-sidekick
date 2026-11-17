@@ -163,8 +163,16 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     liveEngines,
     features: (mode) =>
       mode === 'mock'
-        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true }
-        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
+        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true, qilv: true }
+        : {
+            dailyBrief: true,
+            highVote: true,
+            quickAsk: Boolean(liveEngines.ask),
+            decision: Boolean(liveEngines.decision),
+            oauth: oauthReady(config),
+            // 奇旅（V1.3）：讲解与事件都要知乎检索 + 模型，两者可用才开放
+            qilv: Boolean(liveEngines.qilvNarration),
+          },
   };
   for (const [k, v] of Object.entries(services)) app.decorate(k, v);
   app.decorateRequest('appSession', null);

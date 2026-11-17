@@ -61,6 +61,12 @@
     },
     "service-quota-exhausted": {
       "service": "quota-exhausted"
+    },
+    "qilv-narrate-success": {
+      "qilvNarration": "narrate-success"
+    },
+    "qilv-event-success": {
+      "qilvJourneyEvent": "event-success"
     }
   }
 }
