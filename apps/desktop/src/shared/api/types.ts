@@ -30,6 +30,12 @@ export type ApiErrorCode =
   | 'UPSTREAM_UNAVAILABLE'
   | 'BRIEF_UNAVAILABLE'
   | 'INTERNAL_ERROR'
+  /** 未绑定知乎账号 / 尚未确认（契约 V1.2）。 */
+  | 'ZHIHU_NOT_BOUND'
+  /** 知乎授权已过期或被拒，需要重新授权（契约 V1.2）。 */
+  | 'ZHIHU_AUTH_EXPIRED'
+  /** 需要有效体验码（缺失、错误或已停用；契约 V1.2）。 */
+  | 'ACCESS_CODE_REQUIRED'
   /** 仅客户端：请求未到达服务器（离线、DNS、连接被拒）。 */
   | 'NETWORK_ERROR';
 
@@ -56,6 +62,8 @@ export interface SessionRequest {
   appVersion: string;
   platform: Platform;
   demoMode: boolean;
+  /** 体验码（服务端开启访问控制时必填）。 */
+  accessCode?: string;
 }
 
 export interface FeatureFlags {
@@ -232,6 +240,17 @@ export interface Claim {
   text: string;
   evidenceIds: string[];
   confidence: 'high' | 'medium' | 'low' | null;
+  /** V1.1 语义核对：supported = 引用的回答确认支持；uncertain = 无法确认。缺失 = 未核对。 */
+  verification?: 'supported' | 'uncertain';
+}
+
+/** V1.1 报告级核对状态；缺失 = 未核对的旧报告。 */
+export interface ReportVerification {
+  status: 'checked' | 'unavailable';
+  removed: number;
+  uncertain: number;
+  /** 摘要与核对后观点的一致性（只在 status=checked 时出现）。 */
+  summary?: 'checked' | 'revised' | 'withheld' | 'unchecked';
 }
 
 /** 暂定（V1.2 §6.2 disagreements: topic + sides[]）。 */
@@ -253,6 +272,9 @@ export interface DecisionReport {
   depth: DecisionDepth;
   evidenceRefs: string[];
   createdAt: string;
+  verification?: ReportVerification;
+  /** V1.1 内容几乎相同的证据组（转载 / 搬运），组内只算一条来源。 */
+  evidenceGroups?: string[][];
 }
 
 /** 暂定：随手问来源卡，字段只来自知乎搜索结果。 */
@@ -294,6 +316,10 @@ export interface TaskSnapshot {
   answerStatus: AnswerStatus;
   sourceStatus: SourceStatus;
   error: TaskError | null;
+  /** V1.1 决策任务：证据集是否完整；缺失 = 未知（不能当 true）。 */
+  evidenceComplete?: boolean;
+  /** V1.1 快照已包含到哪个事件（taskId:seq）；用它续订 SSE 不会重复。缺失 = 旧服务。 */
+  lastEventId?: string | null;
 }
 
 export type TaskEventType =
@@ -325,3 +351,69 @@ export interface CancelResult {
 
 export const TERMINAL_STATUSES: readonly TaskStatus[] = ['succeeded', 'failed', 'cancelled'];
 export const isTerminal = (s: TaskStatus): boolean => TERMINAL_STATUSES.includes(s);
+
+// ---------- 知乎账号绑定与收藏夹（契约 V1.2） ----------
+
+export type ZhihuAccountStatus = 'unbound' | 'pending' | 'awaiting_confirm' | 'bound' | 'expired';
+export type ZhihuBindFailure = 'denied' | 'mismatch' | 'expired' | 'exchange_failed' | 'profile_failed';
+
+export interface ZhihuAccount {
+  name: string;
+  headline: string | null;
+  avatarUrl: string | null;
+}
+
+export interface ZhihuAccountData {
+  status: ZhihuAccountStatus;
+  account: ZhihuAccount | null;
+  boundAt: string | null;
+  tokenExpiresAt: string | null;
+  attempt: { attemptId: string; expiresAt: string } | null;
+  lastFailure: { reason: ZhihuBindFailure; at: string } | null;
+  /** 知乎是否提供远端撤销授权；当前恒为 false。 */
+  remoteRevoke: boolean;
+}
+
+export interface ZhihuBindStart {
+  attemptId: string;
+  /** 用系统浏览器打开的服务端入口；Mock 模式为 null。 */
+  openUrl: string | null;
+  expiresAt: string;
+}
+
+export interface ZhihuFavlist {
+  favlistId: string;
+  title: string;
+  description: string | null;
+  isPublic: boolean;
+  url: string;
+}
+
+export interface ZhihuFavlistsData {
+  items: ZhihuFavlist[];
+  capturedAt: string;
+}
+
+export type ZhihuContentType = 'answer' | 'article' | 'zvideo' | 'pin' | 'question' | 'unknown';
+
+export interface ZhihuFavItem {
+  title: string;
+  url: string;
+  contentType: ZhihuContentType;
+  summary: string | null;
+  createdAt: string | null;
+  favTime: string | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  favoriteCount: number | null;
+  author: { name: string; url: string | null } | null;
+  favlists: { favlistId: string | null; title: string }[];
+}
+
+export interface ZhihuFavItemsData {
+  items: ZhihuFavItem[];
+  isEnd: boolean;
+  nextOffset: string | null;
+  total: number | null;
+  capturedAt: string;
+}

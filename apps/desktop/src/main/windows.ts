@@ -6,17 +6,16 @@ import { join } from 'node:path';
 import { BrowserWindow, Menu, screen, shell, type Rectangle } from 'electron';
 import { IPC, type JuggleResult, type PanelOpenRequest, type PetEvent, type PetLayout } from '../shared/ipc';
 import { clampIntoWorkArea, placePanel, type Rect } from '../shared/geometry/panel';
+import { BOX, BOX_X, BOX_Y, EXP_EXTRA_H, EXP_EXTRA_W, PET_H, PET_W } from '../shared/pet/window-geometry';
 import type { PrefsStore } from './store/prefs';
+import { PetPointerWatch } from './pet-pointer';
 
 const here = import.meta.dirname;
-const PET_W = 280;
-const PET_H = 300;
-const EXP_EXTRA_W = 240;
-const EXP_EXTRA_H = 40;
-const BOX = 160;
-const BOX_X = (PET_W - BOX) / 2;
-const BOX_Y = PET_H - BOX - 12;
 const EDGE = 24;
+/** 主进程读取光标位置的周期（毫秒）。 */
+const POINTER_MS = 50;
+/** 预热的面板没被打开时多久销毁（毫秒）。 */
+const PREWARM_MS = 12_000;
 
 function rendererUrl(page: 'pet' | 'panel' | 'game'): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL;
@@ -61,6 +60,7 @@ export class WindowManager {
   pet: BrowserWindow | null = null;
   panel: BrowserWindow | null = null;
   game: BrowserWindow | null = null;
+  private taskbarOwner: BrowserWindow | null = null;
   private expanded = false;
   private side: 'left' | 'right' = 'left';
   /** 角色方框在屏幕上的位置（DIP）。 */
@@ -68,7 +68,20 @@ export class WindowManager {
   private pendingOpen: PanelOpenRequest | null = null;
   private panelReady = false;
   private panelWasOpenBeforeGame = false;
+  /** 面板加载完成后是否立即显示（预热的面板不显示）。 */
+  private showWhenReady = false;
+  private panelShown = false;
+  private prewarmTimer: NodeJS.Timeout | null = null;
   private saveTimer: NodeJS.Timeout | null = null;
+  private pointerTimer: NodeJS.Timeout | null = null;
+  private readonly pointer = new PetPointerWatch({
+    cursor: () => screen.getCursorScreenPoint(),
+    bounds: () => (this.pet && !this.pet.isDestroyed() && this.pet.isVisible() ? this.pet.getBounds() : null),
+    active: () => !this.game,
+    send: (p) => {
+      if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petPointer, p);
+    },
+  });
 
   constructor(private readonly prefs: PrefsStore, private readonly hooks: WindowHooks) {}
 
@@ -76,8 +89,14 @@ export class WindowManager {
 
   createPet(): BrowserWindow {
     this.box = this.initialBox();
+    this.side = this.sideForBox();
+    if (process.platform === 'win32' && !this.taskbarOwner) {
+      // Windows 不为有 owner 的顶层窗口创建任务栏按钮；隐藏 owner 不参与界面显示。
+      this.taskbarOwner = new BrowserWindow({ show: false, skipTaskbar: true, focusable: false, width: 1, height: 1, webPreferences: secureWebPreferences() });
+    }
     const win = new BrowserWindow({
       ...this.petWindowRect(),
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       transparent: true,
       frame: false,
       resizable: false,
@@ -99,7 +118,12 @@ export class WindowManager {
     win.once('ready-to-show', () => win.showInactive());
     load(win, 'pet');
     this.pet = win;
-    win.on('closed', () => (this.pet = null));
+    this.pointerTimer = setInterval(() => this.pointer.tick(), POINTER_MS);
+    win.on('closed', () => {
+      this.pet = null;
+      if (this.pointerTimer) clearInterval(this.pointerTimer);
+      this.pointerTimer = null;
+    });
     return win;
   }
 
@@ -137,9 +161,13 @@ export class WindowManager {
   }
 
   private petWindowRect(): Rect {
-    if (!this.expanded) return { x: Math.round(this.box.x - BOX_X), y: Math.round(this.box.y - BOX_Y), width: PET_W, height: PET_H };
     const x = this.side === 'left' ? this.box.x - BOX_X - EXP_EXTRA_W : this.box.x - BOX_X;
     return { x: Math.round(x), y: Math.round(this.box.y - BOX_Y - EXP_EXTRA_H), width: PET_W + EXP_EXTRA_W, height: PET_H + EXP_EXTRA_H };
+  }
+
+  private sideForBox(): 'left' | 'right' {
+    const wa = this.workAreaFor(this.box);
+    return this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
   }
 
   private applyPetBounds(): void {
@@ -148,14 +176,10 @@ export class WindowManager {
     this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
   }
 
-  /** 菜单 / 预览卡打开时向空间大的一侧扩展（INTERACTION_MAP 1）。 */
+  /** 菜单 / 预览卡的可见状态；原生窗口始终预留空间，不在开合时移动或缩放。 */
   setExpanded(expanded: boolean): PetLayout {
-    if (expanded) {
-      const wa = this.workAreaFor(this.box);
-      this.side = this.box.x + BOX / 2 > wa.x + wa.width / 2 ? 'left' : 'right';
-    }
     this.expanded = expanded;
-    this.applyPetBounds();
+    if (this.pet && !this.pet.isDestroyed()) this.pet.webContents.send(IPC.petLayoutChanged, this.layout());
     return this.layout();
   }
 
@@ -163,8 +187,15 @@ export class WindowManager {
   setPetFocusable(focusable: boolean): void {
     if (!this.pet) return;
     this.pet.setFocusable(focusable);
-    if (focusable) this.pet.focus();
-    else this.pet.blur();
+    if (focusable) {
+      this.pet.focus();
+      // Windows 上窗口第一次拿到焦点会把“从任务栏移除”的状态冲掉，任务栏就又冒出一个图标
+      this.pet.setSkipTaskbar(true);
+    } else {
+      this.pet.blur();
+      // 失焦路径同样重申：焦点状态变化期间 Windows 可能短暂恢复任务栏按钮
+      this.pet.setSkipTaskbar(true);
+    }
   }
 
   setIgnoreMouse(win: BrowserWindow | null, ignore: boolean): void {
@@ -183,6 +214,7 @@ export class WindowManager {
   dragEnd(): void {
     const display = screen.getDisplayMatching(this.box as Rectangle);
     this.box = clampIntoWorkArea(this.box, display.workArea);
+    this.side = this.sideForBox();
     this.applyPetBounds();
     this.savePosition(display.id, display.workArea);
     this.repositionPanel();
@@ -197,6 +229,7 @@ export class WindowManager {
   resetPetPosition(): void {
     const wa = screen.getPrimaryDisplay().workArea;
     this.box = { x: wa.x + wa.width - BOX - EDGE, y: wa.y + wa.height - BOX - EDGE, width: BOX, height: BOX };
+    this.side = this.sideForBox();
     this.applyPetBounds();
     this.prefs.update({ petPosition: null });
     this.repositionPanel();
@@ -211,10 +244,14 @@ export class WindowManager {
     if (!valid) this.resetPetPosition();
     else {
       this.box = clampIntoWorkArea(this.box, this.workAreaFor(this.box));
+      this.side = this.sideForBox();
       this.applyPetBounds();
       this.repositionPanel();
     }
-    if (this.game) this.game.webContents.send(IPC.gamePause);
+    if (this.game && !this.game.isDestroyed()) {
+      this.game.setBounds(this.gameArena() as Rectangle);
+      this.game.webContents.send(IPC.gamePause);
+    }
   }
 
   setAlwaysOnTop(on: boolean): void {
@@ -249,17 +286,99 @@ export class WindowManager {
     return !!this.panel && !this.panel.isDestroyed() && this.panel.isVisible();
   }
 
+  /** 「空闲才弹」判断（首次引导等）：面板没开、菜单没展开、不在颠球、桌宠可见。 */
+  isIdle(): boolean {
+    return !this.isPanelOpen() && !this.expanded && !this.game && !!this.pet && !this.pet.isDestroyed() && this.pet.isVisible();
+  }
+
+  /**
+   * 打开面板。面板已可见：直接导航（页面内前进动画）。面板不存在或在后台（预热 / 颠球时隐藏）：
+   * 先按桌宠位置摆好，再显示，并告诉页面从桌宠那一侧进入（enterFrom）。
+   */
   openPanel(req: PanelOpenRequest): void {
     if (this.panel && !this.panel.isDestroyed()) {
-      if (!this.panel.isVisible()) this.panel.show();
-      this.panel.focus();
-      if (this.panelReady) this.panel.webContents.send(IPC.panelOpen, req);
-      else this.pendingOpen = req;
+      if (this.panel.isVisible()) {
+        this.panel.focus();
+        if (this.panelReady) this.panel.webContents.send(IPC.panelOpen, req);
+        else this.pendingOpen = req;
+        return;
+      }
+      this.clearPrewarmTimer();
+      this.repositionPanel();
+      const withEnter = { ...req, enterFrom: this.enterSide() };
+      if (this.panelReady) {
+        this.panel.webContents.send(IPC.panelOpen, withEnter);
+        this.revealPanel();
+      } else {
+        this.pendingOpen = withEnter;
+        this.showWhenReady = true;
+      }
       return;
     }
+    this.createPanel();
+    this.pendingOpen = { ...req, enterFrom: this.enterSide() };
+    this.showWhenReady = true;
+  }
+
+  /** 桌宠菜单打开时预热：在后台创建面板窗口并加载页面，但不显示；PREWARM_MS 内没有打开就销毁。 */
+  prewarmPanel(): void {
+    if (this.panel && !this.panel.isDestroyed()) return;
+    this.createPanel();
+    this.showWhenReady = false;
+    this.clearPrewarmTimer();
+    this.prewarmTimer = setTimeout(() => {
+      this.prewarmTimer = null;
+      if (this.panel && !this.panel.isDestroyed() && !this.panel.isVisible()) this.panel.destroy();
+    }, PREWARM_MS);
+  }
+
+  private clearPrewarmTimer(): void {
+    if (this.prewarmTimer) clearTimeout(this.prewarmTimer);
+    this.prewarmTimer = null;
+  }
+
+  /** 桌宠在面板的哪一侧（面板从这一侧进入）。 */
+  private enterSide(): 'left' | 'right' {
+    const b = this.panel && !this.panel.isDestroyed() ? this.panel.getBounds() : placePanel({ workArea: this.workAreaFor(this.box), pet: this.box, saved: this.prefs.get().panelSize }).bounds;
+    return this.box.x + BOX / 2 >= b.x + b.width / 2 ? 'right' : 'left';
+  }
+
+  /**
+   * 等渲染进程把下一帧真正画出来再加显示。
+   * React 收到 panel:open 之后要提交一次、再画一帧，直接 show() 会先露出一个空白白板（实测约 40–100ms）。
+   */
+  private async afterPaint(win: BrowserWindow, timeoutMs = 250): Promise<void> {
+    const js = 'new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => r(true))))';
+    await Promise.race([
+      win.webContents.executeJavaScript(js, true).catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, timeoutMs)),
+    ]);
+  }
+
+  private revealPanel(): void {
+    if (!this.panel || this.panel.isDestroyed()) return;
+    const win = this.panel;
+    if (win.isVisible()) {
+      win.focus();
+      return;
+    }
+    // 先在完全透明状态下显示：内容没好之前用户看不到白板；画好后淡入。
+    // Windows 上 show 之后要重新声明一次 skipTaskbar，否则窗口首次拿到焦点后任务栏会再给它一个图标。
+    win.setOpacity(0);
+    win.show();
+    win.focus();
+    win.setSkipTaskbar(true);
+    this.hooks.onPanelOpenChanged(true);
+    void this.afterPaint(win).then(() => {
+      if (!win.isDestroyed()) win.setOpacity(1);
+    });
+  }
+
+  private createPanel(): void {
     const placement = placePanel({ workArea: this.workAreaFor(this.box), pet: this.box, saved: this.prefs.get().panelSize });
     const win = new BrowserWindow({
       ...placement.bounds,
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       minWidth: placement.min.width,
       minHeight: placement.min.height,
       maxWidth: placement.max.width,
@@ -278,28 +397,41 @@ export class WindowManager {
       webPreferences: secureWebPreferences(),
     });
     harden(win);
+    // 面板是“先建好、后显示”的（预热），创建即透明，显示时再淡入，避免露出空白白板
+    win.setOpacity(0);
     this.panel = win;
     this.panelReady = false;
-    this.pendingOpen = req;
-    win.once('ready-to-show', () => {
-      win.show();
-      win.focus();
-    });
+    this.pendingOpen = null;
     win.on('resize', () => this.queueSaveSize());
     win.on('closed', () => {
+      if (this.panel !== win) return;
+      const wasShown = this.panelShown;
       this.panel = null;
       this.panelReady = false;
-      this.hooks.onPanelOpenChanged(false);
+      this.panelShown = false;
+      this.clearPrewarmTimer();
+      if (wasShown) this.hooks.onPanelOpenChanged(false);
+      // 面板关闭（常见：单击桌宠收起面板）后按当前光标重新同步桌宠热区，光标停在角色上不动也能马上再点。
+      if (wasShown) {
+        this.resetPetInteraction();
+        this.pointer.sync();
+      }
     });
+    win.on('show', () => (this.panelShown = true));
     load(win, 'panel');
-    this.hooks.onPanelOpenChanged(true);
   }
 
+  /** 面板页面加载完成（渲染进程 ready）：有待打开的请求就先送达再显示，避免先露出空白窗口。 */
   panelDidLoad(): void {
     this.panelReady = true;
-    if (this.pendingOpen && this.panel) {
+    if (!this.panel || this.panel.isDestroyed()) return;
+    if (this.pendingOpen) {
       this.panel.webContents.send(IPC.panelOpen, this.pendingOpen);
       this.pendingOpen = null;
+    }
+    if (this.showWhenReady) {
+      this.showWhenReady = false;
+      this.revealPanel();
     }
   }
 
@@ -307,10 +439,16 @@ export class WindowManager {
     if (this.panel && !this.panel.isDestroyed()) this.panel.close();
   }
 
+  returnToMenu(): void {
+    this.closePanel();
+    this.sendPet({ type: 'open-menu' });
+  }
+
+  /** 面板可见时收起并返回 true；面板不可见（不存在或被颠球临时隐藏）时返回 false，由桌宠改为打开菜单。 */
   togglePanel(): boolean {
     if (this.isPanelOpen()) {
       this.closePanel();
-      return false;
+      return true;
     }
     return false;
   }
@@ -347,6 +485,7 @@ export class WindowManager {
     if (this.panelWasOpenBeforeGame) this.panel!.hide();
     const win = new BrowserWindow({
       ...wa,
+      ...(this.taskbarOwner ? { parent: this.taskbarOwner } : {}),
       transparent: true,
       frame: false,
       resizable: false,
@@ -363,10 +502,18 @@ export class WindowManager {
     win.setAlwaysOnTop(true, 'screen-saver');
     win.setIgnoreMouseEvents(true, { forward: true });
     win.once('ready-to-show', () => {
+      // 显示后按工作区再校正一次：Windows 上跨显示器（不同缩放比例）创建窗口时，初始尺寸可能按另一块屏的 DPI 换算，
+      // 窗口会比工作区高，底部雪堆和漏接线就落到任务栏下面。
+      win.setBounds(wa as Rectangle);
       win.show();
       win.focus();
+      // 同上：显示后重新声明一次，避免任务栏多出图标
+      win.setSkipTaskbar(true);
     });
-    win.on('closed', () => (this.game = null));
+    // 覆盖窗口被系统或其他途径关闭（没有走 endGame）时也要恢复桌宠和面板，不能留下穿透状态。
+    win.on('closed', () => {
+      if (this.game === win) this.finishGame(null);
+    });
     load(win, 'game');
     this.game = win;
     this.sendPet({ type: 'game', active: true });
@@ -374,15 +521,35 @@ export class WindowManager {
 
   /** 退出顺序见 INTERACTION_MAP 11：恢复桌宠 → 销毁覆盖窗口 → 焦点交还面板或系统。 */
   endGame(result: JuggleResult): void {
-    this.sendPet({ type: 'game', active: false });
+    this.finishGame(result);
+  }
+
+  private finishGame(result: JuggleResult | null): void {
     const win = this.game;
     this.game = null;
+    // INTERACTION_MAP 11 的顺序：先恢复桌宠穿透，再销毁覆盖窗口。
+    this.resetPetInteraction();
     if (win && !win.isDestroyed()) win.destroy();
+    this.sendPet({ type: 'game', active: false });
     if (this.panelWasOpenBeforeGame && this.panel && !this.panel.isDestroyed()) {
       this.panel.show();
       this.panel.focus();
     }
-    this.hooks.onGameEnded(result);
+    this.panelWasOpenBeforeGame = false;
+    if (result) this.hooks.onGameEnded(result);
+    // 覆盖窗口销毁后立刻按当前光标重新判断桌宠热区：光标正停在角色身上时不用再动鼠标就能点。
+    this.pointer.sync();
+  }
+
+  /**
+   * 把桌宠窗口显式恢复为“穿透 + 转发”。先关再开：在 Windows 上会重新登记转发窗口、必要时重新安装鼠标钩子，
+   * 不依赖覆盖窗口出现前的状态。渲染进程收到 reset 指针事件后同步自己的状态。
+   */
+  private resetPetInteraction(): void {
+    const pet = this.pet;
+    if (!pet || pet.isDestroyed()) return;
+    pet.setIgnoreMouseEvents(false);
+    pet.setIgnoreMouseEvents(true, { forward: true });
   }
 
   openExternal(url: string): Promise<boolean> {

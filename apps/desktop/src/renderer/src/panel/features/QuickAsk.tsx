@@ -7,35 +7,24 @@ import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/l
 import type { TaskView } from '../../../../shared/task/model';
 import { isTerminal } from '../../../../shared/api/types';
 import { bridge } from '../../lib/bridge';
-import { errorText } from '../../lib/format';
-import { Banner, Button, DataTag, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { loadDraft, saveDraft } from '../../lib/drafts';
+import { dateLabel, errorText, hhmm } from '../../lib/format';
+import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
+import { distinctAuthorCount, previewSources, sourceAuthorSummary } from '../../lib/sources';
+import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
+import { IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
 
-const CONV_KEY = 'kanshan.qa.conversation';
+const MAX_HISTORY_CONVERSATIONS = 20;
+const HISTORY_TITLE_CHARS = 40;
 
-interface ConvMarker {
-  conversationId: string | null;
-  startedAt: string;
-}
-
-function readMarker(): ConvMarker {
-  try {
-    const m = JSON.parse(localStorage.getItem(CONV_KEY) ?? 'null') as ConvMarker | null;
-    if (m && typeof m.startedAt === 'string') return m;
-  } catch {
-    /* 读不到就开新会话 */
-  }
-  return { conversationId: null, startedAt: new Date(0).toISOString() };
-}
-
-function writeMarker(m: ConvMarker): void {
-  try {
-    localStorage.setItem(CONV_KEY, JSON.stringify(m));
-  } catch {
-    /* 本机偏好写入失败不影响使用 */
-  }
+function clipTitle(question: string): string {
+  const text = question.trim().replace(/\s+/g, ' ');
+  const chars = Array.from(text);
+  if (!chars.length) return '未命名问题';
+  return chars.length > HISTORY_TITLE_CHARS ? `${chars.slice(0, HISTORY_TITLE_CHARS).join('')}…` : text;
 }
 
 /** 直答按大块推送，前端以打字机方式显现（每 40ms 2–4 字），可跳过。 */
@@ -53,13 +42,29 @@ function useTypewriter(full: string, instant: boolean): [string, () => void] {
   return [full.slice(0, Math.min(shown, full.length)), () => setShown(full.length)];
 }
 
-function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void }) {
+function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void; onRetry: () => Promise<void>; retryDisabled: boolean }) {
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
+  const [allSources, setAllSources] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
   const answerFailed = task.answerStatus === 'failed';
   const sourcesFailed = task.sourceStatus === 'failed';
   const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
   const typing = text.length < task.answer.length;
   const cancel = () => void bridge.tasks.cancel(task.taskId);
+  const retry = async () => {
+    if (retryingRef.current || retryDisabled) return;
+    retryingRef.current = true;
+    setRetrying(true);
+    try {
+      await onRetry();
+    } finally {
+      retryingRef.current = false;
+      setRetrying(false);
+    }
+  };
+  const authors = distinctAuthorCount(task.sources);
+  const shownSources = previewSources(task.sources, allSources);
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -91,10 +96,25 @@ function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: numb
           {sourcesFailed && <Banner tone="warn">未获取可核验的知乎来源。上面的回答没有知乎原文支持，请谨慎参考。</Banner>}
           {task.sources.length > 0 && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <p className="section-title">知乎来源 · {task.sources.length} 条</p>
-              {task.sources.slice(0, 3).map((s) => (
+              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
+                <p className="section-title" style={{ margin: 0 }}>知乎来源 · {task.sources.length} 条</p>
+                {task.sources.length > 1 && <span className="t-meta">{sourceAuthorSummary(task.sources)}</span>}
+                {authors > 1 && <Tag tone="accent">观点可能不同</Tag>}
+              </div>
+              {shownSources.map((s) => (
                 <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
               ))}
+              {task.sources.length > 3 && (
+                <Button
+                  size="sm"
+                  variant="text"
+                  aria-expanded={allSources}
+                  style={{ alignSelf: 'flex-start' }}
+                  onClick={() => setAllSources((v) => !v)}
+                >
+                  {allSources ? '收起' : `展开全部 ${task.sources.length} 条`}
+                </Button>
+              )}
               <p className="t-meta">回答正文中的链接不算可核验来源；摘录不是全文。</p>
             </div>
           )}
@@ -108,6 +128,14 @@ function Turn({ task, now, instantText, onHandoff }: { task: TaskView; now: numb
           )}
         </>
       )}
+      {task.status === 'failed' && (
+        <div className="row">
+          <Button size="sm" variant="primary" disabled={retryDisabled || retrying} onClick={() => void retry()}>
+            {retrying ? '正在重新回答…' : '重新回答'}
+          </Button>
+          <span className="t-meta">沿用这个问题和当前会话</span>
+        </div>
+      )}
     </div>
   );
 }
@@ -116,7 +144,16 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const tasks = usePanel((s) => s.tasks);
   const now = usePanel((s) => s.now);
   const motion = usePanel((s) => s.prefs.animation);
-  const [marker, setMarker] = useState<ConvMarker>(readMarker);
+  const refreshTasks = usePanel((s) => s.refreshTasks);
+  const entryMode = intent.qaIntent ?? (intent.taskId ? 'resume-conversation' : intent.prefill || intent.followUp ? 'new-topic' : 'follow-up-current');
+  const [marker, setMarker] = useState<QaConvMarker>(() => {
+    if (entryMode === 'new-topic') return { conversationId: null, startedAt: new Date().toISOString() };
+    const stored = readQaMarker();
+    if (entryMode === 'resume-conversation' && intent.conversationId) return { conversationId: intent.conversationId, startedAt: stored.startedAt };
+    return stored;
+  });
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [confirmDelete, setConfirmDelete] = useState<string | null>(null);
   const [input, setInput] = useState('');
   const [inputError, setInputError] = useState<string | null>(null);
   const [submitError, setSubmitError] = useState<{ code: string; message: string } | null>(null);
@@ -135,6 +172,46 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     inputRef.current?.focus();
   }, [intent.nonce, intent.prefill, intent.followUp]);
 
+  // 跨功能带入的问题默认新话题，不继承随手问当前会话；显式恢复/继续时才沿用。
+  useEffect(() => {
+    if (entryMode === 'new-topic') {
+      const m = { conversationId: null, startedAt: new Date().toISOString() };
+      setMarker(m);
+      writeQaMarker(m);
+      setSubmitError(null);
+    } else if (entryMode === 'resume-conversation' && intent.conversationId) {
+      const m = { conversationId: intent.conversationId, startedAt: readQaMarker().startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      setSubmitError(null);
+    }
+    // 只在进入意图变化时处理，不跟随后续发送变化的 marker
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [intent.nonce]);
+
+  // task_id 恢复：任务属于哪个会话就恢复哪个会话（tasks 可能晚到）。
+  useEffect(() => {
+    if (entryMode !== 'resume-conversation' || intent.conversationId || !intent.taskId) return;
+    const task = tasks[intent.taskId];
+    if (!task?.conversationId || task.conversationId === marker.conversationId) return;
+    const m = { conversationId: task.conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeQaMarker(m);
+  }, [entryMode, intent.taskId, intent.conversationId, tasks, marker.conversationId, marker.startedAt]);
+
+  // 草稿（P1 连续性）：没有显式带入时恢复上次未发送的问题；输入防抖保存，发送成功清空输入即自动清除。
+  useEffect(() => {
+    if (intent.prefill || intent.followUp) return;
+    void loadDraft<string>('quick-ask', (v) => (typeof v === 'string' ? v : null)).then((s) => {
+      if (s) setInput((cur) => (cur ? cur : s));
+    });
+    // 只在挂载时恢复一次；显式带入（prefill/followUp）优先于旧草稿
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  useEffect(() => {
+    saveDraft('quick-ask', JSON.stringify(input));
+  }, [input]);
+
   // 按 task_id 恢复：当前会话的所有任务
   const turns = useMemo(() => {
     const list = Object.values(tasks).filter((t) => t.kind === 'ask');
@@ -143,40 +220,119 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   }, [tasks, marker, intent.taskId]);
   const active = turns.find((t) => !isTerminal(t.status)) ?? null;
 
+  const conversations = useMemo(() => {
+    const groups = new Map<string, TaskView[]>();
+    for (const task of Object.values(tasks)) {
+      if (task.kind !== 'ask' || !task.conversationId || task.status === 'cancelled') continue;
+      const list = groups.get(task.conversationId) ?? [];
+      list.push(task);
+      groups.set(task.conversationId, list);
+    }
+    return [...groups.entries()]
+      .map(([id, list]) => {
+        const sorted = list.slice().sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+        const last = sorted[sorted.length - 1];
+        return {
+          id,
+          question: sorted[0]?.question ?? '',
+          at: last?.createdAt ?? '',
+          count: sorted.length,
+          active: sorted.some((t) => !isTerminal(t.status)),
+        };
+      })
+      .sort((a, b) => b.at.localeCompare(a.at))
+      .slice(0, MAX_HISTORY_CONVERSATIONS);
+  }, [tasks]);
+
   useEffect(() => {
     const el = bodyRef.current;
     if (el && stick.current) el.scrollTop = el.scrollHeight;
   });
 
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.preventDefault();
+      setHistoryOpen(false);
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [historyOpen]);
+
+  // 同步互斥锁：连按 Enter / 双击发送时 React 状态还没提交，只有 ref 能在同一事件循环里挡住重入。
+  const sendingRef = useRef(false);
   const send = async () => {
+    if (sendingRef.current) return;
     const check = checkQuestion(input);
     if (!check.ok) {
       setInputError(check.reason === 'too-short' ? '问题至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题');
       return;
     }
+    sendingRef.current = true;
     setInputError(null);
     setSubmitError(null);
     setSending(true);
-    const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
-    setSending(false);
-    if (!r.ok) {
-      setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
-      return;
+    try {
+      const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
+      if (!r.ok) {
+        setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+        return;
+      }
+      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      setInput('');
+      setNotice(null);
+      stick.current = true;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
-    const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
-    setMarker(m);
-    writeMarker(m);
-    setInput('');
-    setNotice(null);
-    stick.current = true;
+  };
+
+  const retryingRef = useRef(false);
+  const retryQuestion = async (question: string, conversationId: string | null) => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
+    setSubmitError(null);
+    try {
+      const r = await bridge.tasks.ask({ question, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
+      if (!r.ok) {
+        setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+        return;
+      }
+      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      stick.current = true;
+    } finally {
+      retryingRef.current = false;
+    }
   };
 
   const newConversation = () => {
     const m = { conversationId: null, startedAt: new Date().toISOString() };
     setMarker(m);
-    writeMarker(m);
+    writeQaMarker(m);
     setSubmitError(null);
     inputRef.current?.focus();
+  };
+
+  const openConversation = (conversationId: string) => {
+    const m = { conversationId, startedAt: marker.startedAt };
+    setMarker(m);
+    writeQaMarker(m);
+    setSubmitError(null);
+    setHistoryOpen(false);
+    stick.current = true;
+    inputRef.current?.focus();
+  };
+
+  const removeConversation = async (conversationId: string) => {
+    await bridge.qaHistory.remove(conversationId);
+    await refreshTasks();
+    if (marker.conversationId === conversationId) newConversation();
   };
 
   const n = charLength(input);
@@ -223,7 +379,14 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     <PanelPage
       title="随手问"
       onClose={close}
-      tag={turns.length > 0 && !active ? <Button size="sm" variant="text" onClick={newConversation}>新问题</Button> : undefined}
+      tag={
+        <div className="row" style={{ gap: 2 }}>
+          <Button size="sm" variant="text" onClick={() => setHistoryOpen(true)}>最近</Button>
+          {turns.length > 0 && !active && (
+            <Button size="sm" variant="text" onClick={newConversation}>新问题</Button>
+          )}
+        </div>
+      }
       footer={footer}
       bodyRef={bodyRef}
     >
@@ -242,7 +405,15 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
           </div>
         )}
         {turns.map((t) => (
-          <Turn key={t.taskId} task={t} now={now} instantText={motion === 'off'} onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })} />
+          <Turn
+            key={t.taskId}
+            task={t}
+            now={now}
+            instantText={motion === 'off'}
+            onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })}
+            onRetry={() => retryQuestion(t.question, t.conversationId)}
+            retryDisabled={!!active || sending}
+          />
         ))}
         {submitError &&
           (submitError.code === 'NETWORK_ERROR' ? (
@@ -261,6 +432,69 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             <Banner tone={submitError.code === 'QUOTA_EXHAUSTED' ? 'warn' : 'err'}>{submitError.message}</Banner>
           ))}
       </div>
+
+      {historyOpen && (
+        <>
+          <div className="dialog-scrim" style={{ background: 'rgba(22,24,29,.16)' }} onClick={() => setHistoryOpen(false)} />
+          <div className="drawer" role="dialog" aria-label="最近记录">
+            <div className="drawer__body">
+              <div className="row">
+                <p className="t-heading grow" style={{ margin: 0 }}>最近记录</p>
+                <IconButton label="关闭最近记录" onClick={() => setHistoryOpen(false)}>
+                  <IconClose />
+                </IconButton>
+              </div>
+              {conversations.length === 0 ? (
+                <p className="t-meta">还没有历史对话</p>
+              ) : (
+                conversations.map((c) => {
+                  const title = clipTitle(c.question);
+                  const current = c.id === marker.conversationId;
+                  return (
+                    <div key={c.id} className={`hist-item${current ? ' hist-item--current' : ''}`}>
+                      <button
+                        type="button"
+                        className="hist-item__main"
+                        aria-label={`打开对话：${title}`}
+                        aria-current={current ? 'true' : undefined}
+                        onClick={() => openConversation(c.id)}
+                      >
+                        <span className="hist-item__title">{title}</span>
+                        <span className="hist-item__meta">{c.count} 轮 · {dateLabel(c.at)} {hhmm(c.at)}</span>
+                      </button>
+                      <Button
+                        size="sm"
+                        variant="text"
+                        disabled={c.active}
+                        title={c.active ? '正在回答，结束后可删除' : undefined}
+                        aria-label={`删除对话：${title}`}
+                        onClick={() => setConfirmDelete(c.id)}
+                      >
+                        删除
+                      </Button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        </>
+      )}
+
+      {confirmDelete && (
+        <ConfirmDialog
+          title="删除这段对话？"
+          body="删除后无法恢复。"
+          confirmLabel="删除"
+          danger
+          onCancel={() => setConfirmDelete(null)}
+          onConfirm={() => {
+            const id = confirmDelete;
+            setConfirmDelete(null);
+            void removeConversation(id);
+          }}
+        />
+      )}
     </PanelPage>
   );
 }

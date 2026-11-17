@@ -11,7 +11,7 @@ export function TaskBanners({ task, now, onCancel, noun }: { task: TaskView; now
   if (task.stream === 'disconnected') {
     return (
       <Banner tone="warn" actions={<Button size="sm" onClick={() => void bridge.tasks.resync(task.taskId)}>重新连接</Button>}>
-        连接断了，暂时拿不到这次{noun}，任务没有被取消。{task.notFound ? '服务端暂时查不到这个任务的最新进度。' : '已显示的内容不会丢。'}
+        连接断了，暂时拿不到这次{noun}，任务没有被取消。{task.notFound ? '服务端已查不到这个任务（可能超过保留期，或重启后会话没能续上），结果未知；不会自动重新提交，需要的话可以重新发起。' : '已显示的内容不会丢。'}
       </Banner>
     );
   }

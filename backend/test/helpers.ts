@@ -15,6 +15,7 @@ export function testConfig(env: Record<string, string> = {}): AppConfig {
     KANSHAN_CONTRACTS_DIR: CONTRACTS_DIR,
     KANSHAN_MOCK_TIME_SCALE: '0.01',
     RATE_LIMIT_PER_MINUTE: '10000',
+    SESSION_RATE_LIMIT_PER_MINUTE: '10000',
     ...env,
   });
 }

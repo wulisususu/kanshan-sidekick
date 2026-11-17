@@ -1,0 +1,67 @@
+# 看山后端公网入口（中国服务器，独立子域名，不改动本机其他站点）。
+# 评委桌面端经 https://__DOMAIN__/api/v1/... 访问；知乎授权回调也在同一域名：
+#   https://__DOMAIN__/api/v1/zhihu/oauth/callback
+# 后端只监听 __UPSTREAM__（本机回环），后端 TRUSTED_PROXIES 需包含 127.0.0.1，限流才按真实 IP 计算。
+# 注意：不在 listen 上加 http2，避免影响同一 443 端口上的其他站点。
+
+server {
+    listen 80;
+    listen [::]:80;
+    server_name __DOMAIN__;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+        default_type text/plain;
+        try_files $uri =404;
+    }
+    location / {
+        return 301 https://__DOMAIN__$request_uri;
+    }
+}
+
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name __DOMAIN__;
+
+    ssl_certificate     /etc/letsencrypt/live/__DOMAIN__/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/__DOMAIN__/privkey.pem;
+    include /etc/letsencrypt/options-ssl-nginx.conf;
+    ssl_dhparam /etc/letsencrypt/ssl-dhparams.pem;
+
+    add_header Strict-Transport-Security "max-age=31536000" always;
+    client_max_body_size 128k;
+
+    proxy_http_version 1.1;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Connection        "";
+
+    # 知乎授权：浏览器入口带一次性 k，回调带授权码 —— 不写访问日志。
+    location ^~ /api/v1/zhihu/oauth/ {
+        access_log off;
+        proxy_pass http://__UPSTREAM__;
+        proxy_read_timeout 30s;
+    }
+
+    # 任务事件流（SSE）：关闭缓冲，长连接。
+    # 匹配顺序：^~ 前缀（上面的授权路径）> 正则（这里）> 普通前缀（下面的 /api/）。
+    # /api/ 不能写成 ^~，否则会遮住这条正则，SSE 只有 120 秒超时。
+    location ~ ^/api/v1/tasks/[^/]+/events$ {
+        proxy_pass http://__UPSTREAM__;
+        proxy_buffering off;
+        proxy_cache off;
+        proxy_read_timeout 3600s;
+        add_header X-Kanshan-Proxy-Route sse always;
+    }
+
+    location /api/ {
+        proxy_pass http://__UPSTREAM__;
+        proxy_read_timeout 120s;
+    }
+
+    location / {
+        return 404;
+    }
+}

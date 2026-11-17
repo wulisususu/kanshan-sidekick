@@ -2,9 +2,10 @@
  * 看山记得（画板 13）：本机加密存储，不上传。
  * 保存失败（系统安全存储不可用）时不降级为明文，表单内容保留在窗口内。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, groupOf, localDay, type KanshanMemory, type MemoryDraft, type MemoryFailure } from '../../../../shared/memory';
 import { bridge } from '../../lib/bridge';
+import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel } from '../../lib/format';
 import { Banner, Button, ConfirmDialog, PanelPage, StateView, Tag } from '../../design-system';
 import type { PageProps } from '../types';
@@ -41,6 +42,8 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
   const [failure, setFailure] = useState<MemoryFailure | null>(null);
   const [view, setView] = useState<View>({ kind: 'list' });
   const [confirmDelete, setConfirmDelete] = useState<KanshanMemory | null>(null);
+  /** 同步互斥锁：双击“记住了”不会创建两条重复记录（必须无条件调用 Hook）。 */
+  const savingRef = useRef(false);
   const today = localDay(new Date());
 
   const load = useCallback(async () => {
@@ -63,6 +66,29 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
     else if (intent.memoryId) setView({ kind: 'detail', id: intent.memoryId });
   }, [intent.nonce, intent.draft, intent.memoryId]);
 
+  // 草稿（P1 连续性）：表单内容防抖保存；“记一条”时先恢复上次没写完的（intent.draft 带入路径优先，它本身就是新内容）。
+  useEffect(() => {
+    if (view.kind !== 'form') return;
+    const { topic, choice, concerns, nextStep, revisitAt } = view.draft;
+    if (![topic, choice, concerns, nextStep].some((s) => s.trim())) {
+      clearDraft('memory-form');
+      return;
+    }
+    saveDraft('memory-form', JSON.stringify({ topic, choice, concerns, nextStep, revisitAt }));
+  }, [view]);
+
+  const openForm = useCallback(async () => {
+    const saved = await loadDraft<Partial<MemoryDraft>>('memory-form', (v) => {
+      if (!v || typeof v !== 'object' || Array.isArray(v)) return null;
+      const o = v as Record<string, unknown>;
+      const out: Partial<MemoryDraft> = {};
+      for (const k of ['topic', 'choice', 'concerns', 'nextStep'] as const) if (typeof o[k] === 'string') out[k] = o[k] as string;
+      if (typeof o.revisitAt === 'string') out.revisitAt = o.revisitAt;
+      return Object.keys(out).length ? out : null;
+    });
+    setView({ kind: 'form', draft: { ...emptyDraft(), ...(saved ?? {}) } as MemoryDraft });
+  }, []);
+
   const groups = useMemo(() => {
     const g = { due: [] as KanshanMemory[], upcoming: [] as KanshanMemory[], muted: [] as KanshanMemory[] };
     for (const m of list ?? []) g[groupOf(m, today)].push(m);
@@ -75,15 +101,23 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
     const d = view.draft;
     const set = (patch: Partial<MemoryDraft>) => setView({ kind: 'form', draft: { ...d, ...patch } });
     const save = async () => {
-      const r = await bridge.memory.create(d);
-      if (!r.ok) {
-        setFailure(r.reason);
-        return;
+      if (savingRef.current) return;
+      savingRef.current = true;
+      try {
+        const r = await bridge.memory.create(d);
+        if (!r.ok) {
+          setFailure(r.reason);
+          return;
+        }
+        setFailure(null);
+        // 已经记下了：表单草稿完成使命
+        clearDraft('memory-form');
+        toast('记住了');
+        await load();
+        setView({ kind: 'list' });
+      } finally {
+        savingRef.current = false;
       }
-      setFailure(null);
-      toast('记住了');
-      await load();
-      setView({ kind: 'list' });
     };
     return (
       <PanelPage
@@ -93,7 +127,7 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
         footer={
           <>
             <span className="t-meta grow">只保存在这台电脑上</span>
-            <Button variant="text" onClick={() => setView({ kind: 'list' })}>放弃</Button>
+            <Button variant="text" onClick={() => { clearDraft('memory-form'); setView({ kind: 'list' }); }}>放弃</Button>
             <Button variant="primary" disabled={!d.topic.trim()} onClick={() => void save()}>记住了</Button>
           </>
         }
@@ -153,7 +187,7 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
       footer={
         <>
           <span className="t-meta grow">只保存在这台电脑上，不会上传</span>
-          <Button variant="primary" disabled={failure === 'storage-unavailable'} onClick={() => setView({ kind: 'form', draft: emptyDraft() })}>
+          <Button variant="primary" disabled={failure === 'storage-unavailable'} onClick={() => void openForm()}>
             记一条
           </Button>
         </>

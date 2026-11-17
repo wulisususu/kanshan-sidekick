@@ -14,15 +14,28 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ animation: 'normal' })).toEqual({ animation: 'normal' });
     expect(prefsPatch({ petPosition: { displayId: 1 } })).toBeNull();
     expect(prefsPatch({ animation: 'disco' })).toBeNull();
+    expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
+    expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });
+    expect(prefsPatch({ theme: 'neon' })).toBeNull();
+    expect(prefsPatch({ briefOrder: 'original' })).toEqual({ briefOrder: 'original' });
+    expect(prefsPatch({ briefOrder: 'random' })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: { q1: 'A', q2: 'B' } })).toEqual({ highVoteLeans: { q1: 'A', q2: 'B' } });
+    expect(prefsPatch({ highVoteLeans: { q1: 'C' } })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: ['A'] })).toBeNull();
+    expect(prefsPatch({ highVoteLeans: Object.fromEntries(Array.from({ length: 601 }, (_, i) => [`q${i}`, 'A'])) })).toBeNull();
   });
-  it('决策请求最多 3 个角度，sourceRef 只接受知乎链接', () => {
-    const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };
+  it('决策请求 2–3 个角度（与 OpenAPI DecisionRequest 一致），sourceRef 只接受知乎链接', () => {
+    const base = { question: 'q', planId: 'p', angles: [{ angleId: 'a', query: 'x' }, { angleId: 'b', query: 'y' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null };
     expect(decisionRequest(base)).not.toBeNull();
+    expect(decisionRequest({ ...base, angles: [{ angleId: 'a', query: 'x' }] })).toBeNull();
     expect(decisionRequest({ ...base, angles: [1, 2, 3, 4].map((i) => ({ angleId: `${i}`, query: 'x' })) })).toBeNull();
     expect(decisionRequest({ ...base, sourceRef: { url: 'https://evil.com' } })).toBeNull();
   });
-  it('面板打开请求过滤未知路由', () => {
+  it('面板打开请求过滤未知路由，并保留随手问进入意图/会话', () => {
     expect(panelOpen({ route: 'quick-ask' })).toEqual({ route: 'quick-ask' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'new-topic' })).toEqual({ route: 'quick-ask', qaIntent: 'new-topic' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'resume-conversation', conversationId: 'conv_1' })).toEqual({ route: 'quick-ask', qaIntent: 'resume-conversation', conversationId: 'conv_1' });
+    expect(panelOpen({ route: 'quick-ask', qaIntent: 'bogus' })).toEqual({ route: 'quick-ask' });
     expect(panelOpen({ route: 'admin' })).toBeNull();
   });
 });

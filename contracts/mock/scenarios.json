@@ -26,8 +26,17 @@
     "game-empty": {
       "game": "empty"
     },
+    "game-unavailable": {
+      "game": "unavailable"
+    },
     "ask-stream-success": {
       "ask": "success"
+    },
+    "ask-many-sources": {
+      "ask": "many-sources"
+    },
+    "ask-failed": {
+      "ask": "failed"
     },
     "ask-only-answer": {
       "ask": "only-answer"

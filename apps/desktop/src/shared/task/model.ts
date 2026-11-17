@@ -53,8 +53,12 @@ export interface TaskView {
   answerStatus: AnswerStatus;
   sourceStatus: SourceStatus;
   error: TaskError | null;
+  /** 决策任务的证据集是否完整（契约 V1.1）：true / false；null = 未知（旧服务没给），不等于 true。 */
+  evidenceComplete: boolean | null;
   /** 最近一次快照查询返回 404，最新进度无法确认。 */
   notFound: boolean;
+  /** 应用重启后从恢复记录里恢复的任务（可能在应用关闭期间已经结束）。 */
+  restored?: boolean;
 }
 
 export interface NewTaskInput {
@@ -100,6 +104,7 @@ export function createTaskView(input: NewTaskInput): TaskView {
     answerStatus: input.kind === 'ask' ? 'running' : null,
     sourceStatus: input.kind === 'ask' ? 'pending' : null,
     error: null,
+    evidenceComplete: null,
     notFound: false,
   };
 }
@@ -190,6 +195,7 @@ export function applyEvent(view: TaskView, env: TaskEventEnvelope, now: number):
     }
     case 'task.done': {
       next.status = isStatus(d.status) ? d.status : 'succeeded';
+      if (typeof d.evidenceComplete === 'boolean') next.evidenceComplete = d.evidenceComplete;
       if (typeof d.finishedAt === 'string') next.updatedAt = d.finishedAt;
       if (next.kind === 'ask' && next.answerStatus === 'running') {
         next.answerStatus = next.status === 'succeeded' ? 'completed' : next.status === 'cancelled' ? 'cancelled' : 'failed';
@@ -198,6 +204,7 @@ export function applyEvent(view: TaskView, env: TaskEventEnvelope, now: number):
     }
     case 'task.error': {
       next.status = 'failed';
+      if (typeof d.evidenceComplete === 'boolean') next.evidenceComplete = d.evidenceComplete;
       next.error = {
         code: typeof d.code === 'string' ? d.code : 'INTERNAL_ERROR',
         message: typeof d.message === 'string' ? d.message : '出错了',
@@ -229,6 +236,9 @@ export function applySnapshot(view: TaskView, snap: TaskSnapshot, now: number): 
     answerStatus: snap.answerStatus ?? view.answerStatus,
     sourceStatus: snap.sourceStatus ?? view.sourceStatus,
     error: snap.error ?? null,
+    evidenceComplete: typeof snap.evidenceComplete === 'boolean' ? snap.evidenceComplete : view.evidenceComplete,
+    // 快照已包含到这个事件：之后从这里续订，不会把快照里已有的回答正文再追加一遍。
+    lastEventId: typeof snap.lastEventId === 'string' ? snap.lastEventId : view.lastEventId,
     notFound: false,
     lastDataAt: now,
   };
@@ -298,4 +308,20 @@ export function petTaskSignal(views: TaskView[]): PetTaskSignal {
     if (v.stream === 'reconnecting') reconnecting = true;
   }
   return { working, reconnecting, unknownResult };
+}
+
+/**
+ * 决策任务的数据来源标签（接口规范 0.6：live = 本次从真实上游取得，cache = 缓存，须带真实快照时间）。
+ * 任务创建时只知道是真实服务（meta.dataMode=live）；证据可能来自服务端的搜索缓存（同一检索词 6 小时内复用），
+ * 深入分析的证据则全部复用父任务。证据的 capturedAt 是真实抓取时间：早于本任务创建时间的证据不是这次实时抓取的，
+ * 只要有一条就显示“缓存”和最早的抓取时间；否则显示“实时”和最新的抓取时间。没有证据时不显示时间标签。
+ */
+export function evidenceDataTag(view: Pick<TaskView, 'dataMode' | 'createdAt' | 'evidence'>): { mode: DataMode; at: string | null } | null {
+  if (view.dataMode === 'mock') return { mode: 'mock', at: null };
+  const times = view.evidence.map((e) => Date.parse(e.capturedAt)).filter((t) => Number.isFinite(t));
+  if (!times.length) return null;
+  const created = Date.parse(view.createdAt);
+  const oldest = Math.min(...times);
+  if (view.dataMode === 'cache' || (Number.isFinite(created) && oldest < created)) return { mode: 'cache', at: new Date(oldest).toISOString() };
+  return { mode: 'live', at: new Date(Math.max(...times)).toISOString() };
 }

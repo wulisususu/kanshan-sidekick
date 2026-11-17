@@ -14,23 +14,43 @@ import { newRequestId } from './core/ids.js';
 import { safeError } from './core/log.js';
 import { loadMockData } from './core/mock.js';
 import { MockTransport } from './core/mock-transport.js';
-import { UnconfiguredModel, type ModelPort } from './core/model/port.js';
+import { modelConfigured, UnconfiguredModel, type ModelPort } from './core/model/port.js';
 import { QuotaManager } from './core/quota.js';
-import { SessionStore, bearerToken, dataModeOf } from './core/session.js';
+import { SessionStore, accessRequired, bearerToken, dataModeOf } from './core/session.js';
 import { SnapshotStore } from './core/cache.js';
 import type { AppServices, LiveEngines } from './core/services.js';
 import { TaskRuntime } from './core/tasks/runtime.js';
 import type { ZhihuPort } from './core/zhihu/port.js';
-import { UnconfiguredZhihuAdapter } from './core/zhihu/unconfigured.js';
+import type { FetchLike } from './core/upstream.js';
+import { oauthReady } from './core/config.js';
+import { HttpZhihuAdapter } from './core/zhihu/http.js';
+import { CachedZhihuSearch } from './core/zhihu/search.js';
+import { UnconfiguredZhihuAdapter, zhihuConfigured } from './core/zhihu/unconfigured.js';
+import { DeepSeekModel } from './core/model/deepseek.js';
+import { LiveQuickAskEngine } from './core/ask/engine.js';
+import { LiveDecisionEngine } from './core/decision/engine.js';
 import { sessionRoutes } from './routes/sessions.js';
 import { systemRoutes } from './routes/system.js';
 import { taskRoutes } from './routes/tasks.js';
-import { dailyBriefRoutes } from './features/daily-brief/index.js';
-import { highVoteRoutes, highVoteMigrations } from './features/high-vote-game/index.js';
-import { quickAskRoutes } from './features/quick-ask/index.js';
+import { createLiveBriefService, dailyBriefRoutes } from './features/daily-brief/index.js';
+import { buildQuestionPack, highVoteRoutes, highVoteMigrations, PackStore } from './features/high-vote-game/index.js';
+import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.js';
 import { decisionRoutes } from './features/decision/index.js';
+import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
+import { PackRefreshJob } from './jobs/pack-refresh.js';
+import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
 
 export const MOCK_SCENARIO_HEADER = 'x-kanshan-mock-scenario';
+
+/** 日志里的请求地址：知乎授权相关路径去掉 query（授权码、一次性入口凭据）。 */
+export function scrubUrl(url: string): string {
+  const i = url.indexOf('?');
+  if (i < 0 || !url.slice(0, i).includes('/zhihu/oauth/')) return url;
+  return `${url.slice(0, i)}?[redacted]`;
+}
+
+/** V1.2 §5.3：决策证据集按查询缓存 6 小时。 */
+const DECISION_SEARCH_TTL_MS = 6 * 3600_000;
 
 export interface BuildOptions {
   config: AppConfig;
@@ -42,6 +62,19 @@ export interface BuildOptions {
   migrations?: Migration[];
   /** 日志输出流（测试用于检查日志脱敏）。 */
   logStream?: NodeJS.WritableStream;
+  /** 知乎 OAuth / 用户数据接口的 fetch（测试替身）。 */
+  zhihuAccountFetch?: FetchLike;
+}
+
+/** live 模式且配置了 Access Secret 时接入真实知乎；mock 模式绝不构造真实适配器（避免演示数据混入真实调用）。 */
+export function defaultZhihu(config: AppConfig): ZhihuPort {
+  if (config.mode !== 'live' || !config.zhihu.accessSecret) return new UnconfiguredZhihuAdapter();
+  return new HttpZhihuAdapter({ baseUrl: config.zhihu.baseUrl, accessSecret: config.zhihu.accessSecret });
+}
+
+export function defaultModel(config: AppConfig): ModelPort {
+  if (config.mode !== 'live' || !config.deepseek.apiKey) return new UnconfiguredModel();
+  return new DeepSeekModel({ baseUrl: config.deepseek.baseUrl, apiKey: config.deepseek.apiKey, model: config.deepseek.model });
 }
 
 export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
@@ -52,13 +85,17 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   mock.profile(config.mockScenario); // 启动时校验默认场景名
 
   const db = openDatabase(config.databasePath);
-  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...(opts.migrations ?? [])]);
+  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...(opts.migrations ?? [])]);
 
   const app = Fastify({
     logger: {
       level: config.logLevel,
       ...(opts.logStream ? { stream: opts.logStream } : {}),
       redact: { paths: ['req.headers.authorization', 'req.headers.cookie', 'headers.authorization'], censor: '[redacted]' },
+      // 知乎授权回调的 query 里有授权码、浏览器入口里有一次性 k：这两类地址的 query 一律不进日志。
+      serializers: {
+        req: (req: { method: string; url: string; hostname?: string; ip?: string }) => ({ method: req.method, url: scrubUrl(req.url), hostname: req.hostname, remoteAddress: req.ip }),
+      },
     },
     genReqId: (req) => requestIdFrom(req.headers['x-request-id'], newRequestId),
     requestIdHeader: false,
@@ -67,7 +104,28 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     routerOptions: { ignoreTrailingSlash: true },
   });
 
-  const liveEngines = opts.liveEngines ?? {};
+  const zhihu = opts.zhihu ?? defaultZhihu(config);
+  const model = opts.model ?? defaultModel(config);
+  const quota = new QuotaManager(db, clock, config.quota);
+  // 真实随手问引擎依赖知乎（直答 + 来源搜索）；DeepSeek 只是降级路径，未配置时没有降级。
+  const liveEngines: LiveEngines = {
+    ask:
+      opts.liveEngines?.ask ??
+      (zhihuConfigured(zhihu) ? new LiveQuickAskEngine({ zhihu, model, quota, clock, search: new CachedZhihuSearch({ zhihu, quota, clock }) }) : undefined),
+    // 真实决策引擎同时依赖知乎搜索（证据）和通用模型（结构化分析）；缺一个就关闭，不用演示数据顶替。
+    decision:
+      opts.liveEngines?.decision ??
+      (zhihuConfigured(zhihu) && modelConfigured(model)
+        ? new LiveDecisionEngine({
+            model,
+            quota,
+            clock,
+            search: new CachedZhihuSearch({ zhihu, quota, clock }, DECISION_SEARCH_TTL_MS),
+            log: app.log.child({ module: 'decision' }),
+            verifyTimeoutMs: config.decision.verifyTimeoutMs,
+          })
+        : undefined),
+  };
   const tasks = new TaskRuntime({
     db,
     clock,
@@ -81,7 +139,11 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
             return r.ok ? null : JSON.stringify(r.errors);
           },
     // 只记录脱敏字段：异常消息可能包含上游请求内容、用户问题或密钥。
-    onEngineError: (taskId, err) => app.log.error({ taskId, err: safeError(err) }, 'task engine failed'),
+    onEngineError: (taskId, err) => {
+      // 预期内的降级（AppError，例如直答与搜索都不可用）只记 warn；未知异常记 error。都只记录脱敏字段。
+      if (err instanceof AppError) app.log.warn({ taskId, code: err.code }, 'task degraded');
+      else app.log.error({ taskId, err: safeError(err) }, 'task engine failed');
+    },
   });
 
   const services: AppServices = {
@@ -90,19 +152,19 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     db,
     contract,
     sessions: new SessionStore(db, clock, config.sessionTtlMinutes * 60_000, config.sessionRenewGraceHours * 3600_000),
-    quota: new QuotaManager(db, clock, config.quota),
+    quota,
     idempotency: new IdempotencyStore(db, clock),
     tasks,
     snapshots: new SnapshotStore(db),
     mock,
     mockTransport: new MockTransport(mock.transport.disconnectAfterEvents),
-    zhihu: opts.zhihu ?? new UnconfiguredZhihuAdapter(),
-    model: opts.model ?? new UnconfiguredModel(),
+    zhihu,
+    model,
     liveEngines,
     features: (mode) =>
       mode === 'mock'
-        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: false }
-        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: false },
+        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true }
+        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
   };
   for (const [k, v] of Object.entries(services)) app.decorate(k, v);
   app.decorateRequest('appSession', null);
@@ -142,6 +204,8 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       const token = bearerToken(req);
       const session = token ? services.sessions.verify(token) : null;
       if (!session) throw new AppError('AUTH_REQUIRED');
+      // 体验码停用后立即生效：用它领取的会话不能再访问任何需授权接口
+      if (config.access.required && !(session.accessLabel && config.access.codes.some((c) => c.label === session.accessLabel))) throw accessRequired();
       req.appSession = session;
     }
     if (dataModeOf(req) === 'mock') {
@@ -156,15 +220,21 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     }
   });
 
+  const zhihuAccount = new ZhihuAccountService(config, db, () => clock.now(), opts.zhihuAccountFetch);
+
+  // 看山报的真实服务只建一份：路由与题包调度共用同一份热榜缓存（题包选题不额外刷热榜）。
+  const liveBrief = createLiveBriefService(services);
+
   await app.register(
     async (api) => {
       await api.register(sessionRoutes);
       await api.register(systemRoutes);
       await api.register(taskRoutes);
-      await api.register(dailyBriefRoutes);
+      await api.register(dailyBriefRoutes, { live: liveBrief });
       await api.register(highVoteRoutes);
       await api.register(quickAskRoutes);
       await api.register(decisionRoutes);
+      await api.register(zhihuAccountRoutes, { service: zhihuAccount });
     },
     { prefix: '/api/v1' },
   );
@@ -177,13 +247,45 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       tasks.prune();
       services.sessions.purgeExpired();
       services.idempotency.purge();
+      zhihuAccount.live?.store.purge();
     } catch (err) {
       app.log.error({ err }, 'maintenance failed');
     }
   }, 5 * 60_000);
   maintenance.unref();
 
+  // 后台任务：只在 live 模式、接入了真实知乎、且未关闭时运行（测试环境默认关闭）。
+  const jobs: { stop(): unknown }[] = [];
+  if (config.mode === 'live' && config.jobs.enabled && zhihuConfigured(zhihu)) {
+    if (config.jobs.packRefreshHours > 0) {
+      const packJob = new PackRefreshJob({
+        store: new PackStore(db, clock),
+        clock,
+        intervalMs: config.jobs.packRefreshHours * 3600_000,
+        log: app.log,
+        build: () =>
+          buildQuestionPack(
+            {
+              zhihu,
+              quota,
+              now: () => clock.now(),
+              hotTopics: async () => (await liveBrief.getBrief(30)).data.items.map((t) => ({ title: t.title, questionId: t.questionId })),
+            },
+            { maxQuestions: config.jobs.packMaxQuestions, onReport: (report) => app.log.info({ report }, 'high-vote pack report') },
+          ),
+      });
+      packJob.start();
+      jobs.push(packJob);
+    }
+    if (config.jobs.quotaCalibrationMinutes > 0) {
+      const calibration = new QuotaCalibrationJob(zhihu, quota, config.jobs.quotaCalibrationMinutes * 60_000, app.log);
+      calibration.start();
+      jobs.push(calibration);
+    }
+  }
+
   app.addHook('onClose', async () => {
+    await Promise.all(jobs.map((j) => j.stop()));
     clearInterval(maintenance);
     tasks.shutdown();
     db.close();

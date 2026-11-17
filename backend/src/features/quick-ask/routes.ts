@@ -1,6 +1,6 @@
 /**
  * POST /api/v1/ask（API-06）。返回 202 + taskId；回答与来源通过通用任务接口（快照 / SSE）读取。
- * 队友 C：请求校验、会话归属、来源卡映射；队长：引擎（模型流、降级、额度、任务状态）。
+ * 本模块：请求校验、会话归属、来源卡映射；core/ask/engine.ts：引擎（模型流、降级、额度、任务状态）。
  */
 import type { FastifyPluginAsync } from 'fastify';
 import { ref } from '../../core/contract.js';
@@ -11,15 +11,35 @@ import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
 import type { AskRequest, AskTaskCreated } from '../../core/types.js';
 import { ConversationStore } from './conversations.js';
-import { mapSources } from './sources.js';
+import { selectSources } from './sources.js';
 import { normalizeQuestion } from './validate.js';
 
+/** 只含来源卡映射的钩子（不带追问上下文；测试与 Mock 引擎使用）。 */
 export const quickAskHooks: QuickAskHooks = {
-  mapSources: (items, question) => mapSources(items, question, new Date().toISOString()),
+  selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),
 };
+
+/** 提供给引擎的业务钩子：来源卡映射 + 追问上下文（按会话读取、回答完成后记录）。 */
+export function createQuickAskHooks(conversations: ConversationStore): QuickAskHooks {
+  return {
+    selectSources: (items, question, capturedAt) => selectSources(items, question, capturedAt),
+    history: (conversationId) => conversations.history(conversationId),
+    recordTurn: (turn) => conversations.recordTurn(turn),
+  };
+}
 
 export const quickAskRoutes: FastifyPluginAsync = async (app) => {
   const conversations = new ConversationStore(app.db, app.clock);
+  const hooks = createQuickAskHooks(conversations);
+  const purge = setInterval(() => {
+    try {
+      conversations.purge();
+    } catch (err) {
+      app.log.warn({ err: err instanceof Error ? err.name : typeof err }, 'conversation purge failed');
+    }
+  }, 30 * 60_000);
+  purge.unref();
+  app.addHook('onClose', async () => clearInterval(purge));
 
   app.post<{ Body: AskRequest }>('/ask', { schema: { body: ref('AskRequest') } }, async (req, reply) => {
     requireFeature(req, 'quickAsk');
@@ -43,11 +63,11 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
       const snap = app.tasks.create<AskTaskInput>({
         kind: 'ask',
         ownerKey: session.ownerKey,
-        deviceId: session.deviceId,
+        deviceId: session.quotaKey,
         dataMode: mode,
         input,
         conversationId,
-        engine: (ctx) => engine.run(ctx, quickAskHooks),
+        engine: (ctx) => engine.run(ctx, mode === 'mock' ? quickAskHooks : hooks),
       });
       if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: AskTaskCreated = { taskId: snap.taskId, conversationId, kind: 'ask', status: 'submitting', createdAt: snap.createdAt };

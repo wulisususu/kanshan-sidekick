@@ -1,9 +1,10 @@
 /** 通用组件（F4）。业务请求不进入基础组件。 */
-import { useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { DataMode, SourceCard as SourceCardData, ZhihuEvidence } from '../../../shared/api/types';
 import { author, count, dataModeLabel, hhmm } from '../lib/format';
 import { IconBack, IconCheck, IconClose, IconExternal } from './icons';
 import { PetStill } from './PetStill';
+import { HeaderSnow } from './winter';
 import type { PetAction } from '../../../shared/pet/animation';
 
 type Variant = 'primary' | 'secondary' | 'text' | 'link' | 'danger' | 'play';
@@ -77,11 +78,11 @@ export function Switch({ checked, onChange, label, disabled }: { checked: boolea
   );
 }
 
-export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string }[]; onChange: (v: T) => void; label: string }) {
+export function Segmented<T extends string>({ value, options, onChange, label }: { value: T; options: { value: T; label: string; disabled?: boolean }[]; onChange: (v: T) => void; label: string }) {
   return (
     <div className="segmented" role="radiogroup" aria-label={label}>
       {options.map((o) => (
-        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} onClick={() => onChange(o.value)}>
+        <button key={o.value} type="button" role="radio" aria-checked={value === o.value} disabled={o.disabled} onClick={() => onChange(o.value)}>
           {o.label}
         </button>
       ))}
@@ -92,20 +93,45 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 /** 确认框：默认焦点在“取消”；Esc = 取消；Enter 不触发危险操作。 */
 export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, onCancel }: { title: string; body: ReactNode; confirmLabel: string; danger?: boolean; onConfirm: () => void; onCancel: () => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     cancelRef.current?.focus();
+    // 模态语义（P2）：记住打开前的焦点，关闭（卸载）时还回去
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCancel();
+        return;
+      }
+      // Tab 焦点循环：焦点不允许离开模态框（在最后一个上按 Tab 回到第一个，Shift+Tab 反向）
+      if (e.key === 'Tab') {
+        const buttons = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
+        if (buttons.length === 0) return;
+        const first = buttons[0]!;
+        const last = buttons[buttons.length - 1]!;
+        const active = document.activeElement;
+        if (!dialogRef.current?.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      opener?.focus();
+    };
   }, [onCancel]);
   return (
     <div className="dialog-scrim" role="presentation">
-      <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
+      <div ref={dialogRef} className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
         <p id="dlg-title" className="t-heading">{title}</p>
         <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: '20px' }}>{body}</div>
         <div className="dialog__actions">
@@ -164,7 +190,7 @@ export function ExternalLink({ url, children, onOpen }: { url: string; children:
   );
 }
 
-export function EvidenceCard({ e, onOpenUrl, compact, highlighted }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean }) {
+export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[] }) {
   return (
     <article className="card" id={`ev-${e.evidenceId}`} style={highlighted ? { borderColor: 'var(--accent)' } : undefined}>
       <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
@@ -174,6 +200,7 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted }: { e: ZhihuE
       </div>
       {!compact && e.questionTitle && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>回答 · {e.questionTitle}</p>}
       <p className={compact ? 'clamp-2' : 'clamp-3'} style={{ margin: 0, fontSize: 13, lineHeight: '21px' }}>{e.excerpt}</p>
+      {similarTo && similarTo.length > 0 && <p className="t-meta">与 {similarTo.join('、')} 内容几乎相同（转载或搬运），只算一条来源</p>}
       {!compact && e.featuredComments.length > 0 && (
         <p className="t-meta clamp-2" style={{ background: 'var(--paper-sub)', borderRadius: 8, padding: '6px 8px', color: 'var(--ink-2)' }}>
           精选评论 · {author(e.featuredComments[0].authorName)}：{e.featuredComments[0].content}
@@ -228,13 +255,21 @@ export function ProgressTimeline({ steps }: { steps: TimelineStep[] }) {
   );
 }
 
-/** 面板页面骨架：标题栏 56 高（返回 · 标题 · 数据标签 · 关闭）+ 滚动内容 + 可选底栏。 */
-export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement> }) {
+/**
+ * 面板页面骨架：标题栏 56 高（返回 · 标题 · 数据标签 · 关闭）+ 滚动内容 + 可选底栏。
+ * enter：页面进入方向（前进从右、返回从左）；切换同一功能内的子视图时，调用方给 PanelPage 换 key 并传方向。
+ */
+export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyRef, enter }: { title: string; onBack?: () => void; tag?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; bodyRef?: React.Ref<HTMLDivElement>; enter?: PageEnter }) {
+  const routeDir = usePageDirection();
+  const returnToMenu = useContext(PanelMenuBack);
+  const back = onBack ?? returnToMenu;
+  const dir = enter ?? routeDir;
   return (
-    <section className="page" aria-label={title}>
+    <section className={`page page--${dir}`} aria-label={title}>
       <header className="page__header">
-        {onBack && (
-          <IconButton label="返回" onClick={onBack}>
+        <HeaderSnow />
+        {back && (
+          <IconButton label="返回" onClick={back}>
             <IconBack />
           </IconButton>
         )}
@@ -249,3 +284,10 @@ export function PanelPage({ title, onBack, tag, onClose, children, footer, bodyR
     </section>
   );
 }
+
+/** 面板路由的进入方向：PanelApp 根据导航历史判断是前进还是返回。 */
+/** forward / back：面板内前进、返回；from-left / from-right：面板刚出现，从桌宠所在一侧长出来。 */
+export type PageEnter = 'forward' | 'back' | 'from-left' | 'from-right';
+export const PageDirection = createContext<PageEnter>('forward');
+export const PanelMenuBack = createContext<(() => void) | undefined>(undefined);
+export const usePageDirection = () => useContext(PageDirection);

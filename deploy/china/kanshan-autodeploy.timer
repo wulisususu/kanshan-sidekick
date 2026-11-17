@@ -1,0 +1,11 @@
+[Unit]
+Description=Check the Kanshan dev branch every minute and deploy new commits
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=60s
+AccuracySec=10s
+Unit=kanshan-autodeploy.service
+
+[Install]
+WantedBy=timers.target

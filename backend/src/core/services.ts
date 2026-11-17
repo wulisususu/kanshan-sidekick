@@ -19,9 +19,9 @@ import type { DataMode, FeatureFlags } from './types.js';
 import type { ZhihuPort } from './zhihu/port.js';
 
 export interface LiveEngines {
-  /** 真实随手问引擎（队长后续实现）。未提供时 live 模式下 quickAsk 功能关闭。 */
+  /** 真实随手问引擎（需要知乎）。未提供时 live 模式下 quickAsk 功能关闭。 */
   ask?: QuickAskEnginePort;
-  /** 真实决策引擎（队长后续实现）。未提供时 live 模式下 decision 功能关闭。 */
+  /** 真实决策引擎（需要知乎 + DeepSeek）。未提供时 live 模式下 decision 功能关闭。 */
   decision?: DecisionEnginePort;
 }
 

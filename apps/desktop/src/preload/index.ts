@@ -18,7 +18,10 @@ const bridge: DesktopBridge = {
     info: () => invoke(IPC.appInfo),
     quit: () => invoke(IPC.appQuit),
     openExternal: (url) => invoke(IPC.appOpenExternal, url),
+    probeService: () => invoke(IPC.appProbeService),
+    probeSession: () => invoke(IPC.appProbeSession),
     setMockScenario: (name) => invoke(IPC.appSetMockScenario, name),
+    setAccessCode: (code) => invoke(IPC.appSetAccessCode, code),
   },
   prefs: {
     get: () => invoke(IPC.prefsGet),
@@ -31,6 +34,13 @@ const bridge: DesktopBridge = {
     highVotePack: (limit) => invoke(IPC.apiPack, limit),
     usage: () => invoke(IPC.apiUsage),
     plan: (req) => invoke(IPC.apiPlan, req),
+    zhihuAccount: () => invoke(IPC.apiZhihuAccount),
+    zhihuBind: () => invoke(IPC.apiZhihuBind),
+    zhihuConfirm: (attemptId, accept) => invoke(IPC.apiZhihuConfirm, attemptId, accept),
+    zhihuUnbind: () => invoke(IPC.apiZhihuUnbind),
+    zhihuFavlists: () => invoke(IPC.apiZhihuFavlists),
+    zhihuFavlistItems: (favlistId, offset) => invoke(IPC.apiZhihuFavlistItems, favlistId, offset),
+    zhihuRecent: () => invoke(IPC.apiZhihuRecent),
   },
   tasks: {
     ask: (req) => invoke(IPC.taskAsk, req),
@@ -39,7 +49,12 @@ const bridge: DesktopBridge = {
     cancel: (taskId) => invoke(IPC.taskCancel, taskId),
     list: () => invoke(IPC.taskList),
     resync: (taskId) => invoke(IPC.taskResync, taskId),
+    forgetLocal: () => invoke(IPC.taskForgetLocal),
     onUpdate: (cb) => listen(IPC.taskUpdate, cb),
+  },
+  qaHistory: {
+    remove: (conversationId) => invoke(IPC.qaHistoryRemove, conversationId),
+    clearAll: () => invoke(IPC.qaHistoryClearAll),
   },
   service: {
     status: () => invoke(IPC.serviceStatus),
@@ -55,14 +70,17 @@ const bridge: DesktopBridge = {
     dragEnd: () => ipcRenderer.send(IPC.petDragEnd),
     openPanel: (req) => invoke(IPC.petOpenPanel, req),
     togglePanel: () => invoke(IPC.petTogglePanel),
+    prewarmPanel: () => ipcRenderer.send(IPC.petPrewarmPanel),
     contextMenu: () => ipcRenderer.send(IPC.petContextMenu),
     onEvent: (cb) => listen(IPC.petEvent, cb),
+    onPointer: (cb) => listen(IPC.petPointer, cb),
     reportVisible: (visible) => ipcRenderer.send(IPC.petVisible, visible),
   },
   panel: {
     onOpen: (cb) => listen(IPC.panelOpen, cb),
     ready: () => ipcRenderer.send(IPC.panelReady),
     close: () => ipcRenderer.send(IPC.panelClose),
+    returnToMenu: () => ipcRenderer.send(IPC.panelReturnToMenu),
     startJuggle: () => invoke(IPC.panelStartJuggle),
   },
   game: {
@@ -72,6 +90,12 @@ const bridge: DesktopBridge = {
     saveLater: (card) => invoke(IPC.gameSaveLater, card),
     arena: () => invoke(IPC.gameArena),
     onPause: (cb) => listen(IPC.gamePause, () => cb()),
+  },
+  drafts: {
+    get: (key) => invoke(IPC.draftGet, key),
+    set: (key, content) => ipcRenderer.send(IPC.draftSet, key, content),
+    clear: (key) => ipcRenderer.send(IPC.draftClear, key),
+    clearAll: () => invoke(IPC.draftClearAll),
   },
   memory: {
     list: () => invoke(IPC.memoryList),

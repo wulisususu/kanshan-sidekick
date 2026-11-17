@@ -58,6 +58,57 @@
   --t-pop: 0ms;
   --t-panel: 0ms;
   --t-reveal: 0ms;
+  --t-count: 0ms;
+  --t-celebrate: 0ms;
+}
+
+/*
+ * 主题层（DESIGN_SPEC v1.1 §2.6）。组件只引用下面的表面 token；默认主题 = 白纸墨点原样。
+ * 「初雪」只改顶栏、正文底色、筛选标签和游戏 / 庆祝时刻；阅读内容仍在纯白卡片里，语义色不变。
+ */
+:root {
+  --t-count: 600ms;
+  --t-celebrate: 700ms;
+  --stagger: 30ms;
+
+  --surface-page: var(--paper);
+  --surface-sheet: transparent;
+  --surface-header: var(--paper);
+  --header-ink: var(--ink);
+  --header-ink-2: var(--ink-2);
+  --header-line: var(--line);
+  --header-hover: var(--paper-sub);
+  --chip-selected: var(--ink);
+  /* 深色结果托盘（高赞猜猜猜结果区）：默认主题用墨色，初雪用深夜蓝。 */
+  --sheet-bg: #22262e;
+  --sheet-ink-2: #b9c1cc;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --t-count: 0ms; --t-celebrate: 0ms; }
+}
+
+:root[data-theme='winter'] {
+  --theme-night: #1b2b44;
+  --theme-frost: #eef3f9;
+  --theme-ice: #d5e0ec;
+  --theme-flake: #8fb4da;
+  --theme-on-night: #b9cae0;
+
+  /* 霜白底上 #6B7280 只有 4.3:1，次要文字加深到 #636B78（霜白 4.8:1，纸白 5.4:1）。 */
+  --ink-3: #636b78;
+  --paper-sub: #f2f5f9;
+  --line: #dde5ee;
+
+  --surface-page: var(--theme-frost);
+  --surface-sheet: var(--paper);
+  --surface-header: var(--theme-night);
+  --header-ink: #ffffff;
+  --header-ink-2: var(--theme-on-night);
+  --header-line: transparent;
+  --header-hover: rgba(255, 255, 255, 0.1);
+  --chip-selected: var(--theme-night);
+  --sheet-bg: var(--theme-night);
+  --sheet-ink-2: var(--theme-on-night);
 }
 
 *,

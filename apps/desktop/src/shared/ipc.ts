@@ -2,53 +2,74 @@
  * Main ↔ Renderer 的唯一通信契约。Preload 只按本文件暴露具名方法，
  * 不暴露 ipcRenderer 本身，也不提供任意通道调用（执行计划 F1-7）。
  */
-import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest } from './api/types';
+import type { ApiResult, BriefData, DecisionPlan, DecisionRequest, GamePack, PlanRequest, UsageData, AskRequest, ZhihuAccountData, ZhihuBindStart, ZhihuFavItemsData, ZhihuFavlistsData } from './api/types';
 import type { TaskView } from './task/model';
 import type { AnimationMode, Bubble, PanelRoute, ServiceStatus } from './pet/animation';
+import type { Outfit } from './pet/outfit';
 import type { KanshanMemory, MemoryDraft, MemoryResult } from './memory';
 import type { PreparedText } from './text/limit';
 import type { Rect, Size } from './geometry/panel';
 
 export type ApiMode = 'mock' | 'http';
 
+/** 界面主题（DESIGN_SPEC v1.1 §2.6）：default = 白纸墨点；winter = 「初雪」季节皮肤。 */
+export type ThemeMode = 'default' | 'winter';
+
 export interface Prefs {
   alwaysOnTop: boolean;
   launchAtLogin: boolean;
   animation: AnimationMode;
+  theme: ThemeMode;
+  /** 桌宠套装：经典（官方素材）或极光（验收中）。选中的套装缺素材时退回经典。 */
+  outfit: Outfit;
   wander: boolean;
   reminderBubbles: boolean;
   quickAskShortcut: string | null;
   selectionShortcutEnabled: boolean;
   selectionShortcut: string;
   demoMode: boolean;
+  /** 首次使用引导里选择「开始体验」后为 true：请求走真实后端（环境变量强制 http 时忽略）。 */
+  useRealService: boolean;
   topics: { followed: string[]; customKeywords: string[] };
   petPosition: { displayId: number; rx: number; ry: number } | null;
   panelSize: Size | null;
   playedQuestionIds: string[];
   highVoteBest: { bestStreak: number; answered: number; correct: number };
+  /** 高赞猜猜猜“我更认同”：题目 id → A / B。只存本机，不上传；最多保留最近 500 题。 */
+  highVoteLeans: Record<string, 'A' | 'B'>;
   juggleBest: number;
   laterCards: { title: string; url: string; savedAt: string }[];
   briefSeenAt: string | null;
+  /** 首次使用向导完成（做出任意选择）的时间；null = 还没引导过，下次启动继续弹。 */
+  onboardedAt: string | null;
+  /** 看山报“全部”的排序：interest = 按本机关注的主题 / 关键词排序；original = 热榜原顺序。 */
+  briefOrder: 'interest' | 'original';
 }
 
 export const DEFAULT_PREFS: Prefs = {
   alwaysOnTop: true,
   launchAtLogin: false,
   animation: 'normal',
+  theme: 'winter',
+  outfit: 'classic',
   wander: true,
   reminderBubbles: true,
   quickAskShortcut: 'CommandOrControl+Shift+K',
   selectionShortcutEnabled: false,
   selectionShortcut: 'CommandOrControl+Shift+J',
   demoMode: false,
+  useRealService: false,
   topics: { followed: [], customKeywords: [] },
   petPosition: null,
   panelSize: null,
   playedQuestionIds: [],
   highVoteBest: { bestStreak: 0, answered: 0, correct: 0 },
+  highVoteLeans: {},
   juggleBest: 0,
   laterCards: [],
   briefSeenAt: null,
+  onboardedAt: null,
+  briefOrder: 'interest',
 };
 
 export type PrefsPatch = Partial<Omit<Prefs, 'petPosition'>>;
@@ -57,15 +78,40 @@ export type PrefsResult = { ok: true; prefs: Prefs } | { ok: false; prefs: Prefs
 export interface AppInfo {
   version: string;
   platform: string;
+  /** 当前生效模式（环境变量强制或用户选择后的结果），不是环境变量的原始值。 */
   apiMode: ApiMode;
+  /** 生效的服务地址（内置默认或环境变量覆盖，不再为 null）。 */
   apiBase: string | null;
+  /** 环境变量强制 http（启动器 / CI）：模式不可在应用内切换。 */
+  serviceForced: boolean;
   mockScenario: string | null;
   mockScenarios: string[];
+  /** 选中套装（缺素材时为退回后的套装）6 个动作齐全。 */
   assetsAvailable: boolean;
+  /** 6 个动作齐全、可以选用的套装。 */
+  outfits: Outfit[];
+  /** 体验码来源：env = 环境变量；saved = 加密保存；session = 只在本次运行；none = 未填写。 */
+  accessCode: 'env' | 'saved' | 'session' | 'none';
   safeStorageAvailable: boolean;
   /** 划词需要的模拟复制能力是否可用（INTERACTION_MAP 7.1）。 */
   selectionCopySupported: boolean;
   isDev: boolean;
+}
+
+/** 首次使用向导的服务探测结果：只报可达性与延迟，不带任何凭证。 */
+export interface ServiceProbe {
+  reachable: boolean;
+  latencyMs: number | null;
+  /** 探测失败时的具体原因（网络断开 / 超时等），供引导展示。 */
+  reason: 'network' | 'timeout' | 'server' | null;
+}
+
+/** 真实服务会话领取校验：健康接口可达还不够，必须拿到带体验码的会话。 */
+export interface SessionProbe {
+  ok: boolean;
+  latencyMs: number | null;
+  reason: 'network' | 'timeout' | 'server' | 'access-code' | 'quota' | null;
+  message?: string;
 }
 
 export interface PetLayout {
@@ -83,12 +129,18 @@ export interface PetLayout {
 
 export interface PanelOpenRequest {
   route: PanelRoute;
-  /** 拖放 / 划词确认后填入，不自动提交（A3）。 */
+  /** 拖放 / 划词确认后带入，不自动提交（A3）。 */
   prefill?: PreparedText;
+  /** 随手问进入意图：新话题不继承旧会话；继续当前会话；恢复显式指定的会话。 */
+  qaIntent?: 'new-topic' | 'follow-up-current' | 'resume-conversation';
+  /** resume-conversation 时显式指定的会话。 */
+  conversationId?: string;
   taskId?: string;
   memoryId?: string;
   /** 从看山报或高赞题带入决策台。 */
   handoff?: { question: string; sourceContext: 'hot-topic' | 'high-vote'; questionId: string | null; url: string | null };
+  /** 只由主进程填写：面板刚出现时桌宠在面板的哪一侧，页面从这一侧“长出来”。渲染进程发来的值会被校验丢弃。 */
+  enterFrom?: 'left' | 'right';
 }
 
 export type PetEvent =
@@ -98,9 +150,16 @@ export type PetEvent =
   | { type: 'selection-failed'; reason: 'empty' | 'unsupported' | 'permission' }
   | { type: 'game'; active: boolean }
   | { type: 'panel'; open: boolean }
+  | { type: 'open-menu' }
   | { type: 'celebrate' }
   | { type: 'greet' }
   | { type: 'memory-due'; memory: KanshanMemory };
+
+/**
+ * 桌宠窗口坐标系里的光标位置。inside=false 表示光标离开了桌宠窗口。
+ * reset=true：颠球结束等场景下主进程已把窗口重置为鼠标穿透，渲染进程据此同步自己的状态再重新判断热区。
+ */
+export type PetPointer = { inside: true; x: number; y: number; reset?: boolean } | { inside: false; reset?: boolean };
 
 export interface JuggleResult {
   best: number;
@@ -114,11 +173,24 @@ export interface LaterCard {
 }
 
 export interface DesktopBridge {
+  /** 未提交输入的本地草稿（加密存本机，30 天过期；发送或放弃由页面主动清除）。 */
+  drafts: {
+    get(key: string): Promise<string | null>;
+    set(key: string, content: string): void;
+    clear(key: string): void;
+    clearAll(): Promise<number>;
+  };
   app: {
     info(): Promise<AppInfo>;
     quit(): Promise<void>;
     openExternal(url: string): Promise<boolean>;
+    /** 探测生效服务地址的可达性（首次使用向导用，不带凭证）。 */
+    probeService(): Promise<ServiceProbe>;
+    /** 用当前体验码领取一次会话，确认真实服务可用（不切换当前客户端会话）。 */
+    probeSession(): Promise<SessionProbe>;
     setMockScenario(name: string): Promise<void>;
+    /** 填写 / 清除体验码（null = 清除）。体验码只在主进程，渲染进程读不回原文。 */
+    setAccessCode(code: string | null): Promise<{ ok: boolean; message?: string }>;
   };
   prefs: {
     get(): Promise<Prefs>;
@@ -131,6 +203,15 @@ export interface DesktopBridge {
     highVotePack(limit?: number): Promise<ApiResult<GamePack>>;
     usage(): Promise<ApiResult<UsageData>>;
     plan(req: PlanRequest): Promise<ApiResult<DecisionPlan>>;
+    /** 知乎账号绑定状态（token 只在服务端）。 */
+    zhihuAccount(): Promise<ApiResult<ZhihuAccountData>>;
+    /** 发起绑定：主进程校验入口地址后用系统浏览器打开；opened=false 表示没能打开（或演示模式不需要打开）。 */
+    zhihuBind(): Promise<ApiResult<ZhihuBindStart & { opened: boolean }>>;
+    zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>>;
+    zhihuUnbind(): Promise<ApiResult<ZhihuAccountData>>;
+    zhihuFavlists(): Promise<ApiResult<ZhihuFavlistsData>>;
+    zhihuFavlistItems(favlistId: string, offset: string | null): Promise<ApiResult<ZhihuFavItemsData>>;
+    zhihuRecent(): Promise<ApiResult<ZhihuFavItemsData>>;
   };
   tasks: {
     ask(req: AskRequest): Promise<ApiResult<TaskView>>;
@@ -140,7 +221,14 @@ export interface DesktopBridge {
     cancel(taskId: string): Promise<ApiResult<TaskView>>;
     list(): Promise<TaskView[]>;
     resync(taskId: string): Promise<void>;
+    /** 清除跨重启恢复用的本机记录（加密保存的会话凭证与进行中任务），不影响服务端任务。 */
+    forgetLocal(): Promise<void>;
     onUpdate(cb: (view: TaskView) => void): () => void;
+  };
+  /** 随手问会话历史（本机加密；删除整段会话）。 */
+  qaHistory: {
+    remove(conversationId: string): Promise<number>;
+    clearAll(): Promise<number>;
   };
   service: {
     status(): Promise<ServiceStatus>;
@@ -157,14 +245,19 @@ export interface DesktopBridge {
     dragEnd(): void;
     openPanel(req: PanelOpenRequest): Promise<void>;
     togglePanel(): Promise<boolean>;
+    /** 菜单打开时预先在后台创建面板窗口（不显示），选中菜单项后立即出现；没选就自动销毁。 */
+    prewarmPanel(): void;
     contextMenu(): void;
     onEvent(cb: (e: PetEvent) => void): () => void;
+    /** 主进程按光标位置推送的指针状态（不依赖系统转发的鼠标移动，见 main/pet-pointer.ts）。 */
+    onPointer(cb: (p: PetPointer) => void): () => void;
     reportVisible(visible: boolean): void;
   };
   panel: {
     onOpen(cb: (req: PanelOpenRequest) => void): () => void;
     ready(): void;
     close(): void;
+    returnToMenu(): void;
     startJuggle(): Promise<void>;
   };
   game: {
@@ -189,6 +282,8 @@ export const IPC = {
   appInfo: 'app:info',
   appQuit: 'app:quit',
   appOpenExternal: 'app:open-external',
+  appProbeService: 'app:probe-service',
+  appProbeSession: 'app:probe-session',
   appSetMockScenario: 'app:set-mock-scenario',
   prefsGet: 'prefs:get',
   prefsSet: 'prefs:set',
@@ -198,18 +293,31 @@ export const IPC = {
   apiPack: 'api:pack',
   apiUsage: 'api:usage',
   apiPlan: 'api:plan',
+  appSetAccessCode: 'app:set-access-code',
+  apiZhihuAccount: 'api:zhihu-account',
+  apiZhihuBind: 'api:zhihu-bind',
+  apiZhihuConfirm: 'api:zhihu-confirm',
+  apiZhihuUnbind: 'api:zhihu-unbind',
+  apiZhihuFavlists: 'api:zhihu-favlists',
+  apiZhihuFavlistItems: 'api:zhihu-favlist-items',
+  apiZhihuRecent: 'api:zhihu-recent',
   taskAsk: 'task:ask',
   taskDecide: 'task:decide',
   taskDeepen: 'task:deepen',
   taskCancel: 'task:cancel',
   taskList: 'task:list',
   taskResync: 'task:resync',
+  taskForgetLocal: 'task:forget-local',
   taskUpdate: 'task:update',
+  qaHistoryRemove: 'qa-history:remove',
+  qaHistoryClearAll: 'qa-history:clear-all',
   serviceStatus: 'service:status',
   serviceChanged: 'service:changed',
   petLayout: 'pet:layout',
   petLayoutChanged: 'pet:layout-changed',
   petIgnoreMouse: 'pet:ignore-mouse',
+  petPointer: 'pet:pointer',
+  petPrewarmPanel: 'pet:prewarm-panel',
   petExpand: 'pet:expand',
   petFocusable: 'pet:focusable',
   petDragBy: 'pet:drag-by',
@@ -222,6 +330,7 @@ export const IPC = {
   panelOpen: 'panel:open',
   panelReady: 'panel:ready',
   panelClose: 'panel:close',
+  panelReturnToMenu: 'panel:return-to-menu',
   panelStartJuggle: 'panel:start-juggle',
   gameIgnoreMouse: 'game:ignore-mouse',
   gameEnd: 'game:end',
@@ -229,6 +338,10 @@ export const IPC = {
   gameSaveLater: 'game:save-later',
   gameArena: 'game:arena',
   gamePause: 'game:pause',
+  draftGet: 'draft:get',
+  draftSet: 'draft:set',
+  draftClear: 'draft:clear',
+  draftClearAll: 'draft:clear-all',
   memoryList: 'memory:list',
   memoryCreate: 'memory:create',
   memoryUpdate: 'memory:update',

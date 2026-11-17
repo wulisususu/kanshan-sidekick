@@ -120,4 +120,6 @@ export type PanelRoute =
   | 'playground'
   | 'high-vote'
   | 'memory'
-  | 'settings';
+  | 'settings'
+  | 'favorites'
+  | 'onboarding';

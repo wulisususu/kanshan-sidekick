@@ -70,7 +70,7 @@ export interface ZhihuPort {
   search(opts: { query: string; count: number }, signal?: AbortSignal): Promise<ZhihuSearchItem[]>;
   /** question_answers，limit ≤ 50；消耗紧缺的 question_discovery 额度。 */
   questionAnswers(opts: { questionUrl: string; limit: number }, signal?: AbortSignal): Promise<ZhihuQuestionAnswer[]>;
-  /** 知乎直答（OpenAI 兼容流）；不遵循 system 指令输出 JSON，不承担结构化输出。 */
+  /** 知乎直答（OpenAI 兼容流）；不遵循 system 指令输出 JSON，不承担结构化输出。只有上游正常结束才产出 done 并正常完成，提前断流必须抛错。 */
   directChat(opts: { model: ZhihuDirectModel; messages: ZhihuChatMessage[] }, signal?: AbortSignal): AsyncIterable<ZhihuChatChunk>;
   /** 官方 quota（显示有延迟），只用于校准本地计数。 */
   quota(apiId: string, signal?: AbortSignal): Promise<ZhihuQuotaInfo>;

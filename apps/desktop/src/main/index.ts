@@ -3,20 +3,28 @@
  * 渲染进程不直接访问网络、Node 或密钥；所有能力经 preload 的具名方法进入这里。
  */
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, Tray, Menu } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
-import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult } from '../shared/ipc';
-import type { ApiResult } from '../shared/api/types';
+import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult, type SessionProbe } from '../shared/ipc';
+import { effectiveApiMode, probeService } from './api/service-mode';
+import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
 import type { TaskView } from '../shared/task/model';
 import { scenarioNames } from '../shared/mock/scenarios';
-import { handleAssetProtocol, registerAssetScheme, resolveAssetFiles } from './assets';
+import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
+import { ACCESS_CODE_RE, AccessCodeStore } from './store/access-code-store';
+import { effectiveOutfit, type Outfit } from '../shared/pet/outfit';
 import type { ApiClient } from './api/client';
 import { HttpApiClient } from './api/http-client';
 import { MockApiClient } from './api/mock-client';
 import { ServiceMonitor } from './api/service-monitor';
 import { TaskRuntime } from './api/task-runtime';
+import { SessionRecorder } from './store/session-recorder';
+import { SessionStore, type SessionState } from './store/session-store';
 import { MemoryStore } from './store/memory';
+import { DraftStore, isDraftKey } from './store/draft-store';
+import { QaHistoryStore } from './store/qa-history';
 import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
 import { WindowManager } from './windows';
@@ -29,24 +37,47 @@ if (process.env.KANSHAN_USER_DATA) app.setPath('userData', process.env.KANSHAN_U
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const isDev = !app.isPackaged;
+/** 内置默认服务地址：评委拿到应用即可在首次使用向导里连接真实服务，环境变量可覆盖。 */
+const DEFAULT_API_BASE = 'https://kanshan.wulisu.icu';
 const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
-/** 后端未就绪时默认 Mock（执行计划 0.2）；设置 KANSHAN_API_MODE=http 且提供 API_BASE 才连真实后端。 */
+/** 生效服务地址（env 覆盖 > 内置默认）。 */
+const apiBase = () => API_BASE ?? DEFAULT_API_BASE;
+/** KANSHAN_API_MODE=http 且提供 API_BASE：启动器 / CI 强制真实模式，应用内不可切换。 */
 const envMode = process.env.KANSHAN_API_MODE === 'http' && API_BASE ? 'http' : 'mock';
 let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default';
 
 let prefs: PrefsStore;
 let windows: WindowManager;
+let deviceId = '';
 let memory: MemoryStore;
+let drafts: DraftStore;
+let qaHistory: QaHistoryStore;
 let runtime: TaskRuntime;
+/** 跨重启恢复：加密保存会话 token 与进行中任务（只在连接真实后端时使用）。 */
+let sessionStore: SessionStore | null = null;
+let sessionState: SessionState = { token: null, tasks: [] };
+let recorder: SessionRecorder | null = null;
+
+/** 保存会话与进行中任务（防抖；退出时立即保存）。安全存储不可用时 SessionStore 什么都不写。 */
+function persistSession(immediate = false): void {
+  recorder?.persist(immediate);
+}
 let service: ServiceMonitor;
 let tray: Tray | null = null;
-let httpClient: ApiClient | null = null;
+let httpClient: HttpApiClient | null = null;
 let mockClient: ApiClient | null = null;
-let assetsAvailable = false;
+let availableOutfits: Outfit[] = [];
+let accessStore: AccessCodeStore | null = null;
+const ENV_ACCESS_CODE = process.env.KANSHAN_ACCESS_CODE?.trim() || null;
+let accessCode: string | null = null;
+let accessSource: AppInfo['accessCode'] = 'none';
+
+/** whenReady 里装配：首次需要 http 客户端时惰性创建（SessionStore + HttpApiClient + SessionRecorder）。 */
+let ensureHttpClient: (() => HttpApiClient) | null = null;
 
 function client(): ApiClient {
-  // 演示模式（A4）或后端未配置时使用 Mock，所有数据带 dataMode=mock
-  if (envMode === 'http' && !prefs.get().demoMode) return httpClient!;
+  // 环境变量强制真实，或用户在首次使用向导 / 设置里选择「连接真实服务」；demoMode（A4）始终可压回演示。
+  if (effectiveApiMode({ envForced: envMode === 'http', useRealService: prefs.get().useRealService, demoMode: prefs.get().demoMode }) === 'http' && ensureHttpClient) return ensureHttpClient();
   return mockClient!;
 }
 
@@ -65,14 +96,50 @@ function appInfo(): AppInfo {
     version: app.getVersion(),
     platform: process.platform,
     apiMode: client().mode,
-    apiBase: envMode === 'http' ? API_BASE : null,
+    apiBase: apiBase(),
+    serviceForced: envMode === 'http',
     mockScenario: client().mode === 'mock' ? mockScenario : null,
     mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
-    assetsAvailable,
+    assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
+    outfits: availableOutfits,
+    accessCode: accessSource,
     safeStorageAvailable: memory.available(),
     selectionCopySupported: false,
     isDev,
   };
+}
+
+/**
+ * 用当前体验码真实领取一次会话，作为“可连接”的校验。
+ * 使用一次性客户端，不污染当前 mock/http 客户端的会话；超时由 AbortSignal 控制。
+ */
+async function probeRealSession(): Promise<SessionProbe> {
+  if (!accessCode) return { ok: false, latencyMs: null, reason: 'access-code', message: '还没有填写体验码' };
+  const started = Date.now();
+  const client = new HttpApiClient({
+    baseUrl: apiBase(),
+    fetch: (input, init) => net.fetch(input, { ...init, signal: AbortSignal.timeout(5000) }),
+    sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
+  });
+  const r = await client.ensureSession();
+  const elapsed = Date.now() - started;
+  if (r.ok) {
+    if (!r.data || typeof r.data.sessionToken !== 'string' || !r.data.sessionToken) {
+      return { ok: false, latencyMs: elapsed, reason: 'server', message: '服务返回的会话不完整' };
+    }
+    return { ok: true, latencyMs: elapsed, reason: null };
+  }
+  const reason: NonNullable<SessionProbe['reason']> =
+    r.error.code === 'ACCESS_CODE_REQUIRED'
+      ? 'access-code'
+      : r.error.code === 'RATE_LIMITED' || r.error.code === 'QUOTA_EXHAUSTED'
+        ? 'quota'
+        : r.error.code === 'NETWORK_ERROR' && elapsed >= 4500
+          ? 'timeout'
+          : r.error.code === 'NETWORK_ERROR'
+            ? 'network'
+            : 'server';
+  return { ok: false, latencyMs: elapsed, reason, message: r.error.message };
 }
 
 // ---------- 快捷键 ----------
@@ -87,6 +154,17 @@ function registerQuickAsk(accel: string | null): boolean {
     const ok = globalShortcut.register(accel, () => windows.openPanel({ route: 'quick-ask' }));
     if (ok) registeredQuickAsk = accel;
     return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 键盘等价入口（P2）：桌宠本体不可聚焦、role=img，用固定全局快捷键打开快捷菜单。
+ * 菜单自带方向键 / Enter / Esc 导航；被其他应用占用时静默跳过（设置页有说明）。 */
+const MENU_SHORTCUT = 'CommandOrControl+Shift+M';
+function registerMenuShortcut(): boolean {
+  try {
+    return globalShortcut.register(MENU_SHORTCUT, () => windows.sendPet({ type: 'open-menu' }));
   } catch {
     return false;
   }
@@ -182,6 +260,26 @@ function registerIpc(): void {
   h(IPC.appInfo, () => appInfo());
   h(IPC.appQuit, () => app.quit());
   h(IPC.appOpenExternal, (_e, url: unknown) => (v.isZhihuUrl(url) ? windows.openExternal(url as string) : false));
+  h(IPC.appProbeService, () => probeService(apiBase(), (input, init) => net.fetch(input, init)));
+  h(IPC.appProbeSession, () => probeRealSession());
+  h(IPC.appSetAccessCode, (_e, code: unknown) => {
+    // 演示模式下也允许保存体验码：首次使用向导里先填码、再选择「开始体验」切换到真实服务。
+    if (!accessStore) return { ok: false, message: '存储还没准备好，稍后再试' };
+    if (accessSource === 'env') return { ok: false, message: '体验码由环境变量 KANSHAN_ACCESS_CODE 提供，不能在这里修改' };
+    if (code === null) {
+      accessStore.clear();
+      accessCode = null;
+      accessSource = 'none';
+    } else {
+      const v = typeof code === 'string' ? code.trim() : '';
+      if (!ACCESS_CODE_RE.test(v)) return { ok: false, message: '体验码格式不对（16 位以上的字母、数字、_ -）' };
+      accessCode = v;
+      accessSource = accessStore.save(v) ? 'saved' : 'session';
+    }
+    // 已在真实模式时立刻按新体验码重领会话；仍处演示时留待切换后首次请求生效。
+    httpClient?.resetSession();
+    return { ok: true, message: accessSource === 'session' ? '系统安全存储不可用：体验码只在本次运行有效' : undefined };
+  });
   h(IPC.appSetMockScenario, (_e, name: unknown) => {
     if (typeof name === 'string' && scenarioNames().includes(name) && appInfo().mockScenarios.length > 0) mockScenario = name;
   });
@@ -197,31 +295,82 @@ function registerIpc(): void {
     service.observeUsage(r);
     return r;
   });
+  // 知乎账号绑定与收藏：token 只在服务端；绑定入口由主进程校验后交给系统浏览器，渲染进程拿不到入口地址以外的任何凭据。
+  const bad = (message: string) => ({ ok: false as const, error: { code: 'VALIDATION_ERROR' as const, message, retryable: false }, status: 400 });
+  h(IPC.apiZhihuAccount, () => client().zhihuAccount());
+  h(IPC.apiZhihuBind, async () => {
+    const r = await client().zhihuBind();
+    if (!r.ok) return r;
+    let opened = false;
+    if (r.data.openUrl !== null) {
+      if (!v.isBindOpenUrl(r.data.openUrl)) return { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '服务返回的绑定地址不安全，已拒绝打开', retryable: false }, status: null };
+      opened = await windows.openExternal(r.data.openUrl);
+    }
+    return { ...r, data: { ...r.data, opened } };
+  });
+  h(IPC.apiZhihuConfirm, (_e, attemptId: unknown, accept: unknown) =>
+    v.isAttemptId(attemptId) && typeof accept === 'boolean' ? client().zhihuConfirm(attemptId, accept) : bad('请求不合法'),
+  );
+  h(IPC.apiZhihuUnbind, () => client().zhihuUnbind());
+  h(IPC.apiZhihuFavlists, () => client().zhihuFavlists());
+  h(IPC.apiZhihuFavlistItems, (_e, favlistId: unknown, offset: unknown) =>
+    v.isFavlistId(favlistId) && v.isOffset(offset) ? client().zhihuFavlistItems(favlistId, offset) : bad('请求不合法'),
+  );
+  h(IPC.apiZhihuRecent, () => client().zhihuRecent());
   h(IPC.apiPlan, async (_e, raw: unknown) => {
     const req = v.planRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     return service.observe(await client().plan(req));
   });
 
+  // 同一逻辑请求的网络重试复用同一个 Idempotency-Key（P1 重复提交）：
+  // 请求因网络原因失败（可能已到达服务端）后，60 秒内完全相同的载荷重发带上原来的键——
+  // 服务端已处理则返回同一任务（不重复建），没处理则当作新请求；成功后清除记忆，用户有意重问会得到新任务。
+  const idemMemo = new Map<'ask' | 'decide', { question: string; conversationId: string | null; key: string; at: number }>();
+  const idemKeyFor = (kind: 'ask' | 'decide', question: string, conversationId: string | null): string => {
+    const now = Date.now();
+    const memo = idemMemo.get(kind);
+    if (memo && memo.question === question && memo.conversationId === conversationId && now - memo.at < 60_000) {
+      memo.at = now;
+      return memo.key;
+    }
+    const key = randomUUID();
+    idemMemo.set(kind, { question, conversationId, key, at: now });
+    return key;
+  };
+  const idemForget = (kind: 'ask' | 'decide', r: { ok: boolean; error?: { code: string } }) => {
+    if (r.ok || r.error?.code !== 'NETWORK_ERROR') idemMemo.delete(kind);
+  };
+
   h(IPC.taskAsk, async (_e, raw: unknown) => {
     const req = v.askRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
-    const r = service.observe(await client().ask(req));
+    const stamp = recorder?.stamp() ?? 0;
+    const key = idemKeyFor('ask', req.question, req.conversationId ?? null);
+    const r = service.observe(await client().ask(req, key));
+    idemForget('ask', r);
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'ask', question: req.question }, r.meta.dataMode));
   });
   h(IPC.taskDecide, async (_e, raw: unknown) => {
     const req = v.decisionRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
-    const r = service.observe(await client().decide(req));
+    const stamp = recorder?.stamp() ?? 0;
+    const key = idemKeyFor('decide', req.question, null);
+    const r = service.observe(await client().decide(req, key));
+    idemForget('decide', r);
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId }, r.meta.dataMode));
   });
   h(IPC.taskDeepen, async (_e, taskId: unknown) => {
     if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     const parent = runtime.get(taskId);
+    const stamp = recorder?.stamp() ?? 0;
     const r = service.observe(await client().deepen(taskId, 'full'));
     if (!r.ok) return r;
+    recorder?.adopt(stamp, r.data.taskId);
     return taskResult(
       r,
       runtime.track(r.data, { kind: 'decision', question: parent?.question ?? '', depth: 'full', parentTaskId: taskId, angles: parent?.angles, evidence: parent?.evidence }, r.meta.dataMode),
@@ -231,7 +380,29 @@ function registerIpc(): void {
     if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     return service.observe(await runtime.cancel(taskId));
   });
-  h(IPC.taskList, () => runtime.list());
+  h(IPC.taskList, () => {
+    const live = runtime.list();
+    const liveIds = new Set(live.map((t) => t.taskId));
+    return [...live, ...qaHistory.views().filter((t) => !liveIds.has(t.taskId))].sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  });
+  h(IPC.qaHistoryRemove, (_e, conversationId: unknown) => {
+    if (typeof conversationId !== 'string' || !conversationId) return 0;
+    const removed = qaHistory.remove(conversationId);
+    runtime.forgetConversation(conversationId);
+    return removed;
+  });
+  h(IPC.qaHistoryClearAll, () => {
+    const removed = qaHistory.clearAll();
+    runtime.forgetTerminalAsk();
+    return removed;
+  });
+  h(IPC.taskForgetLocal, () => {
+    // 用户清除本地恢复记录：取消等待中的保存并删掉文件。正在进行的任务继续在本次运行里显示，
+    // 但不再写回恢复记录；之后续期也不写 token，直到用户发起新任务（见 SessionRecorder）。
+    sessionState = { token: null, tasks: [] };
+    if (recorder) recorder.forget();
+    else sessionStore?.clear();
+  });
   h(IPC.taskResync, (_e, taskId: unknown) => (v.isTaskId(taskId) ? runtime.resync(taskId) : undefined));
 
   h(IPC.serviceStatus, () => service.current);
@@ -244,6 +415,7 @@ function registerIpc(): void {
     if (req) windows.openPanel(req);
   });
   h(IPC.petTogglePanel, () => windows.togglePanel());
+  ipcMain.on(IPC.petPrewarmPanel, () => windows.prewarmPanel());
   ipcMain.on(IPC.petIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));
   ipcMain.on(IPC.petDragBy, (_e, dx: unknown, dy: unknown) => windows.dragBy(Number(dx), Number(dy)));
   ipcMain.on(IPC.petDragEnd, () => windows.dragEnd());
@@ -252,6 +424,7 @@ function registerIpc(): void {
 
   ipcMain.on(IPC.panelReady, () => windows.panelDidLoad());
   ipcMain.on(IPC.panelClose, () => windows.closePanel());
+  ipcMain.on(IPC.panelReturnToMenu, () => windows.returnToMenu());
   h(IPC.panelStartJuggle, () => windows.startGame());
 
   ipcMain.on(IPC.gameIgnoreMouse, (e, ignore: unknown) => windows.setIgnoreMouse(BrowserWindow.fromWebContents(e.sender), ignore === true));
@@ -287,6 +460,16 @@ function registerIpc(): void {
   });
   h(IPC.memoryRemove, (_e, id: unknown) => (typeof id === 'string' ? memory.remove(id) : { ok: false, reason: 'invalid' }));
   h(IPC.memoryClear, () => memory.clear());
+
+  // 未提交输入的本地草稿（P1）：set/clear 高频且无需回执，用 send 通道
+  h(IPC.draftGet, (_e, key: unknown) => (isDraftKey(key) ? drafts.get(key) : null));
+  ipcMain.on(IPC.draftSet, (_e, key: unknown, content: unknown) => {
+    if (isDraftKey(key) && typeof content === 'string') drafts.set(key, content);
+  });
+  ipcMain.on(IPC.draftClear, (_e, key: unknown) => {
+    if (isDraftKey(key)) drafts.clear(key);
+  });
+  h(IPC.draftClearAll, () => drafts.clearAll());
 }
 
 let lastBriefCards: LaterCard[] = [];
@@ -315,26 +498,72 @@ function createTray(): void {
 // ---------- 启动 ----------
 
 app.whenReady().then(() => {
+  // Windows 任务栏分组与图标：不设 AppUserModelID 时，窗口一被聚焦就可能冒出 Electron 默认图标。
+  if (process.platform === 'win32') app.setAppUserModelId('cn.kanshan.sidekick');
   const userData = app.getPath('userData');
   prefs = new PrefsStore(userData);
-  const deviceId = loadDeviceId(userData);
+  deviceId = loadDeviceId(userData);
   memory = new MemoryStore(userData, {
     available: cipherAvailable,
     encrypt: (s) => safeStorage.encryptString(s),
     decrypt: (b) => safeStorage.decryptString(b),
   });
+  drafts = new DraftStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  qaHistory = new QaHistoryStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
   mockClient = new MockApiClient({ scenario: () => mockScenario });
-  if (envMode === 'http' && API_BASE) {
-    httpClient = new HttpApiClient({
-      baseUrl: API_BASE,
-      fetch: (input, init) => net.fetch(input, init),
-      sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false }),
-    });
+  // 体验码存储无条件创建：演示模式下也能先保存体验码，首次使用向导里选择「开始体验」时即开即用。
+  accessStore = new AccessCodeStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  if (ENV_ACCESS_CODE && ACCESS_CODE_RE.test(ENV_ACCESS_CODE)) {
+    accessCode = ENV_ACCESS_CODE;
+    accessSource = 'env';
+  } else {
+    accessCode = accessStore.load();
+    accessSource = accessCode ? 'saved' : 'none';
   }
+  // http 客户端惰性创建：环境变量强制或用户已选真实模式时启动即建；否则等首次使用向导切换时再建。
+  let httpEnsured = false;
+  ensureHttpClient = () => {
+    if (!httpEnsured) {
+      httpEnsured = true;
+      sessionStore = new SessionStore(userData, {
+        available: cipherAvailable,
+        encrypt: (s) => safeStorage.encryptString(s),
+        decrypt: (b) => safeStorage.decryptString(b),
+      });
+      const loaded = sessionStore.load();
+      if (loaded.ok) sessionState = loaded.state;
+      else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
+      httpClient = new HttpApiClient({
+        baseUrl: apiBase(),
+        fetch: (input, init) => net.fetch(input, init),
+        sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
+        initialToken: sessionState.token,
+        onToken: (token) => {
+          sessionState = { ...sessionState, token };
+          recorder?.setToken(token);
+        },
+      });
+      recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
+    }
+    return httpClient!;
+  };
+  if (envMode === 'http' || prefs.get().useRealService) ensureHttpClient();
 
-  const files = resolveAssetFiles();
-  assetsAvailable = Object.keys(files).length === 6;
-  handleAssetProtocol(files);
+  const assetSets = resolveAssetSets();
+  availableOutfits = completeOutfits(assetSets);
+  handleAssetProtocol(assetSets);
 
   windows = new WindowManager(prefs, {
     onPanelOpenChanged: (open) => windows.sendPet({ type: 'panel', open }),
@@ -353,15 +582,39 @@ app.whenReady().then(() => {
   service = new ServiceMonitor((s: ServiceStatus) => windows.broadcast(IPC.serviceChanged, s));
   runtime = new TaskRuntime({
     client,
-    onUpdate: (view) => windows.broadcast(IPC.taskUpdate, view),
+    onUpdate: (view) => {
+      if (view.kind === 'ask' && isTerminal(view.status) && view.status !== 'cancelled') qaHistory.record(view);
+      windows.broadcast(IPC.taskUpdate, view);
+      persistSession();
+    },
     onFinished: onTaskFinished,
   });
+  // 恢复上次退出时还在进行的真实任务（演示模式不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
+  if (httpClient && !prefs.get().demoMode && sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
   prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
   registerIpc();
   windows.createPet();
   createTray();
   registerQuickAsk(prefs.get().quickAskShortcut);
+  registerMenuShortcut();
+
+  // 首次使用闭环（P0）：未强制真实模式、也没完成过引导时，启动 3 秒后自动打开首次使用向导。
+  // 只在空闲（面板没开 / 菜单没展开 / 不在颠球 / 桌宠可见）时弹；用户正在操作就只给一个
+  // 不打断的气泡提示，本次不强切界面，下次启动空闲时再弹。KANSHAN_DISABLE_ONBOARDING 供 e2e 隔离。
+  if (envMode !== 'http' && !prefs.get().onboardedAt && process.env.KANSHAN_DISABLE_ONBOARDING !== '1') {
+    setTimeout(() => {
+      if (prefs.get().onboardedAt) return;
+      if (windows.isIdle()) {
+        windows.openPanel({ route: 'onboarding' });
+        return;
+      }
+      windows.sendPet({
+        type: 'bubble',
+        bubble: { id: 'onboard-hint', kind: 'info', text: '第一次来？点这里 30 秒连上真实服务', target: 'onboarding', createdAt: Date.now(), expiresAt: Date.now() + 60_000 },
+      });
+    }, 3000);
+  }
 
   // 热榜缓存（供颠球掉落卡使用，不额外请求上游）
   const refreshBriefCache = async () => {
@@ -400,5 +653,6 @@ app.on('window-all-closed', () => {
 });
 app.on('will-quit', () => {
   globalShortcut.unregisterAll();
+  persistSession(true);
   runtime?.dispose();
 });

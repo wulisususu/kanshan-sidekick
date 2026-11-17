@@ -1,0 +1,14 @@
+[Unit]
+Description=Kanshan auto deploy (poll GitHub dev branch, deploy on new commit)
+After=network-online.target kanshan-backend.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# git 需要 HOME 才能找到 /root/.gitconfig 里的 credential.helper=store 与 /root/.git-credentials
+Environment=HOME=/root
+Environment=GIT_TERMINAL_PROMPT=0
+ExecStart=/usr/local/bin/kanshan-autodeploy
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6

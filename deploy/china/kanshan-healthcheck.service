@@ -1,0 +1,6 @@
+[Unit]
+Description=Kanshan backend health check
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/kanshan-healthcheck

@@ -6,7 +6,7 @@ import type { PanelRoute } from '../shared/pet/animation';
 import { TEXT_LIMIT } from '../shared/text/limit';
 
 const isStr = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length <= max;
-const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings'];
+const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings', 'favorites'];
 
 export const isTaskId = (v: unknown): v is string => isStr(v, 200) && /^[\w:.-]+$/.test(v);
 
@@ -19,7 +19,7 @@ export function askRequest(v: unknown): AskRequest | null {
 }
 
 function angles(v: unknown): SearchAngle[] | null {
-  if (!Array.isArray(v) || v.length < 1 || v.length > 3) return null;
+  if (!Array.isArray(v) || v.length < 2 || v.length > 3) return null;
   const out: SearchAngle[] = [];
   for (const a of v) {
     if (!a || !isStr(a.angleId, 50) || !isStr(a.query, 200) || !a.query.trim()) return null;
@@ -66,6 +66,8 @@ export function panelOpen(v: unknown): PanelOpenRequest | null {
   if (r.prefill && isStr(r.prefill.text, TEXT_LIMIT * 4) && typeof r.prefill.originalLength === 'number') {
     out.prefill = { text: r.prefill.text, originalLength: r.prefill.originalLength, exceedsLimit: !!r.prefill.exceedsLimit };
   }
+  if (r.qaIntent === 'new-topic' || r.qaIntent === 'follow-up-current' || r.qaIntent === 'resume-conversation') out.qaIntent = r.qaIntent;
+  if (r.conversationId && isStr(r.conversationId, 200)) out.conversationId = r.conversationId;
   if (r.taskId && isTaskId(r.taskId)) out.taskId = r.taskId;
   if (r.memoryId && isStr(r.memoryId, 80)) out.memoryId = r.memoryId;
   if (r.handoff && isStr(r.handoff.question, 500) && (r.handoff.sourceContext === 'hot-topic' || r.handoff.sourceContext === 'high-vote')) {
@@ -104,8 +106,8 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 }
 
 const PREF_KEYS = new Set([
-  'alwaysOnTop', 'launchAtLogin', 'animation', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
-  'selectionShortcut', 'demoMode', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'juggleBest', 'laterCards', 'briefSeenAt',
+  'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'outfit', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
+  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder',
 ]);
 
 export function prefsPatch(v: unknown): PrefsPatch | null {
@@ -117,6 +119,18 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   }
   const p = out as PrefsPatch;
   if (p.animation !== undefined && !['normal', 'reduced', 'off'].includes(p.animation)) return null;
+  if (p.theme !== undefined && !['default', 'winter'].includes(p.theme)) return null;
+  if (p.outfit !== undefined && !['classic', 'aurora'].includes(p.outfit)) return null;
+  if (p.briefOrder !== undefined && !['interest', 'original'].includes(p.briefOrder)) return null;
+  if (p.useRealService !== undefined && typeof p.useRealService !== 'boolean') return null;
+  if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
+  if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
+  if (p.highVoteLeans !== undefined) {
+    const m = p.highVoteLeans as unknown;
+    if (!m || typeof m !== 'object' || Array.isArray(m)) return null;
+    const entries = Object.entries(m as Record<string, unknown>);
+    if (entries.length > 600 || entries.some(([k, v]) => !isStr(k, 80) || !k || (v !== 'A' && v !== 'B'))) return null;
+  }
   if (p.quickAskShortcut !== undefined && p.quickAskShortcut !== null && !isStr(p.quickAskShortcut, 60)) return null;
   if (p.playedQuestionIds !== undefined && (!Array.isArray(p.playedQuestionIds) || p.playedQuestionIds.length > 2000)) return null;
   if (p.topics !== undefined) {
@@ -126,3 +140,27 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   }
   return p;
 }
+
+/**
+ * 绑定入口地址（服务端返回、由主进程用系统浏览器打开）：只接受 https（开发 / 测试允许本机回环 http）、
+ * 路径以 /api/v1/zhihu/oauth/begin 结尾、query 只有一次性 k。其他地址一律不打开。
+ */
+export function isBindOpenUrl(v: unknown): v is string {
+  if (!isStr(v, 1000)) return false;
+  let u: URL;
+  try {
+    u = new URL(v);
+  } catch {
+    return false;
+  }
+  const loopback = ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname);
+  if (u.protocol !== 'https:' && !(u.protocol === 'http:' && loopback)) return false;
+  if (u.username || u.password || u.hash) return false;
+  if (!u.pathname.endsWith('/api/v1/zhihu/oauth/begin')) return false;
+  const keys = [...u.searchParams.keys()];
+  return keys.length === 1 && keys[0] === 'k' && /^[A-Za-z0-9_-]{20,64}$/.test(u.searchParams.get('k') ?? '');
+}
+
+export const isAttemptId = (v: unknown): v is string => isStr(v, 80) && /^zat_[A-Za-z0-9_-]{8,64}$/.test(v);
+export const isFavlistId = (v: unknown): v is string => isStr(v, 20) && /^[0-9]{1,20}$/.test(v);
+export const isOffset = (v: unknown): v is string | null => v === null || (isStr(v, 19) && /^[0-9]{1,19}$/.test(v));

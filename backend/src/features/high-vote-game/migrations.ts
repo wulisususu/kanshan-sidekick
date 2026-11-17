@@ -1,6 +1,6 @@
 import type { Migration } from '../../core/db.js';
 
-/** 题包存储（队友 B 维护；新增字段请追加新的迁移，不要修改已发布的迁移）。 */
+/** 题包存储（新增字段请追加新的迁移，不要修改已发布的迁移）。 */
 export const highVoteMigrations: Migration[] = [
   {
     id: 'high-vote-001-packs',

@@ -109,5 +109,59 @@ export function next(s: GameState): GameState {
 }
 
 export const isFinished = (s: GameState): boolean => s.index >= s.queue.length;
+/** 有已答进度且未结束时才值得“继续上次挑战”。 */
+export const isResumable = (s: GameState | null): s is GameState => !!s && s.queue.length > 0 && s.answered > 0 && !isFinished(s);
 /** 每 10 题出一次本轮小结。 */
 export const shouldSummarize = (s: GameState): boolean => s.reveal === null && s.answered > 0 && s.answered % 10 === 0;
+
+export interface RoundProgress {
+  /** 本轮第几题（从 0 开始，指向当前题）。 */
+  position: number;
+  /** 本轮共几题（最多 10，题包剩得少时按实际剩余）。 */
+  total: number;
+  /** 本轮已作答几题（含当前已揭晓的题）。 */
+  done: number;
+  /** 本轮第一题对应的作答序号（answered 计数），用来对照每题对错。 */
+  roundStart: number;
+}
+
+/** 每 10 题一轮（与 shouldSummarize 一致），用于进度点。 */
+export function roundProgress(s: GameState): RoundProgress {
+  const doneBefore = s.reveal ? (s.answered - 1) % 10 : s.answered % 10;
+  const done = doneBefore + (s.reveal ? 1 : 0);
+  const total = Math.min(10, doneBefore + Math.max(0, s.queue.length - s.index));
+  return { position: doneBefore, total: Math.max(total, done), done, roundStart: s.answered - done };
+}
+
+/** “我更认同”最多保留多少题（按写入先后，超出时丢最早的）。 */
+export const LEAN_CAP = 500;
+
+/** 记录某题的“我更认同”（纯函数）：同一题再次选择会移到最后；超过上限丢弃最早的记录。 */
+export function recordLean(map: Readonly<Record<string, OptionId>>, questionId: string, lean: OptionId, cap = LEAN_CAP): Record<string, OptionId> {
+  const entries = Object.entries(map).filter(([k]) => k !== questionId);
+  entries.push([questionId, lean]);
+  return Object.fromEntries(entries.slice(-cap));
+}
+
+export interface KeyLike {
+  key: string;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  repeat?: boolean;
+  /** 事件目标是否是可操作控件（按钮、输入框、单选等）。 */
+  onControl?: boolean;
+}
+
+/**
+ * 高赞页的快捷键（纯函数）：作答前 A / B 作答；揭晓后 Enter / 空格下一题。
+ * 不误触：带 Ctrl / ⌘ / Alt 的组合键（如 Ctrl+A 全选）、按住不放的重复键都不处理；
+ * 焦点在按钮等控件上时 Enter / 空格交给控件本身（例如在“我更认同 B”上按空格只记录认同，不跳题）。
+ */
+export function keyAction(e: KeyLike, revealed: boolean): OptionId | 'next' | null {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return null;
+  const k = e.key.toUpperCase();
+  if (!revealed) return k === 'A' || k === 'B' ? (k as OptionId) : null;
+  if ((e.key === 'Enter' || e.key === ' ') && !e.onControl) return 'next';
+  return null;
+}

@@ -25,6 +25,9 @@ export const ERROR_CODES: Record<ApiErrorCode, CodeSpec> = {
   UPSTREAM_UNAVAILABLE: { status: 503, retryable: true, message: '上游服务暂时不可用' },
   BRIEF_UNAVAILABLE: { status: 503, retryable: true, message: '热榜暂时拿不到，也没有缓存' },
   INTERNAL_ERROR: { status: 500, retryable: false, message: '服务内部错误' },
+  ZHIHU_NOT_BOUND: { status: 409, retryable: false, message: '还没有绑定知乎账号' },
+  ZHIHU_AUTH_EXPIRED: { status: 409, retryable: false, message: '知乎授权已过期，请重新授权' },
+  ACCESS_CODE_REQUIRED: { status: 403, retryable: false, message: '需要有效的体验码' },
 };
 
 export interface AppErrorOptions {

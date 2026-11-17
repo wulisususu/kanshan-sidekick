@@ -267,6 +267,13 @@
     }
   },
   {
+    "at": 9600,
+    "type": "analysis.stage",
+    "data": {
+      "stage": "正在逐条核对引用"
+    }
+  },
+  {
     "at": 12000,
     "type": "decision.report",
     "data": {
@@ -280,7 +287,8 @@
               "E4",
               "E5"
             ],
-            "confidence": "high"
+            "confidence": "high",
+            "verification": "supported"
           },
           {
             "text": "［示意］第一段经历的公司名在之后几年的求职筛选中有实际分量。",
@@ -288,7 +296,8 @@
               "E6",
               "E1"
             ],
-            "confidence": "medium"
+            "confidence": "medium",
+            "verification": "supported"
           }
         ],
         "disagreements": [
@@ -303,7 +312,8 @@
                     "E2",
                     "E4"
                   ],
-                  "confidence": "medium"
+                  "confidence": "medium",
+                  "verification": "supported"
                 }
               },
               {
@@ -314,7 +324,37 @@
                     "E3",
                     "E7"
                   ],
-                  "confidence": "medium"
+                  "confidence": "medium",
+                  "verification": "supported"
+                }
+              }
+            ]
+          },
+          {
+            "topic": "［示意］年轻时应先积累经验还是先追求稳定",
+            "sides": [
+              {
+                "label": "A",
+                "claim": {
+                  "text": "［示意］年轻时多试错，长期收益更高。",
+                  "evidenceIds": [
+                    "E1",
+                    "E3"
+                  ],
+                  "confidence": "medium",
+                  "verification": "supported"
+                }
+              },
+              {
+                "label": "B",
+                "claim": {
+                  "text": "［示意］先把基本盘稳住，再考虑跳槽。",
+                  "evidenceIds": [
+                    "E2",
+                    "E5"
+                  ],
+                  "confidence": "medium",
+                  "verification": "supported"
                 }
               }
             ]
@@ -326,7 +366,8 @@
             "evidenceIds": [
               "E8"
             ],
-            "confidence": "low"
+            "confidence": "low",
+            "verification": "supported"
           }
         ],
         "risks": [
@@ -336,14 +377,16 @@
               "E9",
               "E5"
             ],
-            "confidence": "medium"
+            "confidence": "medium",
+            "verification": "supported"
           },
           {
             "text": "［示意］创业公司倒闭后的空窗期对心态和简历都有影响。",
             "evidenceIds": [
               "E7"
             ],
-            "confidence": "medium"
+            "confidence": "medium",
+            "verification": "supported"
           }
         ],
         "applicability": [
@@ -353,7 +396,8 @@
               "E1",
               "E2"
             ],
-            "confidence": "low"
+            "confidence": "low",
+            "verification": "supported"
           }
         ],
         "limitations": [
@@ -373,7 +417,13 @@
         ],
         "query": "示意问题",
         "depth": "compact",
-        "createdAt": "2026-11-14T06:00:20Z"
+        "createdAt": "2026-11-14T06:00:20Z",
+        "verification": {
+          "status": "checked",
+          "removed": 0,
+          "uncertain": 0,
+          "summary": "checked"
+        }
       }
     }
   },
@@ -382,7 +432,8 @@
     "type": "task.done",
     "data": {
       "status": "succeeded",
-      "finishedAt": "2026-11-14T06:00:20Z"
+      "finishedAt": "2026-11-14T06:00:20Z",
+      "evidenceComplete": true
     }
   }
 ]

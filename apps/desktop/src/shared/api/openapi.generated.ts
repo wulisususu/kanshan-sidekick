@@ -255,6 +255,170 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/zhihu/account": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 当前应用归属绑定的知乎账号状态
+         * @description 绑定按服务端签发的会话归属保存，会话续期后仍然有效；归属变化（续期被拒）后需要重新绑定。
+         *     token 只保存在服务端，任何响应都不返回 token、授权码或 App Key。
+         */
+        get: operations["getZhihuAccount"];
+        put?: never;
+        post?: never;
+        /**
+         * 解除本地绑定
+         * @description 删除服务端保存的用户 OAuth token 与账号信息，之后不再读取该账号的数据。知乎目前没有撤销授权接口（remoteRevoke=false），远端授权需用户自行在知乎处理或等待 token 过期。
+         */
+        delete: operations["unbindZhihuAccount"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/account/bind": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 发起绑定
+         * @description 生成一次性绑定尝试（10 分钟内有效）。客户端用系统浏览器打开 openUrl，由服务端设置只对回调路径有效的
+         *     HttpOnly Cookie 后跳转到知乎授权页；回调时用这个 Cookie（以及知乎回传时的 state）把授权结果关联到本次尝试。
+         *     授权完成后状态为 awaiting_confirm，用户在客户端确认账号后才生效。再次发起会作废尚未完成的旧尝试。
+         *     Mock 模式不打开浏览器：openUrl 为 null，状态直接进入 awaiting_confirm（演示账号）。
+         */
+        post: operations["startZhihuBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/account/confirm": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 确认或拒绝授权得到的知乎账号
+         * @description 只对本归属、状态为 awaiting_confirm 且 attemptId 一致的尝试有效。accept=false 时删除 token，回到 unbound。
+         */
+        post: operations["confirmZhihuBinding"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/oauth/begin": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 浏览器入口：设置关联 Cookie 并跳转知乎授权页
+         * @description 公开路由，只在系统浏览器中打开。k 只能使用一次；无效或过期时返回说明页面（HTML），不跳转。
+         */
+        get: operations["beginZhihuOAuth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/oauth/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 知乎授权回调（登记的 redirect_uri）
+         * @description 公开路由，由知乎重定向到这里。必须带有 begin 设置的 Cookie，且对应尝试未使用、未过期；
+         *     回调带 state 时必须与尝试一致。成功后在服务端交换 token、读取账号基础信息，状态变为 awaiting_confirm。
+         *     同一尝试只能回调一次（重放被拒绝）。返回 HTML 说明页面，不包含 token 或授权码。
+         */
+        get: operations["zhihuOAuthCallback"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/favlists": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * 已绑定账号的收藏夹列表（公开范围）
+         * @description 服务端同时提供开放平台 Access Secret 与用户 OAuth token；未绑定、待确认或 token 过期时返回 409，绝不改为读取 Access Secret 所属账号。
+         */
+        get: operations["listZhihuFavlists"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/favlists/{favlistId}/items": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 收藏夹内容（分页） */
+        get: operations["listZhihuFavlistItems"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/zhihu/collections/recent": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** 近期收藏（最近一批，无分页，不等于完整收藏历史） */
+        get: operations["listZhihuRecentCollections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -269,7 +433,7 @@ export interface components {
         };
         SuccessMeta: components["schemas"]["ApiMeta"] & Record<string, never>;
         /** @enum {string} */
-        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR";
+        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR" | "ZHIHU_NOT_BOUND" | "ZHIHU_AUTH_EXPIRED" | "ACCESS_CODE_REQUIRED";
         ApiError: {
             code: components["schemas"]["ApiErrorCode"];
             message: string;
@@ -294,6 +458,11 @@ export interface components {
             platform: "windows" | "macos" | "linux";
             /** @default false */
             demoMode: boolean;
+            /**
+             * @description 体验码（V1.2）。服务端开启访问控制（公网部署默认开启）时必填，错误、缺失或已停用返回 403 ACCESS_CODE_REQUIRED；
+             *     每个体验码单独计算设备级每日额度，更换 deviceId 不会得到新额度。服务端只保存体验码的摘要。
+             */
+            accessCode?: string;
         };
         FeatureFlags: {
             dailyBrief: boolean;
@@ -501,6 +670,11 @@ export interface components {
             evidenceIds: string[];
             /** @enum {string|null} */
             confidence: "high" | "medium" | "low" | null;
+            /**
+             * @description V1.1 语义核对结果（可选）。supported = 核对模型确认所引用的回答支持该观点（evidenceIds 只保留支持它的那几条）； uncertain = 无法确认（证据不足、只部分相关，或共识只有不到 2 条支持）。核对判定“不支持”的观点会从报告中删除。 缺失表示没有经过核对（旧报告或核对未完成），不得显示为已核对。
+             * @enum {string}
+             */
+            verification?: "supported" | "uncertain";
         };
         DisagreementSide: {
             label: string;
@@ -523,6 +697,23 @@ export interface components {
             evidenceRefs: string[];
             /** Format: date-time */
             createdAt: string;
+            verification?: components["schemas"]["ReportVerification"];
+            /** @description V1.1 内容几乎相同的证据组（转载、搬运后小改；可选，只列至少 2 条的组）。组内每条证据仍保留自己的 ID 和链接， 但只能算一条独立来源：共识至少来自 2 个不同来源。缺失表示没有这样的组。 */
+            evidenceGroups?: string[][];
+        };
+        /** @description V1.1 报告级语义核对状态（可选，缺失 = 未核对的旧报告）。checked：每条观点都对照其引用的回答核对过； unavailable：核对没有完成（模型不可用、额度不足、超时或输出不合格），观点仅按结构校验，不能当作已核对，摘要也未核对。 */
+        ReportVerification: {
+            /** @enum {string} */
+            status: "checked" | "unavailable";
+            /** @description 因所引用的回答不支持而删除的观点数 */
+            removed: number;
+            /** @description 标为 uncertain 的观点数 */
+            uncertain: number;
+            /**
+             * @description V1.1 摘要与核对后观点的一致性（只在 status=checked 时出现）。checked：核对确认摘要只依据得到支持的观点； revised：原摘要用到了被删除或没有得到支持的内容，summary 已换成按核对后观点改写的版本； withheld：无法确认一致，原摘要不展示，summary 是系统说明（请看下方观点）； unchecked：没有删除观点，但核对没有对摘要给出判断，摘要原样保留，客户端应标明“摘要未核对”。
+             * @enum {string}
+             */
+            summary?: "checked" | "revised" | "withheld" | "unchecked";
         };
         SourceCard: {
             title: string;
@@ -546,6 +737,10 @@ export interface components {
             retryable: boolean;
         };
         TaskSnapshot: {
+            /** @description V1.1：这份快照已经包含到哪个事件（格式同 SSE 的 id，taskId:seq；还没有事件时为 null）。 客户端用快照恢复状态后应以它作为 Last-Event-ID 续订，避免重复追加已在快照里的回答正文。缺失表示旧服务。 */
+            lastEventId?: string | null;
+            /** @description V1.1，只有决策任务有：每个检索角度都搜索成功（空结果也算）时为 true，有角度失败或检索中途停止为 false。 缺失表示未知（旧服务或非决策任务），不能当作 true。深入分析能否复用仍以服务端 409 为准。 */
+            evidenceComplete?: boolean;
             taskId: string;
             kind: components["schemas"]["TaskKind"];
             status: components["schemas"]["TaskStatus"];
@@ -607,8 +802,12 @@ export interface components {
             status: "succeeded" | "cancelled";
             /** Format: date-time */
             finishedAt: string | null;
+            /** @description V1.1，决策任务结束时附带证据集是否完整（同 TaskSnapshot.evidenceComplete）；缺失表示未知。 */
+            evidenceComplete?: boolean;
         };
         TaskErrorEvent: {
+            /** @description V1.1，决策任务失败时附带证据集是否完整（例如检索完整但分析失败时为 true，仍可深入分析）；缺失表示未知。 */
+            evidenceComplete?: boolean;
             code: string;
             message: string;
             retryable: boolean;
@@ -666,6 +865,108 @@ export interface components {
             type: "task.error";
             data: components["schemas"]["TaskErrorEvent"];
         });
+        /**
+         * @description unbound 未绑定；pending 已发起、等待浏览器授权；awaiting_confirm 授权完成、等待用户确认账号；
+         *     bound 已绑定；expired token 已过期或被知乎拒绝，需要重新授权（不会改用其他身份读取）。
+         * @enum {string}
+         */
+        ZhihuAccountStatus: "unbound" | "pending" | "awaiting_confirm" | "bound" | "expired";
+        ZhihuAccount: {
+            name: string;
+            headline: string | null;
+            /** Format: uri */
+            avatarUrl: string | null;
+        };
+        ZhihuAccountData: {
+            status: components["schemas"]["ZhihuAccountStatus"];
+            /** @description awaiting_confirm / bound / expired 时为授权得到的账号基础信息，其余为 null */
+            account: components["schemas"]["ZhihuAccount"] | null;
+            /** Format: date-time */
+            boundAt: string | null;
+            /**
+             * Format: date-time
+             * @description 用户 OAuth token 的到期时间（知乎只返回 expires_in，没有 refresh token，到期后需重新授权）
+             */
+            tokenExpiresAt: string | null;
+            /** @description pending / awaiting_confirm 时的绑定尝试 */
+            attempt: {
+                attemptId: string;
+                /** Format: date-time */
+                expiresAt: string;
+            } | null;
+            /** @description 最近一次绑定尝试没有完成的原因（比当前绑定更新时才返回），否则为 null */
+            lastFailure: {
+                /**
+                 * @description denied 用户在知乎取消；mismatch 回调无法关联到本次尝试；expired 尝试过期；exchange_failed 换取 token 失败；profile_failed 读取账号信息失败
+                 * @enum {string}
+                 */
+                reason: "denied" | "mismatch" | "expired" | "exchange_failed" | "profile_failed";
+                /** Format: date-time */
+                at: string;
+            } | null;
+            /** @description 知乎是否提供远端撤销授权；当前官方资料没有撤销接口，恒为 false */
+            remoteRevoke: boolean;
+        };
+        ZhihuBindStart: {
+            attemptId: string;
+            /**
+             * Format: uri
+             * @description 用系统浏览器打开的服务端入口（不是知乎授权页本身）；Mock 模式为 null
+             */
+            openUrl: string | null;
+            /** Format: date-time */
+            expiresAt: string;
+        };
+        ZhihuConfirmRequest: {
+            attemptId: string;
+            accept: boolean;
+        };
+        ZhihuFavlist: {
+            favlistId: string;
+            title: string;
+            description: string | null;
+            isPublic: boolean;
+            /** Format: uri */
+            url: string;
+        };
+        ZhihuFavlistsData: {
+            items: components["schemas"]["ZhihuFavlist"][];
+            /** Format: date-time */
+            capturedAt: string;
+        };
+        ZhihuFavItem: {
+            title: string;
+            /** Format: uri */
+            url: string;
+            /** @enum {string} */
+            contentType: "answer" | "article" | "zvideo" | "pin" | "question" | "unknown";
+            summary: string | null;
+            /** Format: date-time */
+            createdAt: string | null;
+            /** Format: date-time */
+            favTime: string | null;
+            likeCount: number | null;
+            commentCount: number | null;
+            favoriteCount: number | null;
+            author: {
+                name: string;
+                /** Format: uri */
+                url: string | null;
+            } | null;
+            favlists: {
+                favlistId: string | null;
+                title: string;
+            }[];
+        };
+        ZhihuFavItemsData: {
+            items: components["schemas"]["ZhihuFavItem"][];
+            /** @description 近期收藏没有分页，恒为 true */
+            isEnd: boolean;
+            nextOffset: string | null;
+            total: number | null;
+            /** Format: date-time */
+            capturedAt: string;
+        };
     };
     responses: {
         /** @description 请求参数不合法 */
@@ -688,6 +989,15 @@ export interface components {
         };
         /** @description 当前功能未开放 */
         FeatureDisabled: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["ApiErrorResponse"];
+            };
+        };
+        /** @description 未绑定知乎账号、尚未确认，或 OAuth token 已过期 / 被拒（ZHIHU_NOT_BOUND / ZHIHU_AUTH_EXPIRED），需要用户重新授权 */
+        ZhihuNotBound: {
             headers: {
                 [name: string]: unknown;
             };
@@ -777,6 +1087,15 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["AuthRequired"];
+            /** @description 演示模式未开放（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED） */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
             429: components["responses"]["RateLimited"];
             500: components["responses"]["InternalError"];
         };
@@ -1173,6 +1492,296 @@ export interface operations {
             401: components["responses"]["AuthRequired"];
             404: components["responses"]["TaskNotFound"];
             500: components["responses"]["InternalError"];
+        };
+    };
+    getZhihuAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 绑定状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuAccountData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+        };
+    };
+    unbindZhihuAccount: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 已解除，返回解除后的状态（unbound） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuAccountData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+        };
+    };
+    startZhihuBinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": Record<string, never>;
+            };
+        };
+        responses: {
+            /** @description 已创建绑定尝试 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuBindStart"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+        };
+    };
+    confirmZhihuBinding: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ZhihuConfirmRequest"];
+            };
+        };
+        responses: {
+            /** @description 确认后的状态 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuAccountData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            409: components["responses"]["ZhihuNotBound"];
+        };
+    };
+    beginZhihuOAuth: {
+        parameters: {
+            query: {
+                k: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 跳转到知乎授权页（Location），同时 Set-Cookie */
+            302: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description 链接无效、已使用或已过期（HTML 页面） */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    zhihuOAuthCallback: {
+        parameters: {
+            query?: {
+                authorization_code?: string;
+                code?: string;
+                state?: string;
+                error?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 授权完成，请回到看山确认账号（HTML） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description 关联失败、重放、过期或用户取消（HTML） */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+        };
+    };
+    listZhihuFavlists: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收藏夹列表 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuFavlistsData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            409: components["responses"]["ZhihuNotBound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    listZhihuFavlistItems: {
+        parameters: {
+            query?: {
+                /** @description 上一页返回的 nextOffset，原样回传 */
+                offset?: string;
+                limit?: number;
+            };
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path: {
+                /** @description 收藏夹 UrlToken（64 位整数，以字符串传递，避免精度丢失） */
+                favlistId: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 收藏内容 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuFavItemsData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            409: components["responses"]["ZhihuNotBound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    listZhihuRecentCollections: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description 近期收藏 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["ZhihuFavItemsData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            409: components["responses"]["ZhihuNotBound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["UpstreamUnavailable"];
         };
     };
 }

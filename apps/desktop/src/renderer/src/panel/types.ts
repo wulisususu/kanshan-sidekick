@@ -8,6 +8,8 @@ export interface PageIntent extends Omit<PanelOpenRequest, 'route'> {
   draft?: Partial<MemoryDraft>;
   /** 带入随手问的追问上下文。 */
   followUp?: string;
+  /** 打开设置时直接进入的子页面。 */
+  section?: 'account';
 }
 
 export interface PageProps {

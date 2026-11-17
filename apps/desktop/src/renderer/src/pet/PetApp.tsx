@@ -11,6 +11,7 @@ import {
   computeAnimation,
   pickBubble,
   ONESHOT_MS,
+  PET_ACTIONS,
   serviceBlocked,
   type Bubble,
   type OneShot,
@@ -21,14 +22,15 @@ import {
 import { hit, type HitMask } from '../../../shared/pet/hitmap';
 import { petTaskSignal, type TaskView } from '../../../shared/task/model';
 import { prepareText, type PreparedText } from '../../../shared/text/limit';
-import { localDay, dueReminders, type KanshanMemory } from '../../../shared/memory';
+import { localDay, localDayOf, dueMemories as dueMemoryList, dueReminders, type KanshanMemory } from '../../../shared/memory';
 import { bridge } from '../lib/bridge';
-import { assetUrl, PetPlaceholder } from '../design-system/PetStill';
+import { PetPlaceholder } from '../design-system/PetStill';
+import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
 import { IconBall, IconBookmark, IconChat, IconGear, IconNews, IconScale } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
+import { BOX_X, MENU_INSET, PET_BOTTOM_INSET, PET_RIGHT_INSET } from '../../../shared/pet/window-geometry';
+import { PetPointerController } from '../../../shared/pet/pointer-state';
 
-const LEAVE_DELAY_MS = 80;
-const FALLBACK_MS = 2000;
 const HOVER_WAKE_MS = 600;
 const DRAG_THRESHOLD = 4;
 
@@ -64,6 +66,7 @@ const MENU_ITEMS: { route: PanelRoute; label: string; icon: ReactElement }[] = [
 export function PetApp() {
   const [layout, setLayout] = useState<PetLayout | null>(null);
   const [prefs, setPrefs] = useState<Prefs>(DEFAULT_PREFS);
+  const [prefsReady, setPrefsReady] = useState(false);
   const [service, setService] = useState<ServiceStatus>('available');
   const [tasks, setTasks] = useState<Map<string, TaskView>>(new Map());
   const [oneShot, setOneShot] = useState<OneShot | null>(null);
@@ -78,11 +81,21 @@ export function PetApp() {
   const [dropState, setDropState] = useState<'none' | 'ok' | 'bad'>('none');
   const [bubbles, setBubbles] = useState<Bubble[]>([]);
   const [dueMemories, setDueMemories] = useState<KanshanMemory[]>([]);
-  const [assetsOk, setAssetsOk] = useState(true);
+  const [reminderDue, setReminderDue] = useState<KanshanMemory[]>([]);
+  const [outfits, setOutfits] = useState<Outfit[] | null>(null);
   const masks = useRef(new Map<PetAction, HitMask>());
-  const ignoring = useRef(true);
-  const leaveTimer = useRef<number | null>(null);
-  const lastMove = useRef(Date.now());
+  /** 穿透 / 可点击状态（shared/pet/pointer-state.ts）。over 通过 ref 取最新的热区判断。 */
+  const overRef = useRef<(x: number, y: number) => boolean>(() => false);
+  const pointer = useRef<PetPointerController | null>(null);
+  if (!pointer.current) {
+    pointer.current = new PetPointerController({
+      setIgnore: (v) => bridge.pet.setIgnoreMouse(v),
+      over: (x, y) => overRef.current(x, y),
+      now: () => Date.now(),
+      setTimer: (fn, ms) => window.setTimeout(fn, ms),
+      clearTimer: (id) => window.clearTimeout(id),
+    });
+  }
   const hoverTimer = useRef<number | null>(null);
   const bubbleRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -95,10 +108,13 @@ export function PetApp() {
   // ---------- 订阅 ----------
   useEffect(() => {
     void bridge.pet.layout().then(setLayout);
-    void bridge.prefs.get().then(setPrefs);
+    void bridge.prefs.get().then((p) => {
+      setPrefs(p);
+      setPrefsReady(true);
+    });
     void bridge.service.status().then(setService);
     void bridge.tasks.list().then((list) => setTasks(new Map(list.map((t) => [t.taskId, t]))));
-    void bridge.app.info().then((i) => setAssetsOk(i.assetsAvailable));
+    void bridge.app.info().then((i) => setOutfits(i.outfits));
     const offs = [
       bridge.pet.onLayout(setLayout),
       bridge.prefs.onChange(setPrefs),
@@ -112,7 +128,6 @@ export function PetApp() {
     };
     document.addEventListener('visibilitychange', vis);
     const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    void loadHitMaps((a, m) => masks.current.set(a, m));
     void refreshMemories();
     return () => {
       offs.forEach((o) => o());
@@ -124,7 +139,12 @@ export function PetApp() {
 
   const refreshMemories = useCallback(async () => {
     const r = await bridge.memory.list();
-    if (r.ok) setDueMemories(dueReminders(r.data.map((m) => ({ ...m, lastRemindedOn: null })), localDay(new Date())));
+    if (r.ok) {
+      const today = localDay(new Date());
+      // 角标看“到期未处理”；提醒气泡看“今天还没提醒过”，不要伪造 lastRemindedOn。
+      setDueMemories(dueMemoryList(r.data, today));
+      setReminderDue(dueReminders(r.data, today));
+    }
   }, []);
 
   const pushBubble = useCallback((b: Bubble) => {
@@ -150,10 +170,17 @@ export function PetApp() {
         break;
       case 'game':
         setGameActive(e.active);
+        // 颠球开始 / 结束都清掉进行中的按下和热区计时器，避免旧状态把桌宠卡在穿透或拖动里。
+        // cancelDrag / clearPointerTimers 只读写 ref，首帧闭包里的版本一直有效。
+        cancelDrag();
+        clearPointerTimers();
         break;
       case 'panel':
         setPanelOpen(e.open);
         if (!e.open) void refreshMemories();
+        break;
+      case 'open-menu':
+        void openMenu();
         break;
       case 'selection-preview':
         openPreview(e.text);
@@ -186,12 +213,35 @@ export function PetApp() {
     hidden,
   });
 
+  // 当前套装：偏好和可用套装都读到后才确定，避免先闪一下经典再换极光；null = 没有可用素材（占位图）。
+  const outfit: Outfit | null | undefined = !prefsReady || outfits === null ? undefined : effectiveOutfit(prefs.outfit, outfits);
+
+  // 换套装：重建命中图，并预先解码 6 个动作，切换动作时不出现空白帧。
+  const preloaded = useRef<HTMLImageElement[]>([]);
+  useEffect(() => {
+    if (!outfit) return;
+    masks.current.clear();
+    let alive = true;
+    void loadHitMaps(outfit, (a, m) => {
+      if (alive) masks.current.set(a, m);
+    });
+    preloaded.current = PET_ACTIONS.map((a) => {
+      const img = new Image();
+      img.src = assetUrl(a, outfit);
+      void img.decode().catch(() => undefined);
+      return img;
+    });
+    return () => {
+      alive = false;
+    };
+  }, [outfit]);
+
   // 拖动时定格当前帧；动画关闭 / 窗口隐藏时显示静帧
   useEffect(() => {
     if (!anim.paused) return;
     const c = frozenRef.current;
     const ctx = c?.getContext('2d');
-    if (!c || !ctx) return;
+    if (!c || !ctx || !outfit) return;
     const dpr = window.devicePixelRatio || 1;
     c.width = BOX * dpr;
     c.height = BOX * dpr;
@@ -200,9 +250,9 @@ export function PetApp() {
     } else {
       const img = new Image();
       img.onload = () => ctx.drawImage(img, 0, 0, c.width, c.height);
-      img.src = assetUrl(anim.action);
+      img.src = assetUrl(anim.action, outfit);
     }
-  }, [anim.paused, anim.action, dragging]);
+  }, [anim.paused, anim.action, dragging, outfit]);
 
   // 任务与服务产生的气泡（进度 / 警告）
   const derivedBubbles = useMemo(() => {
@@ -235,11 +285,6 @@ export function PetApp() {
   const bubble = dragging || menuOpen || preview ? null : pickBubble([...bubbles, ...derivedBubbles].filter((b) => !dismissed.has(b.id)), now);
 
   // ---------- 穿透与热区 ----------
-  const setIgnore = useCallback((ignore: boolean) => {
-    if (ignoring.current === ignore) return;
-    ignoring.current = ignore;
-    bridge.pet.setIgnoreMouse(ignore);
-  }, []);
 
   const bodyHit = useCallback(
     (x: number, y: number) => {
@@ -254,23 +299,31 @@ export function PetApp() {
     (x: number, y: number) => bodyHit(x, y) || inRect(rectOf(bubbleRef.current), x, y) || inRect(rectOf(menuRef.current), x, y) || inRect(rectOf(previewRef.current), x, y),
     [bodyHit],
   );
+  overRef.current = overInteractive;
+
+  /** 中断进行中的按下 / 拖动（指针被取消、捕获丢失、颠球开始或结束）：拖过就按松手吸附处理，没拖过不算单击。 */
+  const cancelDrag = useCallback(() => {
+    const d = drag.current;
+    drag.current = null;
+    pointer.current?.setDragging(false);
+    if (d?.moved) {
+      setDragging(false);
+      bridge.pet.dragEnd();
+    }
+  }, []);
+
+  const clearPointerTimers = useCallback(() => {
+    if (hoverTimer.current) window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = null;
+  }, []);
 
   useEffect(() => {
-    const onMove = (e: MouseEvent) => {
-      lastMove.current = Date.now();
+    const onMove = (e: MouseEvent) => evaluate(e.clientX, e.clientY);
+    // 热区判断：系统转发的 mousemove 和主进程推送的光标位置（bridge.pet.onPointer）都走这里。
+    const evaluate = (clientX: number, clientY: number) => {
+      pointer.current!.move(clientX, clientY);
       if (drag.current) return;
-      const over = overInteractive(e.clientX, e.clientY);
-      if (over) {
-        if (leaveTimer.current) window.clearTimeout(leaveTimer.current);
-        leaveTimer.current = null;
-        setIgnore(false);
-      } else if (!leaveTimer.current && !ignoring.current) {
-        leaveTimer.current = window.setTimeout(() => {
-          leaveTimer.current = null;
-          setIgnore(true);
-        }, LEAVE_DELAY_MS);
-      }
-      const onBody = bodyHit(e.clientX, e.clientY);
+      const onBody = bodyHit(clientX, clientY);
       document.body.style.cursor = onBody ? 'pointer' : 'default';
       if (onBody && !hoverTimer.current) {
         hoverTimer.current = window.setTimeout(() => {
@@ -283,23 +336,37 @@ export function PetApp() {
         hoverTimer.current = null;
       }
     };
-    const onLeave = () => setIgnore(true);
-    // 兜底：任何情况下都不能让鼠标被透明窗口卡住
-    const fallback = window.setInterval(() => {
-      if (!ignoring.current && !drag.current && !menuOpen && !preview && Date.now() - lastMove.current > FALLBACK_MS) setIgnore(true);
-    }, 500);
+    const onLeave = () => pointer.current!.leave();
+    const offPointer = bridge.pet.onPointer((p) => {
+      if (p.reset) {
+        // 主进程刚把窗口重置为穿透：同步本地状态，丢掉覆盖窗口出现前留下的按下 / 计时器，再按当前光标重新判断。
+        cancelDrag();
+        clearPointerTimers();
+        pointer.current!.reset();
+      }
+      if (p.inside) evaluate(p.x, p.y);
+      else pointer.current!.leave();
+    });
+    // 兜底：长时间收不到任何上报（主进程心跳也没有）才改回穿透，不能让鼠标被透明窗口卡住
+    const fallback = window.setInterval(() => pointer.current!.tick(), 500);
     window.addEventListener('mousemove', onMove);
     document.addEventListener('mouseleave', onLeave);
     return () => {
       window.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseleave', onLeave);
       window.clearInterval(fallback);
+      offPointer();
     };
-  }, [overInteractive, bodyHit, setIgnore, anim.action, service, menuOpen, preview]);
+  }, [bodyHit, anim.action, service, cancelDrag, clearPointerTimers]);
+
+  // 菜单 / 预览卡打开期间窗口保持可交互
+  useEffect(() => pointer.current?.setHolding(menuOpen || !!preview), [menuOpen, preview]);
 
   // ---------- 菜单 ----------
   const openMenu = useCallback(async () => {
     setLastInteraction(Date.now());
+    // 用户多半马上会选一项：先在后台把面板窗口建好，选中后立即出现（菜单到面板不再等窗口创建）。
+    bridge.pet.prewarmPanel();
     await bridge.pet.setExpanded(true);
     await bridge.pet.setFocusable(true);
     setMenuOpen(true);
@@ -343,6 +410,7 @@ export function PetApp() {
   // ---------- 预览卡 ----------
   const openPreview = useCallback(async (text: PreparedText) => {
     setLastInteraction(Date.now());
+    bridge.pet.prewarmPanel();
     await bridge.pet.setExpanded(true);
     await bridge.pet.setFocusable(true);
     setPreview(text);
@@ -370,7 +438,7 @@ export function PetApp() {
   const submitPreview = async (route: 'decision' | 'quick-ask') => {
     const text = preview;
     await closePreview();
-    if (text) await bridge.pet.openPanel({ route, prefill: text });
+    if (text) await bridge.pet.openPanel({ route, prefill: text, qaIntent: 'new-topic' });
   };
 
   // ---------- 拖动 / 单击 ----------
@@ -378,6 +446,7 @@ export function PetApp() {
     if (e.button !== 0 || !bodyHit(e.clientX, e.clientY)) return;
     (e.target as Element).setPointerCapture(e.pointerId);
     drag.current = { x: e.screenX, y: e.screenY, moved: false, id: e.pointerId };
+    pointer.current?.setDragging(true);
   };
   const onPointerMove = (e: React.PointerEvent) => {
     const d = drag.current;
@@ -397,6 +466,7 @@ export function PetApp() {
   const onPointerUp = async () => {
     const d = drag.current;
     drag.current = null;
+    pointer.current?.setDragging(false);
     if (!d) return;
     setLastInteraction(Date.now());
     if (d.moved) {
@@ -404,9 +474,9 @@ export function PetApp() {
       bridge.pet.dragEnd();
       return;
     }
-    // 单击：菜单已开则关闭；面板已开则收起面板；否则打开菜单
+    // 单击：菜单已开则关闭；面板可见则收起面板；否则打开菜单（面板被颠球临时隐藏时 togglePanel 返回 false）
     if (menuOpen) await closeMenu();
-    else if (panelOpen) await bridge.pet.togglePanel();
+    else if (panelOpen && (await bridge.pet.togglePanel())) return;
     else await openMenu();
   };
 
@@ -445,11 +515,15 @@ export function PetApp() {
 
   if (!layout) return null;
 
-  const briefUnread = prefs.briefSeenAt === null || prefs.briefSeenAt.slice(0, 10) !== localDay(new Date());
-  const badge = briefUnread || dueMemories.length > 0;
-  const petStyle: CSSProperties = { left: layout.petX, top: layout.petY };
+  const briefUnread = localDayOf(prefs.briefSeenAt) !== localDay(new Date());
+  const badge = briefUnread || reminderDue.length > 0;
   const sideLeft = layout.side === 'left';
-  const popX = sideLeft ? layout.petX - 12 - 240 : layout.petX + BOX + 12;
+  // 用「到窗口右边/下边的距离」定位角色：展开菜单时窗口向左上变长，浏览器按新尺寸重排，
+  // 角色在同一帧就还在原来的屏幕位置（用 left/top 会先用旧值画一帧，看起来往左闪一下）。
+  const petStyle: CSSProperties = sideLeft
+    ? { right: PET_RIGHT_INSET, bottom: PET_BOTTOM_INSET }
+    : { left: BOX_X, bottom: PET_BOTTOM_INSET };
+  const menuAnchor: CSSProperties = sideLeft ? { right: MENU_INSET, bottom: PET_BOTTOM_INSET } : { left: MENU_INSET, bottom: PET_BOTTOM_INSET };
   const previewX = sideLeft ? Math.max(4, layout.petX - 304) : Math.min(layout.width - 304, layout.petX + BOX + 8);
 
   return (
@@ -480,18 +554,26 @@ export function PetApp() {
         onPointerDown={onPointerDown}
         onPointerMove={onPointerMove}
         onPointerUp={onPointerUp}
+        onPointerCancel={cancelDrag}
+        onLostPointerCapture={cancelDrag}
         onContextMenu={onContextMenu}
         role="img"
         aria-label={`刘看山（${anim.action}）`}
       >
-        {!assetsOk ? <PetPlaceholder size={BOX} /> : anim.paused ? <canvas ref={frozenRef} /> : <img ref={imgRef} src={assetUrl(anim.action)} alt="" draggable={false} key={anim.action} />}
+        {outfit === undefined ? null : outfit === null ? (
+          <PetPlaceholder size={BOX} />
+        ) : anim.paused ? (
+          <canvas ref={frozenRef} />
+        ) : (
+          <img ref={imgRef} src={assetUrl(anim.action, outfit)} alt="" draggable={false} key={`${outfit}/${anim.action}`} data-outfit={outfit} />
+        )}
       </div>
 
       {badge && <span className="badge" style={{ left: layout.petX + 122, top: layout.petY + 36 }} />}
       {dropState === 'ok' && <span className="drop-label" style={{ left: layout.petX + 10, top: layout.petY - 18 }}>松手交给看山</span>}
 
       {menuOpen && (
-        <div ref={menuRef} className="menu" role="menu" aria-label="看山快捷菜单" style={{ left: popX, top: Math.max(4, layout.petY + BOX - 300) }} onKeyDown={onMenuKey}>
+        <div ref={menuRef} className="menu" role="menu" aria-label="看山快捷菜单" style={menuAnchor} onKeyDown={onMenuKey}>
           {MENU_ITEMS.map((m) => (
             <button key={m.route} type="button" role="menuitem" className="menu__item" onClick={() => void choose(m.route)}>
               {m.icon}

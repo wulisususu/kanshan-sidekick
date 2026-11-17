@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { TaskEventEnvelope, TaskSnapshot } from '../api/types';
-import { applyEvent, applySnapshot, applyStream, createTaskView, markCancelled, markNotFound, petTaskSignal, waitHint } from '../task/model';
+import { applyEvent, applySnapshot, applyStream, createTaskView, evidenceDataTag, markCancelled, markNotFound, petTaskSignal, waitHint } from '../task/model';
 
 const base = () => createTaskView({ taskId: 't1', kind: 'decision', question: 'q?', createdAt: '2026-11-14T06:00:00Z', dataMode: 'mock', now: 0 });
 const ev = (n: number, type: TaskEventEnvelope['type'], data: unknown): TaskEventEnvelope => ({ eventId: `t1:${n}`, taskId: 't1', type, occurredAt: '2026-11-14T06:00:01Z', data });
@@ -78,5 +78,43 @@ describe('任务状态模型（INTERACTION_MAP 第 9 节）', () => {
     expect(petTaskSignal([{ ...running, stream: 'reconnecting' }]).reconnecting).toBe(true);
     expect(petTaskSignal([{ ...running, stream: 'disconnected' }])).toEqual({ working: false, reconnecting: false, unknownResult: true });
     expect(petTaskSignal([{ ...running, status: 'succeeded' }]).working).toBe(false);
+  });
+});
+
+describe('决策任务数据来源标签（评审回归：缓存证据不能标成实时）', () => {
+  const view = (captured: string[], over: { dataMode?: 'live' | 'mock'; createdAt?: string } = {}) => ({
+    dataMode: over.dataMode ?? ('live' as const),
+    createdAt: over.createdAt ?? '2026-11-14T07:00:00.000Z',
+    evidence: captured.map((capturedAt, i) => ({ evidenceId: `E${i + 1}`, capturedAt }) as never),
+  });
+
+  it('证据都在任务创建之后抓取 → 实时，时间取最新的抓取时间', () => {
+    expect(evidenceDataTag(view(['2026-11-14T07:00:01.000Z', '2026-11-14T07:00:03.000Z']))).toEqual({ mode: 'live', at: '2026-11-14T07:00:03.000Z' });
+  });
+
+  it('有证据来自 1 小时前的搜索缓存（或深入分析复用父任务）→ 缓存，时间取最早的抓取时间', () => {
+    expect(evidenceDataTag(view(['2026-11-14T06:00:02.000Z', '2026-11-14T07:00:03.000Z']))).toEqual({ mode: 'cache', at: '2026-11-14T06:00:02.000Z' });
+  });
+
+  it('没有证据不显示时间标签；演示数据始终是演示', () => {
+    expect(evidenceDataTag(view([]))).toBeNull();
+    expect(evidenceDataTag(view(['2026-11-14T06:00:02.000Z'], { dataMode: 'mock' }))).toEqual({ mode: 'mock', at: null });
+  });
+});
+
+describe('evidenceComplete（契约 V1.1，计划任务 5）', () => {
+  it('终态事件带 true / false 时记录；没带时保持未知（null），不当作 true', () => {
+    const v0 = base();
+    expect(v0.evidenceComplete).toBeNull();
+    expect(applyEvent(v0, ev(1, 'task.done', { status: 'succeeded', finishedAt: '2026-11-14T06:00:02Z' }), 1).evidenceComplete).toBeNull();
+    expect(applyEvent(v0, ev(1, 'task.done', { status: 'succeeded', finishedAt: null, evidenceComplete: false }), 1).evidenceComplete).toBe(false);
+    expect(applyEvent(v0, ev(1, 'task.error', { code: 'UPSTREAM_UNAVAILABLE', message: 'x', retryable: true, evidenceComplete: true }), 1).evidenceComplete).toBe(true);
+  });
+
+  it('快照（重连 / 重启后查询）带字段时覆盖，旧服务不带时保留已知值', () => {
+    const v = applyEvent(base(), ev(1, 'task.done', { status: 'succeeded', finishedAt: null, evidenceComplete: true }), 1);
+    const snap = { taskId: 't1', kind: 'decision', status: 'succeeded', stage: null, createdAt: '2026-11-14T06:00:00Z', updatedAt: '2026-11-14T06:00:03Z', evidence: [], report: null, answer: null, sources: [], answerProvider: null, answerStatus: null, sourceStatus: null, error: null } as unknown as TaskSnapshot;
+    expect(applySnapshot(v, snap, 2).evidenceComplete).toBe(true);
+    expect(applySnapshot(v, { ...snap, evidenceComplete: false }, 2).evidenceComplete).toBe(false);
   });
 });

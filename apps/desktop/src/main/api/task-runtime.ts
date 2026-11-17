@@ -14,6 +14,7 @@ import {
   type TaskView,
 } from '../../shared/task/model';
 import type { ApiClient } from './client';
+import type { PersistedTask } from '../store/session-store';
 
 export const RECONNECT_DELAYS_MS = [1_000, 2_000, 4_000, 8_000, 15_000];
 const POLL_MS = 3_000;
@@ -73,6 +74,30 @@ export class TaskRuntime {
     return this.entries.get(taskId)?.view ?? null;
   }
 
+  /** 删除本机历史时同步移出已结束的 ask；进行中的任务保留，结束后由 record 重新写入历史。 */
+  forgetConversation(conversationId: string): number {
+    if (!conversationId) return 0;
+    let n = 0;
+    for (const [taskId, entry] of this.entries) {
+      if (entry.view.kind === 'ask' && entry.view.conversationId === conversationId && isTerminal(entry.view.status)) {
+        this.entries.delete(taskId);
+        n++;
+      }
+    }
+    return n;
+  }
+
+  forgetTerminalAsk(): number {
+    let n = 0;
+    for (const [taskId, entry] of this.entries) {
+      if (entry.view.kind === 'ask' && isTerminal(entry.view.status)) {
+        this.entries.delete(taskId);
+        n++;
+      }
+    }
+    return n;
+  }
+
   /** 登记服务端已创建的任务并开始订阅。 */
   track(created: TaskCreated, meta: TaskMeta, dataMode: DataMode): TaskView {
     const view = createTaskView({
@@ -94,6 +119,37 @@ export class TaskRuntime {
     this.emit(entry);
     void this.subscribe(entry);
     return view;
+  }
+
+  /**
+   * 应用重启后恢复上次进行中的任务（计划任务 7）：先查快照（服务端为准），没结束就从快照的 lastEventId 续订，
+   * 不重复追加正文、不重新提交、不额外扣额度。快照 404（过了保留期 / 会话没能续上）→ 结果未知；
+   * 网络不通 → 连接已断、结果未知，联网或用户点“重新连接”后再同步。
+   */
+  restore(tasks: PersistedTask[]): void {
+    for (const t of tasks) {
+      if (this.entries.has(t.taskId)) continue;
+      const view = { ...createTaskView({ ...t, now: this.now() }), restored: true };
+      const entry: Entry = { view, abort: new AbortController(), running: false };
+      this.entries.set(t.taskId, entry);
+      this.emit(entry);
+      void (async () => {
+        const r = await this.syncSnapshot(entry);
+        if (r === 'ok') {
+          if (!isTerminal(entry.view.status)) void this.subscribe(entry);
+        } else {
+          this.set(entry, applyStream(entry.view, 'disconnected'));
+        }
+      })();
+    }
+  }
+
+  /** 需要跨重启保存的任务：还没结束的真实任务（演示任务不保存）。 */
+  persistable(): PersistedTask[] {
+    return [...this.entries.values()]
+      .map((e) => e.view)
+      .filter((v) => !isTerminal(v.status) && v.dataMode !== 'mock')
+      .map((v) => ({ taskId: v.taskId, kind: v.kind, question: v.question, conversationId: v.conversationId, depth: v.depth, parentTaskId: v.parentTaskId, createdAt: v.createdAt, dataMode: v.dataMode, angles: v.angles }));
   }
 
   /** 用户点击“取消分析 / 停止生成”。 */

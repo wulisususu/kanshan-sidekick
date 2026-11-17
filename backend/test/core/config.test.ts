@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { inspect } from 'node:util';
 import { describe, expect, it } from 'vitest';
-import { assertNodeVersion, ConfigError, describeConfig, loadConfig, MIN_NODE_VERSION } from '../../src/core/config.js';
+import { assertNodeVersion, ConfigError, describeConfig, liveWarnings, loadConfig, MIN_NODE_VERSION } from '../../src/core/config.js';
 
 describe('配置管理', () => {
   it('默认值：mock 模式、本机监听、上海时区、规范建议的额度', () => {
@@ -35,6 +35,22 @@ describe('配置管理', () => {
   it('生产环境禁止以 mock 模式启动', () => {
     expect(() => loadConfig({ NODE_ENV: 'production' })).toThrow(/mock/);
     expect(loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live' }).mode).toBe('live');
+  });
+
+  it('生产环境禁止把上游指向本机 http 测试替身（替身数据不能以真实数据的名义进入生产库）', () => {
+    const prod = { NODE_ENV: 'production', KANSHAN_MODE: 'live' };
+    expect(() => loadConfig({ ...prod, ZHIHU_API_BASE: 'http://127.0.0.1:18931' })).toThrow(/ZHIHU_API_BASE.*https/);
+    expect(() => loadConfig({ ...prod, DEEPSEEK_API_BASE: 'http://localhost:18931' })).toThrow(/DEEPSEEK_API_BASE.*https/);
+    expect(loadConfig({ KANSHAN_MODE: 'live', ZHIHU_API_BASE: 'http://127.0.0.1:18931' }).zhihu.baseUrl).toBe('http://127.0.0.1:18931');
+  });
+
+  it('liveWarnings：live 模式缺密钥、非官方上游、关闭后台任务时给出启动提示；不含密钥值；mock 模式不提示', () => {
+    expect(liveWarnings(loadConfig({}))).toEqual([]);
+    const full = loadConfig({ KANSHAN_MODE: 'live', BACKGROUND_JOBS: 'true', ZHIHU_ACCESS_SECRET: 'zh-secret-value', DEEPSEEK_API_KEY: 'sk-secret-value' });
+    expect(liveWarnings(full)).toEqual([]);
+    const bare = liveWarnings(loadConfig({ KANSHAN_MODE: 'live', BACKGROUND_JOBS: 'false', ZHIHU_API_BASE: 'http://127.0.0.1:18931' }));
+    expect(bare.join('\n')).toMatch(/ZHIHU_ACCESS_SECRET[\s\S]*DEEPSEEK_API_KEY[\s\S]*ZHIHU_API_BASE[\s\S]*BACKGROUND_JOBS/);
+    expect(JSON.stringify(liveWarnings(loadConfig({ KANSHAN_MODE: 'live', ZHIHU_ACCESS_SECRET: 'zh-secret-value' })))).not.toContain('zh-secret-value');
   });
 
   it('Node 版本检查：低于 22.13.0 拒绝启动；与 package.json、README 保持一致', () => {

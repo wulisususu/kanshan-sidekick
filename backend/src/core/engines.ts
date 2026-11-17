@@ -1,12 +1,12 @@
 /**
- * 引擎接口（队长实现，业务模块调用）。
+ * 引擎接口（业务模块调用）。
  *
- * 随手问（规范 API-06）：队友 C 负责请求校验、会话归属、来源卡业务映射；
- * 队长负责模型流、SSE、配额降级、任务状态。两者在这里交汇：
+ * 随手问（规范 API-06）：features/quick-ask 负责请求校验、会话归属、来源卡业务映射；
+ * core 负责模型流、SSE、配额降级、任务状态。两者在这里交汇：
  *   quick-ask 路由 → runtime.create({ engine: ctx => askEngine.run(ctx, hooks) })
- * 其中 hooks.mapSources 由 C 实现（ZhihuSearchItem → SourceCard），引擎只负责调用并推送 ask.sources。
+ * 其中 hooks.selectSources 负责 ZhihuSearchItem → SourceCard（随手问业务模块），引擎只负责调用并推送 ask.sources。
  *
- * 决策台（API-07/08/09）由队长实现。
+ * 决策台（API-07/08/09）：features/decision 负责请求校验与深入分析的前置检查，core/decision 是真实引擎。
  */
 import type { MockData, MockProfile } from './mock.js';
 import { scriptEngine } from './tasks/script-engine.js';
@@ -20,9 +20,28 @@ export interface AskTaskInput {
   sourceContext: 'pet' | 'panel' | 'handoff';
 }
 
+/** 追问上下文中的一轮问答（只保存在服务端，按会话归属隔离）。 */
+export interface AskTurn {
+  question: string;
+  answer: string;
+}
+
+/** 一张来源卡及生成它的那一条原始搜索结果（降级回答只能用这条的内容）。 */
+export interface SourcePick {
+  card: SourceCard;
+  item: ZhihuSearchItem;
+}
+
 export interface QuickAskHooks {
-  /** 队友 C 实现：把 zhihu_search 结果整理成来源卡（去重、可信 URL、匿名、截断）。不得补造字段。 */
-  mapSources(items: ZhihuSearchItem[], question: string): SourceCard[];
+  /**
+   * 把 zhihu_search 结果整理成来源卡（去重、可信 URL、匿名、截断），不得补造字段；
+   * 同时带回每张卡对应的原始条目。capturedAt 为这批搜索结果真实的抓取时间（命中缓存时是缓存写入时间，不是“现在”）。
+   */
+  selectSources(items: ZhihuSearchItem[], question: string, capturedAt: string): SourcePick[];
+  /** 可选：同一会话此前已完成的问答，供追问传递上下文；按时间顺序、已截断。 */
+  history?(conversationId: string): AskTurn[];
+  /** 可选：回答完成后记录本轮问答。只在回答 completed 时调用。 */
+  recordTurn?(turn: { conversationId: string; taskId: string; question: string; answer: string; provider: 'zhihu-direct' | 'general-model' }): void;
 }
 
 export interface QuickAskEnginePort {

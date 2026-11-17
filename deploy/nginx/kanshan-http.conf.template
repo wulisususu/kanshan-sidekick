@@ -1,0 +1,14 @@
+# 第一步：只开 80 端口，供 Let's Encrypt 验证域名（证书签好后换成 kanshan.conf）。
+# 不改动本机其他站点；webroot 与现有站点一致（/var/www/html）。
+server {
+    listen 80;
+    listen [::]:80;
+    server_name KANSHAN_DOMAIN;
+
+    location ^~ /.well-known/acme-challenge/ {
+        root /var/www/html;
+    }
+    location / {
+        return 301 https://$host$request_uri;
+    }
+}

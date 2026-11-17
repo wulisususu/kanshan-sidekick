@@ -8,27 +8,39 @@ import { bridge } from '../lib/bridge';
 
 interface PanelState {
   info: AppInfo | null;
+  /** 重新读取主进程信息（例如体验码变化后）。 */
+  refreshInfo: () => Promise<void>;
   prefs: Prefs;
   service: ServiceStatus;
   tasks: Record<string, TaskView>;
   now: number;
   init(): () => void;
+  refreshTasks(): Promise<void>;
   setPrefs(patch: PrefsPatch): Promise<string | null>;
 }
 
 export const usePanel = create<PanelState>((set) => ({
   info: null,
+  refreshInfo: async () => set({ info: await bridge.app.info() }),
   prefs: DEFAULT_PREFS,
   service: 'available',
   tasks: {},
   now: Date.now(),
+  async refreshTasks() {
+    const list = await bridge.tasks.list();
+    set({ tasks: Object.fromEntries(list.map((t) => [t.taskId, t])) });
+  },
   init() {
     void bridge.app.info().then((info) => set({ info }));
     void bridge.prefs.get().then((prefs) => set({ prefs }));
     void bridge.service.status().then((service) => set({ service }));
     void bridge.tasks.list().then((list) => set({ tasks: Object.fromEntries(list.map((t) => [t.taskId, t])) }));
     const offs = [
-      bridge.prefs.onChange((prefs) => set({ prefs })),
+      // 偏好变化也可能影响 AppInfo（useRealService 切换后 apiMode 变了）：一并刷新，全局演示提示条不滞留。
+      bridge.prefs.onChange((prefs) => {
+        set({ prefs });
+        void bridge.app.info().then((info) => set({ info }));
+      }),
       bridge.service.onStatus((service) => set({ service })),
       bridge.tasks.onUpdate((v) => set((s) => ({ tasks: { ...s.tasks, [v.taskId]: v } }))),
     ];

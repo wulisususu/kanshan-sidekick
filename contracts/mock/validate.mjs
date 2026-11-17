@@ -36,6 +36,11 @@ for (const path of [
   const response = await readJson(path);
   assert.equal(response.meta?.dataMode, 'mock', `${path} must be visibly marked mock`);
 }
+const favorites = await readJson('fixtures/zhihu-favorites.json');
+assert.equal(favorites.meta?.dataMode, 'mock', 'zhihu-favorites must be visibly marked mock');
+assert.ok(favorites.account.name.startsWith('［示意］'));
+assert.ok(favorites.favlists.every((f) => f.title.startsWith('［示意］')));
+assert.ok(favorites.items.every((i) => i.title.startsWith('［示意］')));
 const unavailable = await readJson('fixtures/brief-unavailable.json');
 assert.equal(unavailable.error.code, 'BRIEF_UNAVAILABLE');
 assert.ok(unavailable.meta.requestId && unavailable.meta.servedAt);

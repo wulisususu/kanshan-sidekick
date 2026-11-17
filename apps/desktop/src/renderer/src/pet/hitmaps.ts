@@ -1,10 +1,10 @@
-/** 在渲染进程解码 GIF 全部帧并生成命中图缓存（内存缓存，按动作）。 */
+/** 在渲染进程解码动画素材（GIF / 动画 WebP）全部帧并生成命中图缓存（内存缓存，按套装 + 动作）。 */
 import { boxMask, dilate, maskFromAlpha, unionMasks, type HitMask } from '../../../shared/pet/hitmap';
 import { PET_ACTIONS, type PetAction } from '../../../shared/pet/animation';
-import { assetUrl } from '../design-system/PetStill';
+import { assetUrl, type Outfit } from '../../../shared/pet/outfit';
 
 export const BOX = 160;
-const cache = new Map<PetAction, HitMask>();
+const cache = new Map<string, HitMask>();
 
 declare class ImageDecoder {
   constructor(init: { data: ArrayBuffer; type: string });
@@ -13,8 +13,8 @@ declare class ImageDecoder {
   close(): void;
 }
 
-async function decodeUnion(action: PetAction): Promise<HitMask | null> {
-  const res = await fetch(assetUrl(action));
+async function decodeUnion(action: PetAction, outfit: Outfit): Promise<HitMask | null> {
+  const res = await fetch(assetUrl(action, outfit));
   if (!res.ok) return null;
   const data = await res.arrayBuffer();
   const canvas = new OffscreenCanvas(BOX, BOX);
@@ -22,7 +22,8 @@ async function decodeUnion(action: PetAction): Promise<HitMask | null> {
   if (!ctx) return null;
   const masks: HitMask[] = [];
   if (typeof ImageDecoder !== 'undefined') {
-    const dec = new ImageDecoder({ data, type: 'image/gif' });
+    const type = res.headers.get('content-type') || 'image/gif';
+    const dec = new ImageDecoder({ data, type });
     await dec.tracks.ready;
     const frames = dec.tracks.selectedTrack?.frameCount ?? 1;
     // 帧太多时抽样，控制首屏耗时
@@ -44,20 +45,21 @@ async function decodeUnion(action: PetAction): Promise<HitMask | null> {
   return u ? dilate(u) : null;
 }
 
-export async function loadHitMaps(onReady: (action: PetAction, mask: HitMask) => void): Promise<void> {
+export async function loadHitMaps(outfit: Outfit, onReady: (action: PetAction, mask: HitMask) => void): Promise<void> {
   for (const action of PET_ACTIONS) {
-    if (cache.has(action)) {
-      onReady(action, cache.get(action)!);
+    const key = `${outfit}/${action}`;
+    if (cache.has(key)) {
+      onReady(action, cache.get(key)!);
       continue;
     }
     let mask: HitMask | null = null;
     try {
-      mask = await decodeUnion(action);
+      mask = await decodeUnion(action, outfit);
     } catch {
       mask = null;
     }
     const m = mask ?? boxMask(BOX);
-    cache.set(action, m);
+    cache.set(key, m);
     onReady(action, m);
   }
 }

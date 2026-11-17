@@ -3,10 +3,10 @@ import { placePanel, clampIntoWorkArea } from '../geometry/panel';
 import { prepareText, checkQuestion } from '../text/limit';
 import { applyTopicFilter } from '../brief/keywords';
 import { MOCK_PACK, MOCK_TOPICS } from '../mock/fixtures';
-import { answer, isPlayable, startGame, toPrompt, currentQuestion } from '../game/highVote';
+import { answer, isPlayable, isResumable, startGame, toPrompt, currentQuestion } from '../game/highVote';
 import { kick, serve, step } from '../game/juggle';
 import { dilate, hit, maskFromAlpha } from '../pet/hitmap';
-import { addDays, dueReminders, groupOf, type KanshanMemory } from '../memory';
+import { addDays, dueMemories, dueReminders, groupOf, type KanshanMemory } from '../memory';
 
 describe('面板尺寸与小屏幕（INTERACTION_MAP 1.1）', () => {
   const pet = (wa: { x: number; y: number; width: number; height: number }) => ({ x: wa.x + wa.width - 184, y: wa.y + wa.height - 184, width: 160, height: 160 });
@@ -94,6 +94,14 @@ describe('高赞猜猜猜（API-05）', () => {
     expect(s.streak).toBe(1);
     expect(s.reveal?.isCorrect).toBe(true);
   });
+  it('只有已答且未结束的对局才提供继续上次挑战', () => {
+    const fresh = startGame(MOCK_PACK, new Set());
+    expect(isResumable(fresh)).toBe(false);
+    const one = answer(fresh, currentQuestion(fresh)!.correctOptionId);
+    expect(isResumable(one)).toBe(true);
+    expect(isResumable({ ...one, index: one.queue.length })).toBe(false);
+    expect(isResumable(null)).toBe(false);
+  });
 });
 
 describe('颠球物理', () => {
@@ -142,5 +150,11 @@ describe('看山记得分组与提醒', () => {
   it('同一条一天最多提醒一次', () => {
     expect(dueReminders([m({ lastRemindedOn: '2026-11-14' })], '2026-11-14')).toHaveLength(0);
     expect(addDays('2026-12-31', 1)).toBe('2027-01-01');
+  });
+  it('到期未处理与今天尚未提醒分开：前者含已提醒今天，后者不含', () => {
+    const reminded = m({ lastRemindedOn: '2026-11-14' });
+    const fresh = m({ memoryId: 'm2', lastRemindedOn: null });
+    expect(dueMemories([reminded, fresh], '2026-11-14').map((x) => x.memoryId)).toEqual(['m', 'm2']);
+    expect(dueReminders([reminded, fresh], '2026-11-14').map((x) => x.memoryId)).toEqual(['m2']);
   });
 });

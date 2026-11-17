@@ -1,0 +1,57 @@
+name: deploy-china
+
+# 推送到开发分支即自动部署到中国服务器（自建 runner：afu-kanshan）。
+# 只有校验（typecheck + 292 项测试）通过才会动线上；部署后做健康检查，失败自动回滚并把这次运行标红。
+on:
+  push:
+    branches:
+      - codex/competition-development-plan
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-china
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  verify-and-deploy:
+    runs-on: [self-hosted, Linux, X64, kanshan]
+    timeout-minutes: 20
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: 环境信息
+        run: |
+          node -v
+          npm -v
+          echo "提交：$GITHUB_SHA  分支：$GITHUB_REF_NAME"
+
+      - name: 安装依赖
+        working-directory: backend
+        run: npm ci --no-audit --no-fund
+
+      - name: 类型检查
+        working-directory: backend
+        run: npm run typecheck
+
+      - name: 单元与集成测试
+        working-directory: backend
+        run: npm test
+
+      - name: 部署到 /opt 并重启服务
+        run: bash deploy/china/deploy-from-ci.sh "$GITHUB_WORKSPACE" "$GITHUB_SHA"
+
+      - name: 公网冒烟
+        run: |
+          set -euo pipefail
+          curl -fsS -m 10 https://kanshan.wulisu.icu/api/v1/health
+          code=$(curl -s -o /dev/null -w '%{http_code}' -m 10 -X POST https://kanshan.wulisu.icu/api/v1/sessions \
+            -H 'Content-Type: application/json' \
+            -d '{"deviceId":"99999999-8888-4777-8666-555555555555","appVersion":"0.1.0","platform":"windows"}')
+          echo "无体验码领会话应返回 403，实际 $code"
+          [ "$code" = "403" ]
