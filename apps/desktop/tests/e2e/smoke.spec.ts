@@ -112,7 +112,8 @@ test('今日看山报：列表、本地关键词筛选、详情', async () => {
   await panel.getByRole('button', { name: '职场' }).click();
   await panel.screenshot({ path: join(SHOTS, '07-brief.png') });
   await panel.getByText(/大厂还是创业公司/).first().click();
-  await expect(panel.getByRole('button', { name: '30 秒看懂大家在聊什么' })).toBeVisible();
+  await expect(panel.getByRole('button', { name: '看懂大家在聊什么' })).toBeVisible();
+  await expect(panel.getByText('先确认检索方向，再生成报告。')).toBeVisible();
 });
 
 test('高赞猜猜猜：展开不作答、主动选择才揭晓，“我更认同”存本机', async () => {
@@ -124,9 +125,9 @@ test('高赞猜猜猜：展开不作答、主动选择才揭晓，“我更认�
   expect(await panel.locator('.hv-votes').count()).toBe(0);
   expect(await panel.content()).not.toMatch(/高赞 · |赞同 \d/);
   await panel.screenshot({ path: join(SHOTS, '08-highvote-question.png') });
-  // 展开全文只展开，不作答
-  await panel.locator('[data-card="A"]').getByRole('button', { name: '展开全文' }).click();
-  await expect(panel.getByText(/这是题包里的摘录（最多 280 字）/)).toBeVisible();
+  // 展开完整摘录只展开，不作答；摘录说明在展开前就可见
+  await expect(panel.getByText(/题包摘录（最多 280 字）/).first()).toBeVisible();
+  await panel.locator('[data-card="A"]').getByRole('button', { name: '展开完整摘录' }).click();
   expect(await panel.locator('.hv-sheet').count()).toBe(0);
   expect(await panel.locator('.hv-votes').count()).toBe(0);
   // 主动选择才揭晓
@@ -166,19 +167,21 @@ test('桌宠菜单展开与关闭', async () => {
   await expect(menu).toBeHidden();
 });
 
-test('跨功能衔接：看山报 → 30 秒看懂（检索计划）；高赞 → 带入帮我拿主意（问题带过去）', async () => {
+test('跨功能衔接：看山报 → 看懂大家（检索计划）；高赞 → 带入帮我拿主意（问题带过去）', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
   const panel = await windowByPath('panel');
   // 加载中的骨架行也用 .list-item，等真正带标题的条目出现再点
   await panel.locator('.list-item:has(.clamp-2)').first().click();
-  await expect(panel.getByRole('button', { name: '30 秒看懂大家在聊什么' })).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByRole('button', { name: '看懂大家在聊什么' })).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText(/先确认检索方向，再生成报告/)).toBeVisible();
   const title = (await panel.locator('.page__body > p').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';
-  await panel.getByRole('button', { name: '30 秒看懂大家在聊什么' }).click();
+  await panel.getByRole('button', { name: '看懂大家在聊什么' }).click();
   await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText(title.slice(0, 8)).first()).toBeVisible();
-  // 只生成了计划，没有开始分析
+  // 只生成了计划，没有开始分析；入口明确不承诺一键完成
   await expect(panel.getByRole('button', { name: '开始分析' })).toBeVisible();
+  await expect(panel.getByText(/先确认检索方向，再生成报告/)).toBeVisible();
 
   // 上一个高赞测试留下了本轮进度；这里清掉，验证跨功能带入时从新对局开始。
   await panel.evaluate((key) => localStorage.removeItem(key), HIGHVOTE_PROGRESS_KEY);

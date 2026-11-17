@@ -1,6 +1,6 @@
 /**
  * 今日看山报（画板 10；接口规范 API-04）。
- * 主题只按本地关键词匹配（B10），不显示官方分类；“30 秒看懂”复用决策计划接口。
+ * 主题只按本地关键词匹配（B10），不显示官方分类；“看懂大家”复用决策计划接口。
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { ApiResult, BriefData, HotTopic } from '../../../../shared/api/types';
@@ -37,7 +37,7 @@ function Cover({ url, rank, title }: { url: string | null; rank: number; title: 
   );
 }
 
-export function DailyBrief({ navigate, close }: PageProps) {
+export function DailyBrief({ navigate, close, toast }: PageProps) {
   const prefs = usePanel((s) => s.prefs);
   const setPrefs = usePanel((s) => s.setPrefs);
   const [res, setRes] = useState<ApiResult<BriefData> | null>(null);
@@ -125,9 +125,17 @@ export function DailyBrief({ navigate, close }: PageProps) {
     setKeyword('');
     setAdding(false);
   };
+  /** 删除关键词后给撤销反馈：toast 里一键恢复（P2：右键删除太隐蔽）。 */
   const removeKeyword = (k: string) => {
     void setPrefs({ topics: { ...prefs.topics, customKeywords: custom.filter((x) => x !== k) } });
     if (active === `custom:${k}`) setActive(null);
+    toast(`已删除关键词“${k}”`, {
+      label: '撤销',
+      run: () => {
+        const now = usePanel.getState().prefs.topics;
+        if (!now.customKeywords.includes(k)) void setPrefs({ topics: { ...now, customKeywords: [...now.customKeywords, k] } });
+      },
+    });
   };
 
   const tag = res?.ok ? <DataTag mode={res.meta.dataMode} at={res.data.fetchedAt} stale={res.data.stale} /> : undefined;
@@ -151,8 +159,9 @@ export function DailyBrief({ navigate, close }: PageProps) {
         )}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <Button variant="primary" block onClick={() => navigate('decision', { handoff: { question: detail.title.replace(/^［示意］/, ''), sourceContext: 'hot-topic', questionId: detail.questionId, url: detail.url } })}>
-            30 秒看懂大家在聊什么
+            看懂大家在聊什么
           </Button>
+          <p className="t-meta" style={{ margin: 0 }}>先确认检索方向，再生成报告。</p>
           <Button block onClick={() => navigate('decision', { prefill: { text: detail.title.replace(/^［示意］/, ''), originalLength: detail.title.length, exceedsLimit: false } })}>
             这也是我的纠结 → 帮我拿主意
           </Button>
@@ -172,20 +181,14 @@ export function DailyBrief({ navigate, close }: PageProps) {
             <button key={p.id} type="button" className="chip" aria-pressed={active === p.id} onClick={() => setActive(p.id)}>{p.label}</button>
           ))}
           {custom.map((k) => (
-            <button
-              key={k}
-              type="button"
-              className="chip"
-              aria-pressed={active === `custom:${k}`}
-              title="右键删除"
-              onClick={() => setActive(`custom:${k}`)}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                removeKeyword(k);
-              }}
-            >
-              {k}
-            </button>
+            <span key={k} className="chip-pair">
+              <button type="button" className="chip" aria-pressed={active === `custom:${k}`} onClick={() => setActive(`custom:${k}`)}>
+                {k}
+              </button>
+              <button type="button" className="chip-x" aria-label={`删除关键词“${k}”`} title="删除这个关键词" onClick={() => removeKeyword(k)}>
+                ✕
+              </button>
+            </span>
           ))}
           {adding ? (
             <input

@@ -46,17 +46,20 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
   const [allSources, setAllSources] = useState(false);
   const [retrying, setRetrying] = useState(false);
+  const retryingRef = useRef(false);
   const answerFailed = task.answerStatus === 'failed';
   const sourcesFailed = task.sourceStatus === 'failed';
   const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
   const typing = text.length < task.answer.length;
   const cancel = () => void bridge.tasks.cancel(task.taskId);
   const retry = async () => {
-    if (retrying || retryDisabled) return;
+    if (retryingRef.current || retryDisabled) return;
+    retryingRef.current = true;
     setRetrying(true);
     try {
       await onRetry();
     } finally {
+      retryingRef.current = false;
       setRetrying(false);
     }
   };
@@ -257,40 +260,55 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [historyOpen]);
 
+  // 同步互斥锁：连按 Enter / 双击发送时 React 状态还没提交，只有 ref 能在同一事件循环里挡住重入。
+  const sendingRef = useRef(false);
   const send = async () => {
+    if (sendingRef.current) return;
     const check = checkQuestion(input);
     if (!check.ok) {
       setInputError(check.reason === 'too-short' ? '问题至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题');
       return;
     }
+    sendingRef.current = true;
     setInputError(null);
     setSubmitError(null);
     setSending(true);
-    const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
-    setSending(false);
-    if (!r.ok) {
-      setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
-      return;
+    try {
+      const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
+      if (!r.ok) {
+        setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+        return;
+      }
+      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      setInput('');
+      setNotice(null);
+      stick.current = true;
+    } finally {
+      sendingRef.current = false;
+      setSending(false);
     }
-    const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
-    setMarker(m);
-    writeQaMarker(m);
-    setInput('');
-    setNotice(null);
-    stick.current = true;
   };
 
+  const retryingRef = useRef(false);
   const retryQuestion = async (question: string, conversationId: string | null) => {
+    if (retryingRef.current) return;
+    retryingRef.current = true;
     setSubmitError(null);
-    const r = await bridge.tasks.ask({ question, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
-    if (!r.ok) {
-      setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
-      return;
+    try {
+      const r = await bridge.tasks.ask({ question, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
+      if (!r.ok) {
+        setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
+        return;
+      }
+      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setMarker(m);
+      writeQaMarker(m);
+      stick.current = true;
+    } finally {
+      retryingRef.current = false;
     }
-    const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
-    setMarker(m);
-    writeQaMarker(m);
-    stick.current = true;
   };
 
   const newConversation = () => {

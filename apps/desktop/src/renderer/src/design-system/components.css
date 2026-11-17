@@ -46,6 +46,15 @@
   border: 0; background: var(--chip-bg); color: var(--ink-2); font-size: 12px; font-weight: 500; cursor: pointer; flex-shrink: 0;
 }
 .chip[aria-pressed='true'] { background: var(--ink); color: #fff; }
+/* 可删除关键词：chip 主体 + 右侧 ✕ 组成一个胶囊（P2：右键删除太隐蔽） */
+.chip-pair { display: inline-flex; align-items: stretch; flex-shrink: 0; }
+.chip-pair .chip { border-radius: 13px 0 0 13px; padding-right: 6px; }
+.chip-pair .chip[aria-pressed='true'] + .chip-x { background: var(--ink); color: #fff; }
+.chip-x {
+  display: inline-flex; align-items: center; padding: 0 7px 0 4px; border: 0; border-radius: 0 13px 13px 0;
+  background: var(--chip-bg); color: var(--ink-2); font-size: 11px; cursor: pointer;
+}
+.chip-x:hover { color: var(--warn); }
 
 .field { display: flex; flex-direction: column; gap: 6px; }
 .field__label { font-size: 13px; font-weight: 700; }

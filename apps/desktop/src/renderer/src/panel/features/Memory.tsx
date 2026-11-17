@@ -2,7 +2,7 @@
  * 看山记得（画板 13）：本机加密存储，不上传。
  * 保存失败（系统安全存储不可用）时不降级为明文，表单内容保留在窗口内。
  */
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, groupOf, localDay, type KanshanMemory, type MemoryDraft, type MemoryFailure } from '../../../../shared/memory';
 import { bridge } from '../../lib/bridge';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
@@ -42,6 +42,8 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
   const [failure, setFailure] = useState<MemoryFailure | null>(null);
   const [view, setView] = useState<View>({ kind: 'list' });
   const [confirmDelete, setConfirmDelete] = useState<KanshanMemory | null>(null);
+  /** 同步互斥锁：双击“记住了”不会创建两条重复记录（必须无条件调用 Hook）。 */
+  const savingRef = useRef(false);
   const today = localDay(new Date());
 
   const load = useCallback(async () => {
@@ -99,17 +101,23 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
     const d = view.draft;
     const set = (patch: Partial<MemoryDraft>) => setView({ kind: 'form', draft: { ...d, ...patch } });
     const save = async () => {
-      const r = await bridge.memory.create(d);
-      if (!r.ok) {
-        setFailure(r.reason);
-        return;
+      if (savingRef.current) return;
+      savingRef.current = true;
+      try {
+        const r = await bridge.memory.create(d);
+        if (!r.ok) {
+          setFailure(r.reason);
+          return;
+        }
+        setFailure(null);
+        // 已经记下了：表单草稿完成使命
+        clearDraft('memory-form');
+        toast('记住了');
+        await load();
+        setView({ kind: 'list' });
+      } finally {
+        savingRef.current = false;
       }
-      setFailure(null);
-      // 已经记下了：表单草稿完成使命
-      clearDraft('memory-form');
-      toast('记住了');
-      await load();
-      setView({ kind: 'list' });
     };
     return (
       <PanelPage

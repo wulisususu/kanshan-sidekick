@@ -219,7 +219,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
         </Row>
         {info && info.mockScenarios.length > 0 && info.apiMode === 'mock' && (
           <Row title="Mock 场景（开发）" hint="切换后对新的请求生效">
-            <select className="input" style={{ width: 190, height: 32, padding: '0 8px', fontSize: 12 }} value={info.mockScenario ?? 'default'} onChange={(e) => void bridge.app.setMockScenario(e.target.value).then(() => usePanel.getState().init())} aria-label="Mock 场景">
+            <select className="input" style={{ width: 190, height: 32, padding: '0 8px', fontSize: 12 }} value={info.mockScenario ?? 'default'} onChange={(e) => void bridge.app.setMockScenario(e.target.value).then(() => usePanel.getState().refreshInfo())} aria-label="Mock 场景">
               {info.mockScenarios.map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
@@ -427,6 +427,17 @@ function Shortcuts({ prefs, apply, error, onBack, close, selectionSupported }: {
             <span key={k} className="key" style={recording ? { borderColor: 'var(--accent)' } : undefined}>{k}</span>
           ))}
         </button>
+      </div>
+      <div className="set-row">
+        <div className="set-row__text">
+          <p className="set-row__title">打开看山快捷菜单</p>
+          <p className="set-row__hint">桌宠本体不抢焦点，这是键盘等价入口：打开菜单后用方向键选择、Enter 确认、Esc 关闭。快捷键固定；被其他软件占用时不生效。</p>
+        </div>
+        <span aria-label="打开看山快捷菜单的快捷键">
+          {pretty('CommandOrControl+Shift+M').map((k) => (
+            <span key={k} className="key">{k}</span>
+          ))}
+        </span>
       </div>
       {error && <Banner tone="err">{error}</Banner>}
       <div className="set-row" style={{ alignItems: 'flex-start' }}>

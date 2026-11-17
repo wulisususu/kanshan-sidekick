@@ -191,7 +191,11 @@ export class WindowManager {
       this.pet.focus();
       // Windows 上窗口第一次拿到焦点会把“从任务栏移除”的状态冲掉，任务栏就又冒出一个图标
       this.pet.setSkipTaskbar(true);
-    } else this.pet.blur();
+    } else {
+      this.pet.blur();
+      // 失焦路径同样重申：焦点状态变化期间 Windows 可能短暂恢复任务栏按钮
+      this.pet.setSkipTaskbar(true);
+    }
   }
 
   setIgnoreMouse(win: BrowserWindow | null, ignore: boolean): void {

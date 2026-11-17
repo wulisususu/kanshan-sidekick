@@ -37,9 +37,10 @@ export interface ApiClient {
   usage(): Promise<ApiResult<UsageData>>;
   brief(limit: number): Promise<ApiResult<BriefData>>;
   pack(limit: number): Promise<ApiResult<GamePack>>;
-  ask(req: AskRequest): Promise<ApiResult<TaskCreated>>;
+  /** idempotencyKey 可选：同一逻辑请求（网络失败后重试）复用同一个键，服务端按同一操作去重。 */
+  ask(req: AskRequest, idempotencyKey?: string): Promise<ApiResult<TaskCreated>>;
   plan(req: PlanRequest): Promise<ApiResult<DecisionPlan>>;
-  decide(req: DecisionRequest): Promise<ApiResult<TaskCreated>>;
+  decide(req: DecisionRequest, idempotencyKey?: string): Promise<ApiResult<TaskCreated>>;
   deepen(taskId: string, depth: DecisionDepth): Promise<ApiResult<TaskCreated>>;
   getTask(taskId: string): Promise<ApiResult<TaskSnapshot>>;
   cancel(taskId: string): Promise<ApiResult<CancelResult>>;

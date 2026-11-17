@@ -3,6 +3,7 @@
  * 渲染进程不直接访问网络、Node 或密钥；所有能力经 preload 的具名方法进入这里。
  */
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, Tray, Menu } from 'electron';
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult, type SessionProbe } from '../shared/ipc';
 import { effectiveApiMode, probeService } from './api/service-mode';
@@ -153,6 +154,17 @@ function registerQuickAsk(accel: string | null): boolean {
     const ok = globalShortcut.register(accel, () => windows.openPanel({ route: 'quick-ask' }));
     if (ok) registeredQuickAsk = accel;
     return ok;
+  } catch {
+    return false;
+  }
+}
+
+/** 键盘等价入口（P2）：桌宠本体不可聚焦、role=img，用固定全局快捷键打开快捷菜单。
+ * 菜单自带方向键 / Enter / Esc 导航；被其他应用占用时静默跳过（设置页有说明）。 */
+const MENU_SHORTCUT = 'CommandOrControl+Shift+M';
+function registerMenuShortcut(): boolean {
+  try {
+    return globalShortcut.register(MENU_SHORTCUT, () => windows.sendPet({ type: 'open-menu' }));
   } catch {
     return false;
   }
@@ -311,11 +323,32 @@ function registerIpc(): void {
     return service.observe(await client().plan(req));
   });
 
+  // 同一逻辑请求的网络重试复用同一个 Idempotency-Key（P1 重复提交）：
+  // 请求因网络原因失败（可能已到达服务端）后，60 秒内完全相同的载荷重发带上原来的键——
+  // 服务端已处理则返回同一任务（不重复建），没处理则当作新请求；成功后清除记忆，用户有意重问会得到新任务。
+  const idemMemo = new Map<'ask' | 'decide', { question: string; conversationId: string | null; key: string; at: number }>();
+  const idemKeyFor = (kind: 'ask' | 'decide', question: string, conversationId: string | null): string => {
+    const now = Date.now();
+    const memo = idemMemo.get(kind);
+    if (memo && memo.question === question && memo.conversationId === conversationId && now - memo.at < 60_000) {
+      memo.at = now;
+      return memo.key;
+    }
+    const key = randomUUID();
+    idemMemo.set(kind, { question, conversationId, key, at: now });
+    return key;
+  };
+  const idemForget = (kind: 'ask' | 'decide', r: { ok: boolean; error?: { code: string } }) => {
+    if (r.ok || r.error?.code !== 'NETWORK_ERROR') idemMemo.delete(kind);
+  };
+
   h(IPC.taskAsk, async (_e, raw: unknown) => {
     const req = v.askRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     const stamp = recorder?.stamp() ?? 0;
-    const r = service.observe(await client().ask(req));
+    const key = idemKeyFor('ask', req.question, req.conversationId ?? null);
+    const r = service.observe(await client().ask(req, key));
+    idemForget('ask', r);
     if (!r.ok) return r;
     recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'ask', question: req.question }, r.meta.dataMode));
@@ -324,7 +357,9 @@ function registerIpc(): void {
     const req = v.decisionRequest(raw);
     if (!req) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
     const stamp = recorder?.stamp() ?? 0;
-    const r = service.observe(await client().decide(req));
+    const key = idemKeyFor('decide', req.question, null);
+    const r = service.observe(await client().decide(req, key));
+    idemForget('decide', r);
     if (!r.ok) return r;
     recorder?.adopt(stamp, r.data.taskId);
     return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId }, r.meta.dataMode));
@@ -562,6 +597,7 @@ app.whenReady().then(() => {
   windows.createPet();
   createTray();
   registerQuickAsk(prefs.get().quickAskShortcut);
+  registerMenuShortcut();
 
   // 首次使用闭环（P0）：未强制真实模式、也没完成过引导时，启动 3 秒后自动打开首次使用向导。
   // 只在空闲（面板没开 / 菜单没展开 / 不在颠球 / 桌宠可见）时弹；用户正在操作就只给一个

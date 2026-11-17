@@ -93,20 +93,45 @@ export function Segmented<T extends string>({ value, options, onChange, label }:
 /** 确认框：默认焦点在“取消”；Esc = 取消；Enter 不触发危险操作。 */
 export function ConfirmDialog({ title, body, confirmLabel, danger, onConfirm, onCancel }: { title: string; body: ReactNode; confirmLabel: string; danger?: boolean; onConfirm: () => void; onCancel: () => void }) {
   const cancelRef = useRef<HTMLButtonElement>(null);
+  const dialogRef = useRef<HTMLDivElement>(null);
   useEffect(() => {
     cancelRef.current?.focus();
+    // 模态语义（P2）：记住打开前的焦点，关闭（卸载）时还回去
+    const opener = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.stopPropagation();
         onCancel();
+        return;
+      }
+      // Tab 焦点循环：焦点不允许离开模态框（在最后一个上按 Tab 回到第一个，Shift+Tab 反向）
+      if (e.key === 'Tab') {
+        const buttons = Array.from(dialogRef.current?.querySelectorAll<HTMLElement>('button') ?? []);
+        if (buttons.length === 0) return;
+        const first = buttons[0]!;
+        const last = buttons[buttons.length - 1]!;
+        const active = document.activeElement;
+        if (!dialogRef.current?.contains(active)) {
+          e.preventDefault();
+          first.focus();
+        } else if (!e.shiftKey && active === last) {
+          e.preventDefault();
+          first.focus();
+        } else if (e.shiftKey && active === first) {
+          e.preventDefault();
+          last.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKey, true);
-    return () => window.removeEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('keydown', onKey, true);
+      opener?.focus();
+    };
   }, [onCancel]);
   return (
     <div className="dialog-scrim" role="presentation">
-      <div className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
+      <div ref={dialogRef} className="dialog" role="alertdialog" aria-modal="true" aria-labelledby="dlg-title">
         <p id="dlg-title" className="t-heading">{title}</p>
         <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: '20px' }}>{body}</div>
         <div className="dialog__actions">

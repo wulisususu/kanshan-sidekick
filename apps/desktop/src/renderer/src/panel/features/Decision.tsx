@@ -109,23 +109,31 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     if (view.kind === 'task') seenTasks.add(view.taskId);
   }, [view]);
 
+  // 同步互斥锁：连按 Enter / 双击时 React 状态还没提交，只有 ref 能在同一事件循环里挡住重入。
+  const busyRef = useRef(false);
   const makePlan = async (q: string, o: Origin): Promise<boolean> => {
+    if (busyRef.current) return false;
     touched.current = true;
     const check = checkQuestion(q);
     if (!check.ok) {
       setError(check.reason === 'too-short' ? '先写下你的问题，至少 4 个字' : check.reason === 'too-long' ? `最多 ${TEXT_LIMIT} 字` : '先写下你的问题，至少 4 个字');
       return false;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
-    const r = await bridge.api.plan({ question: check.question, sourceContext: o.sourceContext, sourceRef: o.sourceRef });
-    setBusy(false);
-    if (!r.ok) {
-      setError(errorText(r.error.code, r.error.message));
-      return false;
+    try {
+      const r = await bridge.api.plan({ question: check.question, sourceContext: o.sourceContext, sourceRef: o.sourceRef });
+      if (!r.ok) {
+        setError(errorText(r.error.code, r.error.message));
+        return false;
+      }
+      setView({ kind: 'plan', plan: r.data, angles: r.data.angles.slice(0, 3) });
+      return true;
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
-    setView({ kind: 'plan', plan: r.data, angles: r.data.angles.slice(0, 3) });
-    return true;
   };
 
   // 进入页面：按 task_id 恢复；同一时间只允许一个决策任务
@@ -156,7 +164,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       const o: Origin = { sourceContext: intent.handoff.sourceContext, sourceRef: { questionId: intent.handoff.questionId, url: intent.handoff.url } };
       setQuestion(intent.handoff.question);
       setOrigin(o);
-      // 30 秒看懂：复用 /decision/plan → /decision，先生成计划让用户确认，不自动发起分析
+      // 看懂大家：复用 /decision/plan → /decision，先生成计划让用户确认，不自动发起分析
       void makePlan(intent.handoff.question, o);
       return;
     }
@@ -268,23 +276,29 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   ) : null;
 
   const start = async (plan: DecisionPlan, angles: SearchAngle[]) => {
+    if (busyRef.current) return;
     const clean = angles.map((a) => ({ ...a, query: a.query.trim() })).filter((a) => a.query);
     // 接口规范 API-08 / OpenAPI DecisionRequest：2–3 个角度（少于 2 个服务端会返回 400）。
     if (clean.length < 2) {
       setError('至少保留两个检索角度');
       return;
     }
+    busyRef.current = true;
     setBusy(true);
     setError(null);
-    const r = await bridge.tasks.decide({ question: plan.question, planId: plan.planId, angles: clean, depth: 'compact', sourceContext: origin.sourceContext, sourceRef: origin.sourceRef, parentTaskId: null });
-    setBusy(false);
-    if (!r.ok) {
-      setError(errorText(r.error.code, r.error.message));
-      return;
+    try {
+      const r = await bridge.tasks.decide({ question: plan.question, planId: plan.planId, angles: clean, depth: 'compact', sourceContext: origin.sourceContext, sourceRef: origin.sourceRef, parentTaskId: null });
+      if (!r.ok) {
+        setError(errorText(r.error.code, r.error.message));
+        return;
+      }
+      // 分析已受理：问题“发送”出去了，清掉草稿
+      clearDraft('decision');
+      setView({ kind: 'task', taskId: r.data.taskId });
+    } finally {
+      busyRef.current = false;
+      setBusy(false);
     }
-    // 分析已受理：问题“发送”出去了，清掉草稿
-    clearDraft('decision');
-    setView({ kind: 'task', taskId: r.data.taskId });
   };
 
   if (view.kind === 'task') {
@@ -333,7 +347,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
         onClose={close}
         footer={
           <>
-            <span className="t-meta grow">默认做精简分析，约 20 秒</span>
+            <span className="t-meta grow">先确认检索方向，再生成报告</span>
             <Button variant="primary" disabled={busy} onClick={() => void start(plan, angles)}>
               开始分析
             </Button>

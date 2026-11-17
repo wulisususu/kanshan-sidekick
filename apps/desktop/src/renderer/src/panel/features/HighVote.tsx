@@ -411,7 +411,7 @@ export function HighVote({ navigate, close, toast }: PageProps) {
             <Button variant="play" onClick={goNext}>下一题 →</Button>
           </>
         ) : (
-          <span className="t-meta">先“展开全文”读完，再点“选 A / 选 B”，也可以按键盘 A / B</span>
+          <span className="t-meta">先“展开完整摘录”读完，再点“选 A / 选 B”，也可以按键盘 A / B</span>
         )
       }
     >
@@ -449,10 +449,14 @@ export function HighVote({ navigate, close, toast }: PageProps) {
                 {full && <span className={right ? 'hv-votes hv-votes--right num' : 'hv-votes num'}>{right ? `高赞 · ${count(full.voteUpCount)}` : count(full.voteUpCount)}</span>}
               </div>
               <p className={isOpen ? 'hv-card__text' : `hv-card__text ${r ? 'clamp-2' : 'clamp-3'}`} style={r && !right ? { color: 'var(--ink-2)' } : undefined}>{o.excerpt}</p>
-              {isOpen && !r && <p className="hv-card__note">这是题包里的摘录（最多 280 字）。作答后可以打开知乎原文看完整回答；现在打开会直接看到赞同数。</p>}
+              {!r && (
+                <p className="hv-card__note">
+                  题包摘录（最多 280 字）；作答后再打开知乎原文看完整回答{isOpen ? '' : '，现在打开会直接看到赞同数'}。
+                </p>
+              )}
               <div className="row">
                 <button type="button" className="hv-more" aria-expanded={isOpen} onClick={() => setExpanded((m) => ({ ...m, [o.optionId]: !m[o.optionId] }))}>
-                  {isOpen ? '收起' : '展开全文'}
+                  {isOpen ? '收起摘录' : '展开完整摘录'}
                   <svg width="12" height="12" viewBox="0 0 24 24" aria-hidden="true" style={{ transform: isOpen ? 'rotate(180deg)' : undefined }}>
                     <path d="M6 9l6 6 6-6" stroke="currentColor" strokeWidth="2.2" fill="none" strokeLinecap="round" strokeLinejoin="round" />
                   </svg>

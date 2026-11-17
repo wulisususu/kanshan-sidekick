@@ -215,7 +215,7 @@ export class MockApiClient implements ApiClient {
     return this.ok({ planId: `plan_${++this.seq}`, question, angles: MOCK_ANGLES(question), expiresAt: iso(this.now() + 15 * 60_000) });
   }
 
-  async ask(req: AskRequest): Promise<ApiResult<TaskCreated>> {
+  async ask(req: AskRequest, _idempotencyKey?: string): Promise<ApiResult<TaskCreated>> {
     await this.latency(200);
     if (this.profile.service === 'quota-exhausted') {
       return this.fail(429, { code: 'QUOTA_EXHAUSTED', message: '今天的直答次数用完了', retryable: false });
@@ -224,7 +224,7 @@ export class MockApiClient implements ApiClient {
     return this.ok({ taskId: t.taskId, conversationId: req.conversationId ?? `conv_${this.seq}`, status: 'submitting', kind: 'ask', createdAt: iso(t.createdAt) });
   }
 
-  async decide(req: DecisionRequest): Promise<ApiResult<TaskCreated>> {
+  async decide(req: DecisionRequest, _idempotencyKey?: string): Promise<ApiResult<TaskCreated>> {
     await this.latency(200);
     const t = this.createTask('decision', req.question, this.decisionScript(req.question, req.depth));
     return this.ok({ taskId: t.taskId, status: 'submitting', kind: 'decision', createdAt: iso(t.createdAt) });

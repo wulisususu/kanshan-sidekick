@@ -11,6 +11,25 @@ import type { PetPointer } from '../../shared/ipc';
 // ---------- 假的 Electron ----------
 const cursor = { x: 0, y: 0 };
 const WORK_AREA = { x: 0, y: 0, width: 1920, height: 1040 };
+/** 可变显示器列表：默认单屏，多显示器用例往里加（测完弹出）。 */
+const displays: { id: number; workArea: typeof WORK_AREA }[] = [{ id: 1, workArea: WORK_AREA }];
+/** 与真实 screen.getDisplayMatching 同语义：取矩形中心最近的显示器。 */
+const displayFor = (rect: { x: number; y: number; width: number; height: number }) => {
+  const cx = rect.x + rect.width / 2;
+  const cy = rect.y + rect.height / 2;
+  let best = displays[0]!;
+  let bestDist = Infinity;
+  for (const d of displays) {
+    const wa = d.workArea;
+    const dx = cx < wa.x ? wa.x - cx : cx > wa.x + wa.width ? cx - (wa.x + wa.width) : 0;
+    const dy = cy < wa.y ? wa.y - cy : cy > wa.y + wa.height ? cy - (wa.y + wa.height) : 0;
+    if (dx + dy < bestDist) {
+      bestDist = dx + dy;
+      best = d;
+    }
+  }
+  return best;
+};
 
 class FakeWindow {
   static all: FakeWindow[] = [];
@@ -70,9 +89,9 @@ vi.mock('electron', () => ({
   shell: { openExternal: () => Promise.resolve() },
   screen: {
     getCursorScreenPoint: () => ({ ...cursor }),
-    getDisplayMatching: () => ({ id: 1, workArea: WORK_AREA }),
-    getPrimaryDisplay: () => ({ id: 1, workArea: WORK_AREA }),
-    getAllDisplays: () => [{ id: 1, workArea: WORK_AREA }],
+    getDisplayMatching: (rect: { x: number; y: number; width: number; height: number }) => displayFor(rect),
+    getPrimaryDisplay: () => displays[0]!,
+    getAllDisplays: () => displays,
   },
 }));
 
@@ -280,6 +299,27 @@ describe('空闲判断（首次引导“空闲才弹”）', () => {
     wm.showPet(true);
     expect(wm.isIdle()).toBe(true);
     pet.destroy();
+  });
+});
+
+describe('多显示器拖拽（Windows 回归）', () => {
+  it('拖到第二块屏后落到其工作区、菜单方向按新屏重算、开合菜单仍不动窗口', () => {
+    displays.push({ id: 2, workArea: { x: 1920, y: 0, width: 1680, height: 950 } });
+    try {
+      const { wm, pet } = setup();
+      wm.dragBy(900, 0); // 主屏右下角 → 第二屏左半区
+      wm.dragEnd();
+      const b = pet.getBounds();
+      expect(b.x + b.width / 2).toBeGreaterThan(1920); // 窗口主体已到第二屏
+      expect(wm.layout().side).toBe('right'); // 新屏中央在角色右侧 → 菜单向右展开
+      wm.setExpanded(true);
+      expect(pet.getBounds()).toEqual(b);
+      wm.setExpanded(false);
+      expect(pet.getBounds()).toEqual(b);
+      pet.destroy();
+    } finally {
+      displays.pop();
+    }
   });
 });
 

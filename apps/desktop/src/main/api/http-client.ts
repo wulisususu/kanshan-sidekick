@@ -98,10 +98,11 @@ export class HttpApiClient implements ApiClient {
     return r;
   }
 
-  private async raw<T>(method: string, path: string, body: unknown, auth: boolean, idempotent = false, bearer: string | null = null): Promise<ApiResult<T>> {
+  private async raw<T>(method: string, path: string, body: unknown, auth: boolean, idempotent = false, bearer: string | null = null, idempotencyKey?: string): Promise<ApiResult<T>> {
     const headers: Record<string, string> = { Accept: 'application/json', 'X-Request-Id': randomUUID() };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    if (idempotent) headers['Idempotency-Key'] = randomUUID();
+    // 幂等键：默认每次随机；调用方可传“同一逻辑请求”的键（网络失败后重试复用，服务端去重）
+    if (idempotent) headers['Idempotency-Key'] = idempotencyKey ?? randomUUID();
     if (auth && this.session) headers.Authorization = `Bearer ${this.session.sessionToken}`;
     else if (bearer) headers.Authorization = `Bearer ${bearer}`;
     let res: Response;
@@ -130,17 +131,17 @@ export class HttpApiClient implements ApiClient {
   }
 
   /** 需要授权的请求：401 时重新领取匿名会话并重试一次。 */
-  private async call<T>(method: string, path: string, body?: unknown, idempotent = false): Promise<ApiResult<T>> {
+  private async call<T>(method: string, path: string, body?: unknown, idempotent = false, idempotencyKey?: string): Promise<ApiResult<T>> {
     const s = await this.ensureSession();
     if (!s.ok) return s as ApiResult<T>;
-    const r = await this.raw<T>(method, path, body, true, idempotent);
+    const r = await this.raw<T>(method, path, body, true, idempotent, null, idempotencyKey);
     // 体验码被停用：丢掉当前会话，等用户填写新的体验码；不在这里反复重新领取
     if (!r.ok && r.error.code === 'ACCESS_CODE_REQUIRED') this.session = null;
     if (!r.ok && r.error.code === 'AUTH_REQUIRED') {
       this.session = null;
       const again = await this.ensureSession();
       if (!again.ok) return again as ApiResult<T>;
-      return this.raw<T>(method, path, body, true, idempotent);
+      return this.raw<T>(method, path, body, true, idempotent, null, idempotencyKey);
     }
     return r;
   }
@@ -148,9 +149,9 @@ export class HttpApiClient implements ApiClient {
   usage = () => this.call<UsageData>('GET', '/usage');
   brief = (limit: number) => this.call<BriefData>('GET', `/brief?limit=${Math.min(30, Math.max(1, limit))}`);
   pack = (limit: number) => this.call<GamePack>('GET', `/game/high-vote/pack?limit=${Math.min(50, Math.max(1, limit))}`);
-  ask = (req: AskRequest) => this.call<TaskCreated>('POST', '/ask', req, true);
+  ask = (req: AskRequest, idempotencyKey?: string) => this.call<TaskCreated>('POST', '/ask', req, true, idempotencyKey);
   plan = (req: PlanRequest) => this.call<DecisionPlan>('POST', '/decision/plan', req);
-  decide = (req: DecisionRequest) => this.call<TaskCreated>('POST', '/decision', req, true);
+  decide = (req: DecisionRequest, idempotencyKey?: string) => this.call<TaskCreated>('POST', '/decision', req, true, idempotencyKey);
   deepen = (taskId: string, depth: DecisionDepth) => this.call<TaskCreated>('POST', `/decision/${encodeURIComponent(taskId)}/deepen`, { depth }, true);
   getTask = (taskId: string) => this.call<TaskSnapshot>('GET', `/tasks/${encodeURIComponent(taskId)}`);
   cancel = (taskId: string) => this.call<CancelResult>('POST', `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
