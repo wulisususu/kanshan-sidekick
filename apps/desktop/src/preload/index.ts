@@ -19,6 +19,7 @@ const bridge: DesktopBridge = {
     quit: () => invoke(IPC.appQuit),
     openExternal: (url) => invoke(IPC.appOpenExternal, url),
     probeService: () => invoke(IPC.appProbeService),
+    probeSession: () => invoke(IPC.appProbeSession),
     setMockScenario: (name) => invoke(IPC.appSetMockScenario, name),
     setAccessCode: (code) => invoke(IPC.appSetAccessCode, code),
   },

@@ -292,7 +292,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
                     setError('先填好体验码，再连接真实服务');
                     return;
                   }
-                  void apply({ useRealService: v });
+                  void apply(v ? { useRealService: true, demoMode: false } : { useRealService: false });
                 }}
               />
             )}

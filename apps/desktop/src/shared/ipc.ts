@@ -102,8 +102,16 @@ export interface AppInfo {
 export interface ServiceProbe {
   reachable: boolean;
   latencyMs: number | null;
-  /** 探测失败时的简短原因（网络断开 / 超时等），用于向导展示。 */
+  /** 探测失败时的具体原因（网络断开 / 超时等），供引导展示。 */
   reason: 'network' | 'timeout' | 'server' | null;
+}
+
+/** 真实服务会话领取校验：健康接口可达还不够，必须拿到带体验码的会话。 */
+export interface SessionProbe {
+  ok: boolean;
+  latencyMs: number | null;
+  reason: 'network' | 'timeout' | 'server' | 'access-code' | 'quota' | null;
+  message?: string;
 }
 
 export interface PetLayout {
@@ -174,6 +182,8 @@ export interface DesktopBridge {
     openExternal(url: string): Promise<boolean>;
     /** 探测生效服务地址的可达性（首次使用向导用，不带凭证）。 */
     probeService(): Promise<ServiceProbe>;
+    /** 用当前体验码领取一次会话，确认真实服务可用（不切换当前客户端会话）。 */
+    probeSession(): Promise<SessionProbe>;
     setMockScenario(name: string): Promise<void>;
     /** 填写 / 清除体验码（null = 清除）。体验码只在主进程，渲染进程读不回原文。 */
     setAccessCode(code: string | null): Promise<{ ok: boolean; message?: string }>;
@@ -269,6 +279,7 @@ export const IPC = {
   appQuit: 'app:quit',
   appOpenExternal: 'app:open-external',
   appProbeService: 'app:probe-service',
+  appProbeSession: 'app:probe-session',
   appSetMockScenario: 'app:set-mock-scenario',
   prefsGet: 'prefs:get',
   prefsSet: 'prefs:set',

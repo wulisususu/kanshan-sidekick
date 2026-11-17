@@ -66,6 +66,7 @@ test('A：自动弹出引导 → 演示数据 → 全局提示条 → 运行时�
     const prefs1 = await pet.evaluate(() => window.kanshan.prefs.get());
     expect(prefs1.onboardedAt).not.toBeNull();
     expect(prefs1.useRealService).toBe(false);
+    expect(prefs1.demoMode).toBe(true);
 
     // 打开任一功能页：全局演示提示条可见，点击进入向导
     await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
@@ -76,9 +77,9 @@ test('A：自动弹出引导 → 演示数据 → 全局提示条 → 运行时�
     await strip.click();
     await expect(panel2.getByRole('heading', { name: '欢迎使用看山' })).toBeVisible();
 
-    // 运行时切换：useRealService=true → AppInfo.apiMode 变 http（偏好变化也推到面板，提示条消失）
+    // 运行时切换必须同时关闭 demoMode，否则演示开关会把真实模式压回 mock
     const mode = await pet.evaluate(async () => {
-      const r = await window.kanshan.prefs.set({ useRealService: true });
+      const r = await window.kanshan.prefs.set({ useRealService: true, demoMode: false });
       if (!r.ok) throw new Error(r.message);
       return window.kanshan.app.info();
     });
@@ -114,7 +115,55 @@ test('B：服务不可达时「开始体验」禁用、可重试，演示数据�
     // 演示数据始终可用
     await panel.getByRole('button', { name: '使用演示数据' }).click().catch(() => undefined);
     await expect.poll(() => app.windows().every((p) => !p.url().includes('panel.html') || p.isClosed())).toBe(true);
+    const prefs = await petOf(app).then((p) => p.evaluate(() => window.kanshan.prefs.get()));
+    expect(prefs.useRealService).toBe(false);
+    expect(prefs.demoMode).toBe(true);
   } finally {
     await app.close();
+  }
+});
+
+test('C：健康可达但会话未校验时不显示连接成功；领取会话后才允许开始体验', async () => {
+  const stub = createServer((req, res) => {
+    res.writeHead(200, { 'content-type': 'application/json' });
+    if (req.url?.includes('/api/v1/health')) {
+      res.end('{"data":{"status":"ok","version":"stub","now":"2026-11-17T00:00:00Z"}}');
+      return;
+    }
+    if (req.url?.includes('/api/v1/sessions')) {
+      res.end('{"data":{"sessionToken":"stub-token","expiresAt":"2099-01-01T00:00:00.000Z","features":{"dailyBrief":true,"highVote":true,"quickAsk":true,"decision":true,"oauth":true}}}');
+      return;
+    }
+    if (req.url?.includes('/api/v1/usage')) {
+      res.end('{"data":{"day":"2026-11-17","timeZone":"Asia/Shanghai","resources":[],"degraded":false}}');
+      return;
+    }
+    res.statusCode = 404;
+    res.end('{"error":{"code":"NOT_FOUND","message":"not found","retryable":false}}');
+  });
+  await new Promise<void>((r) => stub.listen(0, '127.0.0.1', r));
+  const port = (stub.address() as AddressInfo).port;
+  const env = launchEnv();
+  env.KANSHAN_API_BASE = `http://127.0.0.1:${port}`;
+  env.KANSHAN_ACCESS_CODE = 'test_access_code_123456';
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
+  try {
+    await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html')), { timeout: 12_000 }).toBe(true);
+    const panel = await panelOf(app);
+    await expect(panel.getByTestId('onboard-看山服务')).toContainText('可达', { timeout: 10_000 });
+    await expect(panel.getByTestId('onboard-会话校验')).toContainText('就绪', { timeout: 10_000 });
+    const start = panel.getByRole('button', { name: '开始体验' });
+    await expect(start).toBeEnabled();
+    await start.click();
+    await expect(panel.getByLabel('输入问题')).toBeVisible({ timeout: 10_000 });
+
+    const prefs = await petOf(app).then((p) => p.evaluate(() => window.kanshan.prefs.get()));
+    expect(prefs.useRealService).toBe(true);
+    expect(prefs.demoMode).toBe(false);
+    expect(prefs.onboardedAt).not.toBeNull();
+    expect((await petOf(app).then((p) => p.evaluate(() => window.kanshan.app.info()))).apiMode).toBe('http');
+  } finally {
+    await app.close();
+    stub.close();
   }
 });

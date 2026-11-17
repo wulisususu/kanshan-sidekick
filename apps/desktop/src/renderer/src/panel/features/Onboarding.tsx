@@ -4,7 +4,7 @@
  * 下次启动不再自动弹出；可从设置随时重新进入。
  */
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ServiceProbe } from '../../../../shared/ipc';
+import type { ServiceProbe, SessionProbe } from '../../../../shared/ipc';
 import { bridge } from '../../lib/bridge';
 import { Button, PanelPage, Tag } from '../../design-system';
 import { usePanel } from '../store';
@@ -21,6 +21,14 @@ const PROBE_FAIL_TEXT: Record<NonNullable<ServiceProbe['reason']>, string> = {
   network: '连不上服务，请检查网络后重试',
   timeout: '服务响应超时，请重试',
   server: '服务暂时不可用（非 2xx），请稍后重试',
+};
+
+const SESSION_FAIL_TEXT: Record<NonNullable<SessionProbe['reason']>, string> = {
+  network: '连不上服务，请检查网络后重试',
+  timeout: '会话领取超时，请重试',
+  server: '服务暂时不可用，请稍后重试',
+  'access-code': '体验码未通过服务校验',
+  quota: '服务额度或频率暂时不可用',
 };
 
 function StatusRow({ label, state, detail, action }: { label: string; state: 'ok' | 'bad' | 'busy' | 'unknown'; detail?: string; action?: React.ReactNode }) {
@@ -45,18 +53,29 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
   const setPrefs = usePanel((s) => s.setPrefs);
   const refreshInfo = usePanel((s) => s.refreshInfo);
   const [probe, setProbe] = useState<ServiceProbe | null>(null);
+  const [session, setSession] = useState<SessionProbe | null>(null);
   const [probing, setProbing] = useState(false);
   const [code, setCode] = useState('');
   const [codeMsg, setCodeMsg] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const alive = useRef(true);
+  const probeSeq = useRef(0);
 
   const runProbe = useCallback(async () => {
+    const seq = ++probeSeq.current;
     setProbing(true);
-    const r = await bridge.app.probeService();
-    if (alive.current) {
-      setProbe(r);
-      setProbing(false);
+    setSession(null);
+    try {
+      const [health, sess] = await Promise.all([bridge.app.probeService(), bridge.app.probeSession()]);
+      if (!alive.current || probeSeq.current !== seq) return;
+      setProbe(health);
+      setSession(sess);
+    } catch {
+      if (!alive.current || probeSeq.current !== seq) return;
+      setProbe({ reachable: false, latencyMs: null, reason: 'network' });
+      setSession({ ok: false, latencyMs: null, reason: 'network' });
+    } finally {
+      if (alive.current && probeSeq.current === seq) setProbing(false);
     }
   }, []);
 
@@ -71,7 +90,21 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
   const forced = info?.serviceForced === true;
   const online = typeof navigator !== 'undefined' ? navigator.onLine : true;
   const serviceOk = probe?.reachable === true;
+  const sessionOk = session?.ok === true;
   const codeReady = info ? info.accessCode !== 'none' : false;
+  const serviceState = probing ? 'busy' : probe === null ? 'unknown' : serviceOk ? 'ok' : 'bad';
+  const serviceDetail = probing ? undefined : probe === null ? undefined : serviceOk ? `可达 · ${probe.latencyMs}ms` : PROBE_FAIL_TEXT[probe.reason ?? 'network'];
+  const sessionState = probing ? 'busy' : session === null ? 'unknown' : sessionOk ? 'ok' : 'bad';
+  const sessionDetail = probing
+    ? undefined
+    : session === null
+      ? undefined
+      : sessionOk
+        ? `已领取会话 · ${session.latencyMs ?? '—'}ms`
+        : session.reason === 'access-code' && !codeReady
+          ? '填写体验码后自动校验'
+          : SESSION_FAIL_TEXT[session.reason ?? 'network'];
+  const retryable = !probing && ((probe !== null && !serviceOk) || (session !== null && !sessionOk));
 
   const saveCode = async () => {
     const v = code.trim();
@@ -86,13 +119,31 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
     setCodeMsg(null);
     setCode('');
     await refreshInfo();
+    await runProbe();
     toast('体验码已保存');
   };
 
-  /** 选择真实服务：切模式 + 标记完成，直接进随手问。 */
+  /** 选择真实服务：点击时再领一次会话，确认此刻真的可用，然后显式关闭演示模式。 */
   const start = async () => {
+    if (!serviceOk || !sessionOk || !codeReady) {
+      toast('还差一步：先通过服务和体验码校验');
+      return;
+    }
     setBusy(true);
-    const msg = await setPrefs({ useRealService: true, onboardedAt: new Date().toISOString() });
+    let checked: SessionProbe;
+    try {
+      checked = await bridge.app.probeSession();
+    } catch {
+      checked = { ok: false, latencyMs: null, reason: 'network' };
+    }
+    if (!checked.ok) {
+      setBusy(false);
+      setSession(checked);
+      toast('会话领取失败，请重试');
+      return;
+    }
+    setSession(checked);
+    const msg = await setPrefs({ useRealService: true, demoMode: false, onboardedAt: new Date().toISOString() });
     setBusy(false);
     if (msg) {
       toast(msg);
@@ -102,10 +153,22 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
     navigate('quick-ask');
   };
 
-  /** 选择演示数据：保持演示模式，只标记完成。 */
+  /** 选择演示数据：显式关闭真实服务意图，并压回演示模式。 */
   const useDemo = async () => {
     setBusy(true);
-    const msg = await setPrefs({ onboardedAt: new Date().toISOString() });
+    const msg = await setPrefs({ useRealService: false, demoMode: true, onboardedAt: new Date().toISOString() });
+    setBusy(false);
+    if (msg) {
+      toast(msg);
+      return;
+    }
+    close();
+  };
+
+  /** 启动器强制真实模式：也显式压掉可能残留的演示开关，只标记完成。 */
+  const finishForced = async () => {
+    setBusy(true);
+    const msg = await setPrefs({ useRealService: true, demoMode: false, onboardedAt: new Date().toISOString() });
     setBusy(false);
     if (msg) {
       toast(msg);
@@ -116,13 +179,22 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
 
   const body = forced ? (
     <>
-      <p className="t-heading" style={{ margin: '8px 0' }}>已连接看山真实服务</p>
+      <p className="t-heading" style={{ margin: '8px 0' }}>启动器已指定真实服务</p>
       <p className="t-meta" style={{ lineHeight: '20px' }}>
-        这个版本由启动器指定连接真实服务（{info?.apiBase ?? ''}），回答与数据都是实时的。
-        {info && info.accessCode !== 'none' ? '体验码已就绪。' : ''}
+        这个版本由启动器指定连接真实服务（{info?.apiBase ?? ''}）。
+        {sessionOk ? '会话已通过校验。' : '当前还没通过会话校验，进入后部分功能可能不可用。'}
       </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+        <StatusRow label="看山服务" state={serviceState} detail={serviceDetail} />
+        <StatusRow label="会话校验" state={sessionState} detail={sessionDetail} />
+        {retryable && (
+          <div>
+            <Button size="sm" onClick={() => void runProbe()}>重试</Button>
+          </div>
+        )}
+      </div>
       <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-        <Button variant="primary" disabled={busy} onClick={() => void useDemo()}>继续</Button>
+        <Button variant="primary" disabled={busy} onClick={() => void finishForced()}>{sessionOk ? '继续' : '仍要继续'}</Button>
       </div>
     </>
   ) : (
@@ -134,12 +206,8 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
         <StatusRow label="网络" state={online ? 'ok' : 'bad'} detail={online ? undefined : '设备没有联网'} />
-        <StatusRow
-          label="看山服务"
-          state={probing ? 'busy' : probe === null ? 'unknown' : serviceOk ? 'ok' : 'bad'}
-          detail={probing ? undefined : probe === null ? undefined : serviceOk ? `可达 · ${probe.latencyMs}ms` : PROBE_FAIL_TEXT[probe.reason ?? 'network']}
-          action={!probing && probe !== null && !serviceOk ? <Button size="sm" onClick={() => void runProbe()}>重试</Button> : undefined}
-        />
+        <StatusRow label="看山服务" state={serviceState} detail={serviceDetail} />
+        <StatusRow label="会话校验" state={sessionState} detail={sessionDetail} />
         <StatusRow
           label="体验码"
           state={codeReady ? 'ok' : 'bad'}
@@ -166,11 +234,16 @@ export function Onboarding({ close, navigate, toast }: PageProps) {
           }
         />
       </div>
+      {retryable && (
+        <div>
+          <Button size="sm" onClick={() => void runProbe()}>重试</Button>
+        </div>
+      )}
       {info && info.accessCode === 'none' && codeMsg === null && (
         <p className="t-meta" style={{ lineHeight: '18px' }}>没有体验码也可以先选「使用演示数据」，之后在设置里再连接。</p>
       )}
       <div style={{ display: 'flex', gap: 8, margin: '14px 0 4px' }}>
-        <Button variant="primary" disabled={busy || !serviceOk || !codeReady} onClick={() => void start()}>开始体验</Button>
+        <Button variant="primary" disabled={busy || probing || !serviceOk || !sessionOk || !codeReady} onClick={() => void start()}>开始体验</Button>
         <Button disabled={busy} onClick={() => void useDemo()}>使用演示数据</Button>
       </div>
     </>

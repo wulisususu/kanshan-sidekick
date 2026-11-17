@@ -4,7 +4,7 @@
  */
 import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMonitor, safeStorage, screen, Tray, Menu } from 'electron';
 import { join } from 'node:path';
-import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult } from '../shared/ipc';
+import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult, type SessionProbe } from '../shared/ipc';
 import { effectiveApiMode, probeService } from './api/service-mode';
 import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
@@ -47,6 +47,7 @@ let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default'
 
 let prefs: PrefsStore;
 let windows: WindowManager;
+let deviceId = '';
 let memory: MemoryStore;
 let drafts: DraftStore;
 let qaHistory: QaHistoryStore;
@@ -105,6 +106,39 @@ function appInfo(): AppInfo {
     selectionCopySupported: false,
     isDev,
   };
+}
+
+/**
+ * 用当前体验码真实领取一次会话，作为“可连接”的校验。
+ * 使用一次性客户端，不污染当前 mock/http 客户端的会话；超时由 AbortSignal 控制。
+ */
+async function probeRealSession(): Promise<SessionProbe> {
+  if (!accessCode) return { ok: false, latencyMs: null, reason: 'access-code', message: '还没有填写体验码' };
+  const started = Date.now();
+  const client = new HttpApiClient({
+    baseUrl: apiBase(),
+    fetch: (input, init) => net.fetch(input, { ...init, signal: AbortSignal.timeout(5000) }),
+    sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
+  });
+  const r = await client.ensureSession();
+  const elapsed = Date.now() - started;
+  if (r.ok) {
+    if (!r.data || typeof r.data.sessionToken !== 'string' || !r.data.sessionToken) {
+      return { ok: false, latencyMs: elapsed, reason: 'server', message: '服务返回的会话不完整' };
+    }
+    return { ok: true, latencyMs: elapsed, reason: null };
+  }
+  const reason: NonNullable<SessionProbe['reason']> =
+    r.error.code === 'ACCESS_CODE_REQUIRED'
+      ? 'access-code'
+      : r.error.code === 'RATE_LIMITED' || r.error.code === 'QUOTA_EXHAUSTED'
+        ? 'quota'
+        : r.error.code === 'NETWORK_ERROR' && elapsed >= 4500
+          ? 'timeout'
+          : r.error.code === 'NETWORK_ERROR'
+            ? 'network'
+            : 'server';
+  return { ok: false, latencyMs: elapsed, reason, message: r.error.message };
 }
 
 // ---------- 快捷键 ----------
@@ -215,6 +249,7 @@ function registerIpc(): void {
   h(IPC.appQuit, () => app.quit());
   h(IPC.appOpenExternal, (_e, url: unknown) => (v.isZhihuUrl(url) ? windows.openExternal(url as string) : false));
   h(IPC.appProbeService, () => probeService(apiBase(), (input, init) => net.fetch(input, init)));
+  h(IPC.appProbeSession, () => probeRealSession());
   h(IPC.appSetAccessCode, (_e, code: unknown) => {
     // 演示模式下也允许保存体验码：首次使用向导里先填码、再选择「开始体验」切换到真实服务。
     if (!accessStore) return { ok: false, message: '存储还没准备好，稍后再试' };
@@ -432,7 +467,7 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') app.setAppUserModelId('cn.kanshan.sidekick');
   const userData = app.getPath('userData');
   prefs = new PrefsStore(userData);
-  const deviceId = loadDeviceId(userData);
+  deviceId = loadDeviceId(userData);
   memory = new MemoryStore(userData, {
     available: cipherAvailable,
     encrypt: (s) => safeStorage.encryptString(s),
