@@ -5,7 +5,7 @@
 import type { AppConfig } from './config.js';
 import type { Contract } from './contract.js';
 import type { Db } from './db.js';
-import type { DecisionEnginePort, QilvNarrationEnginePort, QuickAskEnginePort } from './engines.js';
+import type { DecisionEnginePort, QilvJourneyEventEnginePort, QilvNarrationEnginePort, QuickAskEnginePort } from './engines.js';
 import type { Clock } from './http.js';
 import type { IdempotencyStore } from './idempotency.js';
 import type { MockData, MockProfile } from './mock.js';
@@ -25,6 +25,8 @@ export interface LiveEngines {
   decision?: DecisionEnginePort;
   /** 奇旅景点讲解引擎（需要知乎 + DeepSeek）。未提供时 live 模式下 qilv 功能关闭。 */
   qilvNarration?: QilvNarrationEnginePort;
+  /** 奇旅路上事件引擎（B4）。 */
+  qilvJourneyEvent?: QilvJourneyEventEnginePort;
 }
 
 export interface AppServices {

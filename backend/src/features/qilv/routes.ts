@@ -8,18 +8,30 @@ import { AppError } from '../../core/errors.js';
 import { successMeta } from '../../core/http.js';
 import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
-import type { QilvJourneyPlanData, QilvJourneyPlanRequest, QilvNarrateRequest, QilvTaskCreated } from '../../core/types.js';
-import type { QilvNarrationEnginePort, QilvNarrationInput } from '../../core/engines.js';
+import type { QilvJourneyPlanData, QilvJourneyPlanRequest, QilvJourneyEventRequest, QilvNarrateRequest, QilvTaskCreated } from '../../core/types.js';
+import type { QilvJourneyEventEnginePort, QilvJourneyEventInput, QilvNarrationEnginePort, QilvNarrationInput } from '../../core/engines.js';
 import { scriptEngine } from '../../core/tasks/script-engine.js';
+import { CachedZhihuSearch } from '../../core/zhihu/search.js';
 import { newId } from '../../core/ids.js';
+import { AppError as RouteAppError } from '../../core/errors.js';
 import { sceneOf } from './scenes.js';
 import { JourneyStore } from './journey-store.js';
 import { mockPlan, planJourney } from './journey-plan.js';
+import { THEMES, createQilvJourneyEventEngine } from './journey-event.js';
+import type { QilvEventData } from '../../core/types.js';
 
 export const qilvRoutes: FastifyPluginAsync = async (app) => {
   const journeys = new JourneyStore(app.db, (prefix) => newId(prefix), app.clock.now);
   const model = app.model;
   const quota = app.quota;
+  const liveEventEngine = createQilvJourneyEventEngine({
+    search: new CachedZhihuSearch({ zhihu: app.zhihu, quota, clock: app.clock }),
+    model,
+    quota,
+    clock: app.clock,
+    journeys,
+    newEventId: () => newId('evt'),
+  });
   app.post<{ Body: QilvNarrateRequest }>('/qilv/narrate', { schema: { body: ref('QilvNarrateRequest') } }, async (req, reply) => {
     requireFeature(req, 'qilv');
     const session = sessionOf(req);
@@ -65,6 +77,84 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
         const journeyId = journeys.create(session.ownerKey, partial);
         const data: QilvJourneyPlanData = { ...partial, journeyId };
         return { status: 200, body: { data, meta: successMeta(req, mode, app.clock) } };
+      });
+    },
+  );
+
+  // B4 路上事件：归属 → 旅程未到达 → 主题轮换（同路段去重）→ 建行占主题 → 异步生成
+  app.post<{ Body: QilvJourneyEventRequest }>(
+    '/qilv/journey/event',
+    { schema: { body: ref('QilvJourneyEventRequest') } },
+    async (req, reply) => {
+      requireFeature(req, 'qilv');
+      const session = sessionOf(req);
+      const mode = dataModeOf(req);
+
+      const journey = journeys.get(req.body.journeyId, session.ownerKey);
+      if (!journey) throw new RouteAppError('QILV_JOURNEY_NOT_FOUND');
+      if (journey.status !== 'active') throw new RouteAppError('QILV_JOURNEY_ARRIVED');
+
+      return withIdempotency(req, reply, `qilv.event:${req.body.journeyId}:${req.body.legIndex}`, () => {
+        // 主题轮换：跳过该路段已占用的主题；五类用尽说明这段路的 3–5 个事件都发生过了
+        const used = new Set(journeys.themesUsed(req.body.journeyId, req.body.legIndex));
+        const theme = THEMES.find((t) => !used.has(t.key));
+        if (!theme) throw new RouteAppError('QILV_EVENT_ANSWERED', { message: '这一段路的事件都发生过了，继续前进吧' });
+
+        const eventRowId = newId('evt');
+        if (!journeys.insertGenerating(eventRowId, req.body.journeyId, req.body.legIndex, theme.key)) {
+          // 并发同主题：唯一索引兜底，只成功一个
+          throw new RouteAppError('QILV_EVENT_ANSWERED', { message: '这一段的事件正在发生，稍等它讲完' });
+        }
+
+        // 检索提示按路段取途经城市（leg 0 → 第一站…）：不同路段不同查询，也让空结果缓存不会误伤下一段路
+        const wps = journey.plan.waypoints.map((w) => w.name.replace('［示意］', ''));
+        const regionHint = wps.length > 2 ? wps[Math.min(req.body.legIndex + 1, wps.length - 1)]! : wps.join(' ');
+        const input: QilvJourneyEventInput = {
+          journeyId: req.body.journeyId,
+          legIndex: req.body.legIndex,
+          eventRowId,
+          theme: theme.key,
+          excludeEventIds: req.body.excludeEventIds ?? [],
+          transportRaw: journey.plan.transport.raw,
+          regionHint,
+        };
+
+        let engine: QilvJourneyEventEnginePort;
+        if (mode === 'mock') {
+          // 回放共享脚本；捕获 qilv.event 数据回写事件行（与 live 引擎同一条落库路径）
+          const script = app.mock.qilvScript(req.mockProfile!, 'journeyEvent');
+          engine = {
+            run: async (ctx) => {
+              const holder: { data?: QilvEventData } = {};
+              const emit = (type: unknown, data: unknown) => {
+                if (type === 'qilv.event' && data && typeof data === 'object') holder.data = structuredClone(data) as QilvEventData;
+                ctx.emit(type as never, data as never);
+              };
+              try {
+                await scriptEngine<QilvJourneyEventInput>(script, app.config.mockTimeScale)({ ...ctx, emit } as never);
+                if (holder.data) journeys.markPending(eventRowId, holder.data.narrative, holder.data.options, holder.data.sources);
+                else journeys.removeEvent(eventRowId);
+              } catch (err) {
+                journeys.removeEvent(eventRowId);
+                throw err;
+              }
+            },
+          };
+        } else {
+          engine = liveEventEngine;
+        }
+
+        const snap = app.tasks.create<QilvJourneyEventInput>({
+          kind: 'qilv',
+          ownerKey: session.ownerKey,
+          deviceId: session.quotaKey,
+          dataMode: mode,
+          input,
+          engine: (ctx) => engine.run(ctx),
+        });
+        if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
+        const data: QilvTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'qilv', createdAt: snap.createdAt, journeyId: req.body.journeyId };
+        return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
       });
     },
   );

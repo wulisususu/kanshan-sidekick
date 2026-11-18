@@ -24,6 +24,29 @@ export const qilvMigrations: Migration[] = [
       CREATE INDEX qilv_journeys_owner ON qilv_journeys(owner_key, created_at);
     `,
   },
+  {
+    id: 'qilv-002-journey-events',
+    sql: `
+      CREATE TABLE qilv_journey_events (
+        id TEXT PRIMARY KEY,
+        journey_id TEXT NOT NULL,
+        leg_index INTEGER NOT NULL,
+        theme TEXT NOT NULL,
+        status TEXT NOT NULL,
+        narrative_json TEXT,
+        options_json TEXT,
+        sources_json TEXT,
+        answer_kind TEXT,
+        answer_text TEXT,
+        reply_text TEXT,
+        created_at INTEGER NOT NULL,
+        answered_at INTEGER
+      );
+      -- 同一路段同主题只能有一个未作废事件（B4 补充要求：防止意外重复创建；失败行删除后主题可复用）
+      CREATE UNIQUE INDEX qilv_events_leg_theme ON qilv_journey_events(journey_id, leg_index, theme);
+      CREATE INDEX qilv_events_journey ON qilv_journey_events(journey_id, leg_index);
+    `,
+  },
 ];
 
 export interface JourneyRow {
@@ -37,7 +60,7 @@ export interface JourneyRow {
 
 export class JourneyStore {
   constructor(
-    private readonly db: { prepare(sql: string): { get(...a: unknown[]): unknown; run(...a: unknown[]): unknown } },
+    private readonly db: { prepare(sql: string): { get(...a: unknown[]): unknown; all(...a: unknown[]): unknown; run(...a: unknown[]): unknown } },
     private readonly newId: (prefix: string) => string,
     private readonly now: () => number,
   ) {}
@@ -59,5 +82,45 @@ export class JourneyStore {
     if (!row) return undefined;
     const partial = JSON.parse(row.plan_json) as Omit<QilvJourneyPlanData, 'journeyId'>;
     return { id: row.id, ownerKey: row.owner_key, status: row.status === 'arrived' ? 'arrived' : 'active', plan: { ...partial, journeyId: row.id }, createdAt: row.created_at, updatedAt: row.updated_at };
+  }
+
+  // ---------- 路上事件（B4） ----------
+
+  /** 该路段已占用的主题（所有未删除事件，含 generating/pending/answered/skipped）。 */
+  themesUsed(journeyId: string, legIndex: number): string[] {
+    const rows = this.db.prepare('SELECT theme FROM qilv_journey_events WHERE journey_id = ? AND leg_index = ?').all(journeyId, legIndex) as { theme: string }[];
+    return rows.map((r) => r.theme);
+  }
+
+  /** 占住主题（状态 generating）。同路段同主题已被占用时返回 null（并发唯一约束兜底）。 */
+  insertGenerating(id: string, journeyId: string, legIndex: number, theme: string): string | null {
+    try {
+      this.db.prepare("INSERT INTO qilv_journey_events (id, journey_id, leg_index, theme, status, created_at) VALUES (?, ?, ?, ?, 'generating', ?)").run(id, journeyId, legIndex, theme, this.now());
+      return id;
+    } catch {
+      return null; // UNIQUE 冲突：并发重复创建
+    }
+  }
+
+  markPending(id: string, narrative: unknown, options: unknown, sources: unknown): void {
+    this.db
+      .prepare("UPDATE qilv_journey_events SET status = 'pending', narrative_json = ?, options_json = ?, sources_json = ? WHERE id = ?")
+      .run(JSON.stringify(narrative), JSON.stringify(options), JSON.stringify(sources), id);
+  }
+
+  /** 生成失败：删除行，主题释放可重试。 */
+  removeEvent(id: string): void {
+    this.db.prepare('DELETE FROM qilv_journey_events WHERE id = ?').run(id);
+  }
+
+  /** 已发生事件引用过的来源 url（引擎用于避开重复来源）。 */
+  eventSourceUrls(eventIds: string[]): Set<string> {
+    const urls = new Set<string>();
+    for (const id of eventIds) {
+      const row = this.db.prepare('SELECT sources_json FROM qilv_journey_events WHERE id = ?').get(id) as { sources_json: string | null } | undefined;
+      if (!row?.sources_json) continue;
+      for (const c of JSON.parse(row.sources_json) as { url: string }[]) urls.add(c.url);
+    }
+    return urls;
   }
 }

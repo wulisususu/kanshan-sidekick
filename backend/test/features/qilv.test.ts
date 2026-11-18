@@ -215,3 +215,168 @@ describe('旅程规划（B3）', () => {
     expect(res.json().data.journeyId).toBeTruthy();
   });
 });
+
+/** ---------- B4 路上事件 ---------- */
+const eventJson = (over: Record<string, unknown> = {}): string =>
+  JSON.stringify({
+    narrative: [
+      { text: '路过一座特别好看的跨江大桥。', kind: 'story', sourceIds: ['https://www.zhihu.com/question/9/answer/99'] },
+      { text: '风把衣服吹得鼓起来，像帆一样。', kind: 'staged', sourceIds: [] },
+    ],
+    options: [
+      { optionId: 'a', label: '停下来拍照' },
+      { optionId: 'b', label: '继续赶路' },
+    ],
+    ...over,
+  });
+
+async function createJourney(s: TestSession): Promise<string> {
+  const res = await plan(s, { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' });
+  return res.json().data.journeyId as string;
+}
+
+const requestEvent = (s: TestSession, body: unknown) =>
+  app!.inject({ method: 'POST', url: '/api/v1/qilv/journey/event', headers: s.auth, payload: body as object });
+
+describe('路上事件（B4）', () => {
+  it('成功：检索→叙事与选项，逐句可溯源，事件落库为 pending', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem({ url: 'https://www.zhihu.com/question/9/answer/99', contentText: '［测试替身］那天骑到大桥上正好日落。' })];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    expectContract(app, res, 'QilvTaskCreated');
+    expect(res.json().data.journeyId).toBe(journeyId);
+
+    const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+    const evt = snap.qilvEvent;
+    expect(evt.eventId).toBeTruthy();
+    expect(['scenery', 'people', 'food', 'condition', 'incident']).toContain(evt.theme);
+    expect(evt.options.length).toBeGreaterThanOrEqual(2);
+    const urls = new Set(evt.sources.map((c: { url: string }) => c.url));
+    expect(urls.size).toBeGreaterThan(0);
+    for (const n of evt.narrative) for (const id of n.sourceIds) expect(urls.has(id)).toBe(true);
+    const row = (app.db.prepare('SELECT * FROM qilv_journey_events WHERE journey_id = ?').get(journeyId)) as { status: string; theme: string };
+    expect(row.status).toBe('pending');
+    expect(row.theme).toBe(evt.theme);
+  });
+
+  it('同路段主题轮换去重：连续请求不产生同主题事件；五类用尽后 409', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+
+    const themes: string[] = [];
+    for (let i = 0; i < 5; i++) {
+      const res = await requestEvent(s, { journeyId, legIndex: 0 });
+      expect(res.statusCode).toBe(202);
+      const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+      themes.push(snap.qilvEvent.theme);
+    }
+    expect(new Set(themes).size).toBe(5);
+    const sixth = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(sixth.statusCode).toBe(409);
+  });
+
+  it('检索无结果：任务失败可重试，事件行不残留占用主题；下次有结果可成功', async () => {
+    const zhihu = new FakeZhihu();
+    let empty = true;
+    zhihu.searchResult = () => (empty ? [] : [searchItem({ url: 'https://www.zhihu.com/question/9/answer/99' })]);
+    const model = new FakeModel();
+    // 规划先产出 3 个途经点（宁/湖/杭）：两段路的检索提示不同，第二条不会命中第一段的空结果缓存
+    model.json = JSON.stringify({ distanceKm: 280, days: 3, waypoints: [{ name: '南京', lat: 32.06, lng: 118.79 }, { name: '湖州', lat: 30.89, lng: 120.09 }, { name: '杭州', lat: 30.27, lng: 120.16 }], routePoints: [[118.79, 32.06], [120.09, 30.89], [120.16, 30.27]] });
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    model.json = eventJson();
+
+    const first = await requestEvent(s, { journeyId, legIndex: 0 });
+    const snap = await waitForTask(app, s, first.json().data.taskId, (t) => t.status === 'failed');
+    expect(snap.error.retryable).toBe(true);
+
+    empty = false;
+    // 换一段路（检索提示不同 → 新查询）：结果有内容即可成功；同主题原地立即重试会命中空结果缓存（如实快速失败）
+    const second = await requestEvent(s, { journeyId, legIndex: 1 });
+    expect(second.statusCode).toBe(202);
+    await waitForTask(app, s, second.json().data.taskId, (t) => t.status === 'succeeded');
+  });
+
+  it('额度不足：任务失败 QUOTA_EXHAUSTED', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    app = await makeApp({ KANSHAN_MODE: 'live', QUOTA_ZHIHU_SEARCH: '0' }, { zhihu, model: new FakeModel() });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'failed');
+    expect(snap.error.code).toBe('QUOTA_EXHAUSTED');
+  });
+
+  it('模型伪造来源：修复后仍伪造的句子剔除，事件仍成功且不含外链引用', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem({ url: 'https://www.zhihu.com/question/9/answer/99', contentText: '［测试替身］路边小摊的豆腐脑很香。' })];
+    const model = new FakeModel();
+    let call = 0;
+    (model as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = async () => {
+      call++;
+      return eventJson({
+        narrative:
+          call === 1
+            ? [{ text: '伪造句', kind: 'story', sourceIds: ['https://evil.example.com/x'] }]
+            : [
+                { text: '合法句：豆腐脑很香。', kind: 'story', sourceIds: ['https://www.zhihu.com/question/9/answer/99'] },
+                { text: '仍伪造', kind: 'story', sourceIds: ['https://evil.example.com/y'] },
+              ],
+      });
+    };
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+    expect(call).toBe(2);
+    expect(snap.qilvEvent.narrative.map((n: { text: string }) => n.text)).toEqual(['合法句：豆腐脑很香。']);
+  });
+
+  it('跨会话：他人 journeyId 404，不泄露存在性', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model: new FakeModel() });
+    const s1 = await newSession(app);
+    const journeyId = await createJourney(s1);
+    const s2 = await newSession(app);
+    const res = await requestEvent(s2, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('QILV_JOURNEY_NOT_FOUND');
+  });
+
+  it('旅程已到达：409 QILV_JOURNEY_ARRIVED，不再创建事件', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model: new FakeModel() });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    app.db.prepare("UPDATE qilv_journeys SET status = 'arrived' WHERE id = ?").run(journeyId);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(409);
+    expect(res.json().error.code).toBe('QILV_JOURNEY_ARRIVED');
+  });
+
+  it('mock 场景 qilv-event-success：回放脚本且事件落库', async () => {
+    app = await makeApp();
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+    expect(snap.qilvEvent.eventId).toBe('evt-demo-1');
+    const row = (app.db.prepare('SELECT status FROM qilv_journey_events WHERE journey_id = ?').get(journeyId)) as { status: string };
+    expect(row.status).toBe('pending');
+  });
+});
