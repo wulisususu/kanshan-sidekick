@@ -70,37 +70,94 @@
 
 | 文件路径 | 规格 | 用途 | 缺失时前端行为 |
 | --- | --- | --- | --- |
-| `web/public/pet/walk.gif` | 透明底，侧向行走循环 | 刘看山沿路线行进（P1 精细动画） | 回退到现有 `wander.gif`；再缺失则用 CSS 平移静态图 |
-| `web/public/pet/{idle,greet,wander}.gif` | 现有官方动作 | 舞台与沙盘待机 | 回退到中性占位图（现有机制） |
+| `web/public/pet/walk.gif` | 透明底，侧向行走循环 | 刘看山沿路线行进（P1 精细动画） | 回退到现有 `wander.gif`；再缺失则用**可见的中性占位角色**（见下方 D7） |
+| `web/public/pet/{idle,greet,wander}.gif` | 现有官方动作 | 舞台与沙盘待机 | 回退到**可见的中性占位角色**（见下方 D7） |
 | 过场视频 | 复用 `transitions/` 现有 12 段 | 城市转场 | 已有 `videoFailed` 淡入降级 |
 
 **约定**：动画 AI 不改 `transitions/src/*`（由其自身流程维护），前端只负责播放控制、状态同步与降级。
 
-#### 给后端 AI 的数据契约
+#### D7：pet 素材缺失时的中性占位纪律（硬约束）
 
-前端在 `web/src/api/types.ts` 按 V1.3 §5 预定义类型，**明确标注「后端未实现」**。联调前前端只用 Mock。需后端确认的最小字段集：
+知乎刘看山是受版权保护的 IP 素材，不入库。但**缺素材不等于缺角色**：
+
+- 沙盘、路线、景点舞台三处，在 `pet/*.gif` 全部缺失时**必须渲染可见的中性角色占位**，不得只剩一个脚下阴影或空白。
+- 占位由前端用 CSS 绘制（纯色/渐变的简化旅行者剪影 + 行囊），**不得模仿刘看山的造型、配色或五官**。
+- 占位必须带 `data-pet-placeholder="true"` 与可见徽标文案（如「临时占位」），在界面上与正式素材明确区分；正式 GIF 到位后自动让位，无需改代码。
+- 该降级要有测试覆盖：断言素材缺失时占位元素存在且可见面积 > 0。
+
+#### 给后端 AI 的数据契约 —— 以 `contracts/openapi.yaml` 为准（已落地）
+
+> **R2 更新**：后端 B1–B6 已完成。本节原「建议契约」已作废，下列字段来自
+> `ai/qilv/backend` 分支 `contracts/openapi.yaml`，契约基准提交 `9592496`。
+> 前端**不得再自造字段名**；以下为实际 schema。
+
+**端点**（全部 `/api/v1/qilv/…`）：
+
+| 方法 | 路径 | 请求 | 响应 |
+| --- | --- | --- | --- |
+| POST | `/qilv/narrate` | `{sceneId}` | `202` `QilvTaskCreated` |
+| POST | `/qilv/journey/plan` | `{origin, destination, waypoints?, transport}` | `200` `QilvJourneyPlanData`（同步） |
+| POST | `/qilv/journey/event` | `{journeyId, legIndex, excludeEventIds?}` | `202` `QilvTaskCreated` |
+| POST | `/qilv/journey/reply` | `{journeyId, eventId, choiceId?, text?}` | `200` `QilvReplyData` |
+| POST | `/qilv/journey/arrive` | `{journeyId}` | `200` `QilvJourneyArriveData` |
 
 ```ts
-// POST /qilv/journey/plan  入: {from, to, mode(自由文本)}  出:
-type JourneyPlan = {
-  journeyId: string;
-  waypoints: {cityId: string; name: string}[];   // 途经点（城市 id，与前端 sandbox.json 对齐）
-  segments: {fromCityId: string; toCityId: string}[];
-  estimate: {distanceKm: number; days: number} | null;  // 无真实服务时必须为 null，前端据此只显示「示意路线」
-  disclaimer: string;                              // 如「里程为估算，非导航」
+// 均为 {data, meta} 信封；以下只写 data 部分
+type QilvTaskCreated = {
+  taskId: string;
+  status: 'submitting';      // const
+  kind: 'qilv';              // const
+  createdAt: string;         // date-time
+  journeyId: string | null;  // 讲解任务为 null
 };
-// POST /qilv/journey/event 入: {journeyId, segmentIndex, happened[]} 出:
-type JourneyEvent = {
+
+type QilvJourneyPlanData = {
+  journeyId: string;
+  distanceKm: number | null;   // 无可信估算时为 null → 前端不展示任何里程
+  daysApprox: number | null;   // 同上 → 不展示天数
+  waypoints: {name: string; lat: number; lng: number}[];
+  transport: {raw: string; category: 'ride'|'drive'|'rail'|'bus'|'walk'|'fly'|'other'};
+  routeForDisplay: {points: [number, number][]};  // [经度, 纬度]，≥2 点，仅用于画线
+  capturedAt: string;
+  disclaimer: string;
+};
+
+type QilvReplyData = {reply: string; nextLegIndex: number; finished: boolean};
+type QilvJourneyArriveData = {arrivedAt: string; answeredCount: number; skippedCount: number};
+```
+
+**SSE**：`GET /api/v1/tasks/{taskId}/events`，事件类型 `qilv.line` / `qilv.sources` / `qilv.event`
+（与既有 `task.status` / `search.progress` / `task.done` 同流）。
+
+```ts
+type QilvLineKind = 'fact' | 'story' | 'link' | 'staged';  // staged = 情境演绎，无来源，必须明示
+type QilvNarrativeItem = {text: string; kind: QilvLineKind; sourceIds: string[]};
+
+type QilvLineEvent = {index: number; text: string; kind: QilvLineKind; sourceIds: string[]};
+type QilvSourcesEvent = {sources: SourceCard[]};           // 覆盖式推送完整列表
+type QilvEventOccurredEvent = {
   eventId: string;
-  kind: 'scenery' | 'people' | 'food' | 'status' | 'incident';
-  text: string;
-  simulated: boolean;        // true 时前端显示「旅途模拟」标识
-  options: {id: string; label: string}[];          // 可为空 → 前端改为自由文字输入
-  sources: string[];
+  theme: 'scenery' | 'people' | 'food' | 'condition' | 'incident';
+  narrative: QilvNarrativeItem[];                          // 1–3 句，逐句溯源
+  options: {optionId: string; label: string}[];            // 2–3 个
+  sources: SourceCard[];
+};
+type SourceCard = {
+  title: string; url: string;
+  authorName: string | null; voteUpCount: number | null;
+  excerpt: string | null; capturedAt: string | null;
 };
 ```
 
-**纪律**：上述为**建议契约，非已实现接口**。前端不得把它当成已上线；后端落地后以 `contracts/openapi.yaml` 为准，前端只替换 `httpTransport.ts`。
+**传输硬约束**：SSE 需要 `Authorization: Bearer` 与断线续传的 `Last-Event-ID` 请求头，
+原生 `EventSource` **无法附加任意 header**，因此必须用 `fetch` + `ReadableStream`
+手工解析 `text/event-stream`。心跳为注释帧 `: keep-alive`，不是业务事件；
+游标过期返回 `409 EVENT_CURSOR_EXPIRED`，前端改查任务快照。
+
+**真实性纪律（与后端 9592496 对齐）**：
+- `distanceKm` / `daysApprox` 为 `null` 时，界面**不得渲染任何数字**，只显示「示意路线」。
+- `kind: 'staged'` 的句子必须在界面上明示为「情境演绎」，且不展示来源角标。
+- 到达后创建事件返回 `409 QILV_JOURNEY_ARRIVED`，前端据此锁定事件入口而非重试。
 
 ---
 
@@ -381,9 +438,9 @@ type JourneyEvent = {
       {
         "id": "hangzhou", "name": "杭州", "x": 0.52, "y": 0.58,
         "landmark": "/sandbox/city-hangzhou.png", "placeholderMotif": "ripple",
-        "status": "open", "tagline": "一湖春水，断桥残雪",
+        "status": "preview", "tagline": "一湖春水，断桥残雪",
         "intro": "西湖边走一走，四季都不一样。",
-        "chapters": ["HZ-XH"]
+        "chapters": []
       },
       {
         "id": "shanghai", "name": "上海", "x": 0.60, "y": 0.50,
@@ -395,6 +452,17 @@ type JourneyEvent = {
     ]
   }
   ```
+
+> **R2 城市状态三态**（新增，纠正 F3 阶段的越界风险）：
+> - `open`：可悬停、可进入舞台。F3 阶段只有**南京**是 `open`（`NJ-HS` / `NJ-QH` 已存在）。
+> - `preview`：**可看不可玩**。展示地标、悬停放大发光、城市名/tagline/简介齐全，
+>   但点击与 Enter/Space **不进入舞台**，改为提示「章节制作中」。
+>   F3 阶段**杭州**为此态——`HZ-XH` 舞台尚未创建，进入会撞上不存在的场景。
+>   **F4 完成杭州章节后，由 F4 将其改回 `open` 并补 `chapters: ["HZ-XH"]`。**
+> - `coming-soon`：灰显，连地标细节都不强调。**上海保持此态不变**。
+>
+> 纪律：`preview` 与 `coming-soon` 的 `ENTER_CITY` 必须被 reducer 拒绝，
+> 且必须有测试断言「点杭州不会把 sceneId 切到不存在的场景」。
 - 文件路径：`apps/qilv-demo/web/public/sandbox/README.md`（新建）
 - 要做的：把 §0.4 的图片 AI 素材契约表写进去（尺寸、透明度、命名、禁止烧录文字 / 界线），供图片 AI 直接按表交付覆盖同名文件。
 - 验证：`npm test sandbox` 在下一任务中消费该配置
@@ -411,6 +479,10 @@ type JourneyEvent = {
   6. **键盘可达**：Tab 聚焦到南京热点后按 Enter / Space 触发 `onEnterCity`；方向键在开放城市间移动焦点
   7. 底图 `onError` 时渲染 CSS 占位画卷，**热点仍可点击**
   8. 地标图 `onError` 时按 `placeholderMotif` 渲染 CSS 占位徽记
+  9. **杭州 `preview` 态可看不可玩**：地标、城市名、tagline、简介均渲染且悬停有放大反馈，
+     但点击与 Enter **都不触发** `onEnterCity`，改为显示「章节制作中」
+  10. **中性角色占位**：`pet/*.gif` 全部缺失（`onError`）时，沙盘仍渲染
+     `[data-pet-placeholder="true"]` 的可见占位角色，不得只剩阴影
 - 验证：`npm test Sandbox` → **红（组件不存在）**
 
 ### 任务 F3-3（约 1.5h）GREEN — 实现 Sandbox 组件
@@ -522,6 +594,11 @@ type JourneyEvent = {
 ## F4（3h）杭州精品章节
 
 > 素材不在仓库，本阶段交付**数据结构 + 降级路径**，素材到位后零代码改动生效。
+>
+> **R2 新增职责**：F3 把杭州设为 `preview`（可看不可玩）。本阶段创建 `HZ-XH` 章节后，
+> **必须由本阶段**把 `sandbox.json` 中杭州的 `status` 改回 `"open"` 并补 `chapters: ["HZ-XH"]`，
+> 同时把 F3 中「点杭州不进舞台」的测试改为「点杭州进入 HZ-XH」。
+> 上海保持 `coming-soon` 不变。
 
 ### 任务 F4-1：RED — 杭州章节结构测试
 
@@ -565,60 +642,105 @@ type JourneyEvent = {
 
 ## F5（3–4h）后端 API 客户端
 
-> 按 **D1**：依据 V1.3 §5 接口表自定义前端类型，传输层可切换，默认 Mock。契约落地后只替换传输层。
+> **R2 重写**。后端 B1–B6 已完成，契约以 `ai/qilv/backend` 分支 `contracts/openapi.yaml`
+> （基准 `9592496`）为准。**不再自定义前端侧临时字段**；类型按真实 schema 落。
+> 传输层仍可切换（Mock / HTTP），但字段名与事件名必须与契约一致。
 
-### 任务 F5-1：定义前端侧契约类型
+### 任务 F5-1：按真实契约定义类型
 
 - 文件路径：`apps/qilv-demo/web/src/api/types.ts`（新建）
-- 要做的：按 V1.3 §5 五个接口定义入参 / 出参类型，并补任务 + SSE 模型（沿用仓库既有「任务 + SSE + 快照」范式）：
+- 要做的：照抄 `contracts/openapi.yaml` 的 Qilv* schema，不改名、不增删字段：
   ```ts
-  // 依据：docs/看山奇旅_V1.3_需求草案_游戏化旅程.md §5
-  // 注意：后端 qilv 契约尚未落地，本文件是前端侧预定义；契约发布后以 contracts/openapi.yaml 为准。
-  export type NarrateLineType = 'fact' | 'experience' | 'interlude';
-  export type QilvSource = {id: string; title: string; author: string | null; url: string; publishedAt: string | null; quote: string};
-  export type NarrateLine = {id: string; text: string; type: NarrateLineType; sources: string[]};
-  export type TaskStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
-  export type QilvEvent =
-    | {type: 'narrate.line'; data: NarrateLine}
-    | {type: 'narrate.source'; data: QilvSource}
-    | {type: 'journey.event'; data: JourneyEvent}
-    | {type: 'task.progress'; data: {percent: number}}
-    | {type: 'task.done'; data: {status: TaskStatus}}
-    | {type: 'task.error'; data: {code: string; retryable: boolean}};
+  // 依据：ai/qilv/backend@9592496 contracts/openapi.yaml
+  export type QilvLineKind = 'fact' | 'story' | 'link' | 'staged';
+  export type QilvEventTheme = 'scenery' | 'people' | 'food' | 'condition' | 'incident';
+  export type TransportCategory = 'ride' | 'drive' | 'rail' | 'bus' | 'walk' | 'fly' | 'other';
+
+  export type SourceCard = {
+    title: string; url: string;
+    authorName: string | null; voteUpCount: number | null;
+    excerpt: string | null; capturedAt: string | null;
+  };
+  export type QilvNarrativeItem = {text: string; kind: QilvLineKind; sourceIds: string[]};
+
+  export type QilvTaskCreated = {
+    taskId: string; status: 'submitting'; kind: 'qilv';
+    createdAt: string; journeyId: string | null;
+  };
+  export type QilvJourneyPlanData = {
+    journeyId: string;
+    distanceKm: number | null;   // null → 界面不得显示任何里程
+    daysApprox: number | null;   // null → 不显示天数
+    waypoints: {name: string; lat: number; lng: number}[];
+    transport: {raw: string; category: TransportCategory};
+    routeForDisplay: {points: [number, number][]};   // [经度, 纬度]
+    capturedAt: string; disclaimer: string;
+  };
+  export type QilvReplyData = {reply: string; nextLegIndex: number; finished: boolean};
+  export type QilvJourneyArriveData = {arrivedAt: string; answeredCount: number; skippedCount: number};
+
+  // SSE 事件（与 task.status / search.progress / task.done 同流）
+  export type QilvStreamEvent =
+    | {type: 'qilv.line'; data: {index: number; text: string; kind: QilvLineKind; sourceIds: string[]}}
+    | {type: 'qilv.sources'; data: {sources: SourceCard[]}}
+    | {type: 'qilv.event'; data: {
+        eventId: string; theme: QilvEventTheme;
+        narrative: QilvNarrativeItem[];
+        options: {optionId: string; label: string}[];
+        sources: SourceCard[];
+      }}
+    | {type: 'task.status'; data: {status: string}}
+    | {type: 'task.done'; data: {status: string}};
   ```
-- 验证：`npm run typecheck` 通过
+- 验证：`npm run typecheck` 通过；字段名与 `openapi.yaml` 逐项比对无差异
 
 ### 任务 F5-2：RED — 六个验收场景的测试
 
 - 文件路径：`apps/qilv-demo/web/src/api/QilvApiClient.test.ts`（新建）
-- 针对还不存在的 `QilvApiClient` 写六组测试（任务单要求逐项覆盖）：
-  1. **成功**：创建任务 → 订阅 SSE → 收到 `narrate.line` ×N + `task.done` → `onLines` 拿到全部台词，来源卡正确映射
-  2. **空结果**：`task.done` 但零 line → 回调收到空数组且**不报错**（如实成功）
-  3. **401**：创建任务返回 401 → 抛可识别错误 `code='UNAUTHORIZED'`，不重试
-  4. **额度不足**：返回 `QUOTA_EXHAUSTED` → 暴露 `retryable=false`，调用方可切离线降级
-  5. **断网重连**：SSE 中途 error → 按 `Last-Event-ID` 重连一次并续收后续事件（不重复已收事件）
-  6. **游标过期**：重连返回 409 `EVENT_CURSOR_EXPIRED` → 自动改为拉快照 `GET /tasks/{id}`，补齐结果
+- 针对还不存在的 `QilvApiClient` 写六组测试（请求体与事件名均用契约真名）：
+  1. **成功**：`POST /api/v1/qilv/narrate {sceneId}` → `202 QilvTaskCreated` → SSE 收 `qilv.line` ×N + `qilv.sources` + `task.done` → 台词按 `index` 有序，`sourceIds` 能在 `sources` 中解析
+  2. **空结果**：`task.done` 但零 `qilv.line` → 回调收到空数组且**不报错**
+  3. **401**：创建任务返回 401 → 抛 `code='UNAUTHORIZED'`，不重试
+  4. **额度不足**：`429` / `QUOTA_EXHAUSTED` → 暴露 `retryable=false`，调用方可切离线降级
+  5. **断网重连**：SSE 中途断开 → 带 `Last-Event-ID` 重连并续收，不重复已收事件
+  6. **游标过期**：重连返回 `409 EVENT_CURSOR_EXPIRED` → 自动改拉快照 `GET /api/v1/tasks/{taskId}`
+- 另补两条契约专属守卫：
+  7. `distanceKm` / `daysApprox` 为 `null` 时，客户端暴露 `showEstimate === false`（D6）
+  8. 到达后创建事件返回 `409 QILV_JOURNEY_ARRIVED` → 暴露 `journeyArrived=true`，**不重试**
 - 验证：`npm test QilvApiClient` → **红**
 
-### 任务 F5-3：GREEN — 实现客户端与 Mock 传输层
+### 任务 F5-3：GREEN — 实现客户端与两套传输层
 
 - 文件路径：`apps/qilv-demo/web/src/api/transport.ts`（新建）：`QilvTransport` 接口（`post` / `get` / `openStream`）
-- 文件路径：`apps/qilv-demo/web/src/api/mockTransport.ts`（新建）：可编程 Mock，支持注入上述六种剧本
+- 文件路径：`apps/qilv-demo/web/src/api/mockTransport.ts`（新建）：可编程 Mock，支持注入上述八种剧本
 - 文件路径：`apps/qilv-demo/web/src/api/QilvApiClient.ts`（新建）：`createTask` / `subscribe` / `snapshot` / `cancel`；重连与游标过期策略内聚在此
-- 文件路径：`apps/qilv-demo/web/src/api/httpTransport.ts`（新建）：真实 `fetch` + `EventSource` 实现（契约落地后即可用，默认不启用）
-- 验证：`npm test QilvApiClient` → **六组全绿**
+- 文件路径：`apps/qilv-demo/web/src/api/sseParser.ts`（新建）：手工解析 `text/event-stream`
+  —— 逐帧切 `\n\n`，取 `id:` / `event:` / `data:`，忽略注释心跳帧 `: keep-alive`
+- 文件路径：`apps/qilv-demo/web/src/api/httpTransport.ts`（新建）：真实实现。
+  **SSE 必须用 `fetch` + `ReadableStream`，不得使用原生 `EventSource`**——
+  契约要求 `Authorization: Bearer` 与 `Last-Event-ID` 请求头，`EventSource` 无法附加任意 header。
+  ```ts
+  const res = await fetch(`${base}/api/v1/tasks/${taskId}/events`, {
+    headers: {Authorization: `Bearer ${token}`, Accept: 'text/event-stream',
+              ...(lastEventId ? {'Last-Event-ID': lastEventId} : {})},
+    signal,
+  });
+  const reader = res.body!.getReader();   // 手工解析，心跳帧丢弃
+  ```
+- 验证：`npm test QilvApiClient` → **八组全绿**
 
 ### 任务 F5-4：离线降级与显式标识
 
 - 文件路径：`apps/qilv-demo/web/src/api/offlineFallback.ts`（新建）
-- 要做的：把现有 `content.json` + `audio.json` 包装成与 API 同形的数据源；启用时在界面显式标注「离线演示脚本（人工核对来源）」。
+- 要做的：把现有 `content.json` + `audio.json` 包装成与契约同形的数据源；启用时在界面显式标注「离线演示脚本（人工核对来源）」。
 - 文件路径：`apps/qilv-demo/web/src/App.tsx`
 - 要做的：数据源优先级 = API 可用 → API；401 / 额度不足 / 断网 → 离线脚本 + 显式标识。**原静态脚本与配音路径完全保留**。
+- 另：`kind: 'staged'` 的句子界面须标「情境演绎」且不显示来源角标。
 - 验证：
   1. `npm test` 全绿
   2. `npm run build` 通过
   3. `node _e2e/walk.mjs`、`walk-qh.mjs` 在离线降级下仍跑完（证明没破坏原路径）
-- 提交：`feat(qilv)：QilvApiClient（任务 + SSE + 快照恢复 + 取消）与离线降级`
+- 提交：`feat(qilv)：QilvApiClient（契约对齐 + fetch SSE + 快照恢复）与离线降级`
 
 ---
 
@@ -631,21 +753,21 @@ type JourneyEvent = {
 - 文件路径：`apps/qilv-demo/web/src/journey/machine.test.ts`（新建）
 - 测试：
   1. 选起点南京 + 终点杭州 + 交通方式自由文本「骑行」→ 状态 `planning`
-  2. 收到 plan → `onRoad`，`segments` 非空；`estimate: null` 时状态里 `showEstimate === false`（D6 守卫）
-  3. 事件推进：收到 event → 用户选项回应 **或** 自由文字回应 → 事件入 `completed`，继续下一事件
+  2. 收到 plan → `onRoad`，`waypoints` 非空；`distanceKm` 与 `daysApprox` 为 `null` 时 `showEstimate === false`（D6 守卫）
+  3. 事件推进：收到 event → 选项回应（`choiceId`）**或** 自由文字回应（`text`）→ 事件入 `completed`，`nextLegIndex` 前进
   4. **返回不丢已完成事件**：`BACK_TO_SANDBOX` 再 `RESUME` 后 `completed` 数组不变
   5. **重复点击不重复创建任务**：`PLAN` 在 `planning` 中再次触发 → 忽略（幂等守卫）
-  6. 「快进到达」→ 跳过剩余事件直接 `arrived`
-  7. 事件 `simulated: true` 时状态暴露 `needsSimulatedBadge`（界面须标「旅途模拟」）
+  6. 「快进到达」→ 跳过剩余事件直接 `arrived`；到达后再创建事件须被拒（对应后端 `409 QILV_JOURNEY_ARRIVED`）
+  7. `narrative` 中 `kind === 'staged'` 的句子暴露 `needsStagedBadge`（界面须标「情境演绎」且不显示来源角标）
 - 验证：`npm test journey` → **红**
 
 ### 任务 F6-2（约 1.5h）GREEN — 实现旅程状态机与事件卡
 
 - 文件路径：`apps/qilv-demo/web/src/journey/machine.ts`（新建）：纯 reducer，含幂等守卫
 - 文件路径：`apps/qilv-demo/web/src/journey/EventCard.tsx`（新建）：
-  - 事件讲述 + 来源卡（复用 F5 的来源映射）
-  - 2–3 选项按钮 **或** 自由文字输入（`options` 为空时自动切换）
-  - `simulated` 为 true 时显示「旅途模拟」角标
+  - 事件讲述（逐句 `QilvNarrativeItem`）+ 来源卡（复用 F5 的 `sourceIds` → `SourceCard` 映射）
+  - 2–3 选项按钮（`optionId`）**或** 自由文字输入（`options` 为空时自动切换，提交 `text`）
+  - `kind === 'staged'` 的句子显示「情境演绎」角标，且**不显示来源角标**
   - 「快进到达」按钮
 - 文件路径：`apps/qilv-demo/web/src/journey/JourneyPanel.tsx`（新建）：
   - 交通方式自由输入（文字；语音按 V1.3 §7 问题 4 不进比赛版）
@@ -740,13 +862,14 @@ type JourneyEvent = {
 
 | # | 风险 | 影响阶段 | 处置 |
 | --- | --- | --- | --- |
-| R1 | qilv 后端契约未落地 | F5、F6 | 已按 D1 用前端侧类型 + Mock 隔离；契约发布后只替换 `httpTransport.ts`。**不得把 §0.4 建议契约当成已实现** |
+| R1 | ~~qilv 后端契约未落地~~ | ~~F5、F6~~ | **已消解（R2 修订）**：后端 B1–B6 完成，契约见 `ai/qilv/backend@9592496` 的 `contracts/openapi.yaml`。F5 按真实 schema 落类型，SSE 用 fetch 流式读取（需 Bearer + Last-Event-ID，`EventSource` 不可用） |
 | R2 | ~~中国地图底图合规~~ | ~~F3~~ | **R1 已消解**：改为艺术化沙盘，不绘界线、不冒充行政区地图，无需审图号 |
 | R3 | 杭州背景图与过场视频未交付 | F4 | 已按 D3 做降级路径；演示时需说明「示意图」 |
 | R4 | 跨目录只读导入 `transitions/src/stages.json` 可能受 tsconfig 限制 | F4 | 备选方案已写明（vite alias），仍为只读 |
 | R5 | 比赛演示稳定性（V1.3 §4.4） | F5、F6 | 固定演示路线 + Mock 优先；现场检索作为加分项 |
-| **R6** | **`web/public/pet/*.gif` 与 `transitions/*.mp4` 均不在仓库** | F2、F3B、F4 | 降级路径升为 P0 主路径；三级降级（F3B-4）保证无素材可跑 |
+| **R6** | **`web/public/pet/*.gif` 与 `transitions/*.mp4` 均不在仓库** | F2、F3B、F4 | 降级路径升为 P0 主路径；三级降级（F3B-4）保证无素材可跑。**末级必须是可见的中性占位角色（D7），不得只剩阴影** |
 | **R7** | **沙盘素材未交付** | F3、F3B | CSS 占位画卷 + 占位徽记；图片 AI 按 §0.4 覆盖同名文件即生效 |
+| **R8** | **杭州章节 `HZ-XH` 在 F3 阶段尚不存在** | F3、F4 | F3 将杭州设为 `preview`（可看不可玩），reducer 拒绝其 `ENTER_CITY`；F4 建好章节后改回 `open` |
 
 ## 依赖与冲突自检（R1 修订后）
 
