@@ -129,3 +129,89 @@ describe('景点讲解（B2）', () => {
     expect(JSON.stringify(snap)).toContain('［示意］');
   });
 });
+
+/** ---------- B3 旅程规划 ---------- */
+const plan = (s: TestSession, body: unknown) =>
+  app!.inject({ method: 'POST', url: '/api/v1/qilv/journey/plan', headers: s.auth, payload: body as object });
+
+const planJson = (over: Record<string, unknown> = {}): string =>
+  JSON.stringify({ distanceKm: 280, days: 3, waypoints: [{ name: '南京', lat: 32.06, lng: 118.79 }, { name: '湖州', lat: 30.89, lng: 120.09 }, { name: '杭州', lat: 30.27, lng: 120.16 }], routePoints: [[118.79, 32.06], [120.09, 30.89], [120.16, 30.27]], ...over });
+
+describe('旅程规划（B3）', () => {
+  it('正常：模型给出估算，途经点与展示路线完整，交通方式保留原文并归类', async () => {
+    const model = new FakeModel();
+    model.json = planJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model });
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' });
+    expect(res.statusCode).toBe(200);
+    expectContract(app, res, 'QilvJourneyPlanData');
+    const d = res.json().data;
+    expect(d.journeyId).toBeTruthy();
+    expect(d.transport).toEqual({ raw: '骑行', category: 'ride' });
+    expect(d.distanceKm).toBe(280);
+    expect(d.daysApprox).toBe(3);
+    expect(d.waypoints.map((w: { name: string }) => w.name)).toEqual(['南京', '湖州', '杭州']);
+    expect(d.routeForDisplay.points[0]).toEqual([118.79, 32.06]);
+    expect(d.routeForDisplay.points.at(-1)).toEqual([120.16, 30.27]);
+    expect(d.disclaimer).toContain('非实时导航');
+    expect(d.capturedAt).toBeTruthy();
+  });
+
+  it('同城：距离 < 50 公里、天数 ≥ 1', async () => {
+    const model = new FakeModel();
+    model.json = planJson({ distanceKm: 12, days: 1 });
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model });
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'nanjing', transport: '骑共享单车' });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().data;
+    expect(d.distanceKm).toBeLessThan(50);
+    expect(d.daysApprox).toBeGreaterThanOrEqual(1);
+    expect(d.transport.category).toBe('ride');
+  });
+
+  it('未知城市：404 QILV_UNKNOWN_CITY，不建旅程', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model: new FakeModel() });
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'guilin', transport: '骑行' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('QILV_UNKNOWN_CITY');
+  });
+
+  it('交通方式超 20 字：400', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model: new FakeModel() });
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'hangzhou', transport: '骑'.repeat(21) });
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('模型不可用：规则降级仍返回完整估算（宁杭直线约 200–400 公里）', async () => {
+    const model = new FakeModel();
+    (model as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = async () => {
+      throw new Error('model down');
+    };
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu: new FakeZhihu(), model });
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'hangzhou', transport: '自驾' });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().data;
+    expect(d.distanceKm).toBeGreaterThanOrEqual(200);
+    expect(d.distanceKm).toBeLessThanOrEqual(400);
+    expect(d.daysApprox).toBeGreaterThanOrEqual(1);
+    expect(d.routeForDisplay.points.length).toBeGreaterThanOrEqual(2);
+    expect(d.waypoints.length).toBeGreaterThanOrEqual(2);
+    expect(d.disclaimer).toContain('非实时导航');
+  });
+
+  it('mock 模式：返回［示意］规划并创建旅程（供 B4/B5 演示）', async () => {
+    app = await makeApp();
+    const s = await newSession(app);
+    const res = await plan(s, { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' });
+    expect(res.statusCode).toBe(200);
+    expectContract(app, res, 'QilvJourneyPlanData');
+    expect(res.json().meta.dataMode).toBe('mock');
+    expect(res.json().data.waypoints[0].name).toContain('示意');
+    expect(res.json().data.journeyId).toBeTruthy();
+  });
+});

@@ -8,12 +8,18 @@ import { AppError } from '../../core/errors.js';
 import { successMeta } from '../../core/http.js';
 import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
-import type { QilvNarrateRequest, QilvTaskCreated } from '../../core/types.js';
+import type { QilvJourneyPlanData, QilvJourneyPlanRequest, QilvNarrateRequest, QilvTaskCreated } from '../../core/types.js';
 import type { QilvNarrationEnginePort, QilvNarrationInput } from '../../core/engines.js';
 import { scriptEngine } from '../../core/tasks/script-engine.js';
+import { newId } from '../../core/ids.js';
 import { sceneOf } from './scenes.js';
+import { JourneyStore } from './journey-store.js';
+import { mockPlan, planJourney } from './journey-plan.js';
 
 export const qilvRoutes: FastifyPluginAsync = async (app) => {
+  const journeys = new JourneyStore(app.db, (prefix) => newId(prefix), app.clock.now);
+  const model = app.model;
+  const quota = app.quota;
   app.post<{ Body: QilvNarrateRequest }>('/qilv/narrate', { schema: { body: ref('QilvNarrateRequest') } }, async (req, reply) => {
     requireFeature(req, 'qilv');
     const session = sessionOf(req);
@@ -45,4 +51,21 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
       return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
     });
   });
+
+  // B3 旅程规划（同步）：创建旅程并返回 journeyId；城市未知 404，不建旅程
+  app.post<{ Body: QilvJourneyPlanRequest }>(
+    '/qilv/journey/plan',
+    { schema: { body: ref('QilvJourneyPlanRequest') } },
+    async (req, reply) => {
+      requireFeature(req, 'qilv');
+      const session = sessionOf(req);
+      const mode = dataModeOf(req);
+      return withIdempotency(req, reply, 'qilv.plan', async () => {
+        const partial = mode === 'mock' ? mockPlan(app.clock, req.body) : await planJourney({ model, quota, clock: app.clock }, req.body);
+        const journeyId = journeys.create(session.ownerKey, partial);
+        const data: QilvJourneyPlanData = { ...partial, journeyId };
+        return { status: 200, body: { data, meta: successMeta(req, mode, app.clock) } };
+      });
+    },
+  );
 };

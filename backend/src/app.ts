@@ -38,6 +38,7 @@ import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.j
 import { decisionRoutes } from './features/decision/index.js';
 import { qilvRoutes } from './features/qilv/routes.js';
 import { createQilvNarrationEngine } from './features/qilv/narration.js';
+import { qilvMigrations } from './features/qilv/journey-store.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
@@ -87,7 +88,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   mock.profile(config.mockScenario); // 启动时校验默认场景名
 
   const db = openDatabase(config.databasePath);
-  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...(opts.migrations ?? [])]);
+  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...qilvMigrations, ...(opts.migrations ?? [])]);
 
   const app = Fastify({
     logger: {
