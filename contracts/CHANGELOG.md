@@ -1,4 +1,9 @@
 # API Contract Changelog
+## 2026-11-18 — V1.3.1（看山奇旅联调修订，AI-6）
+- `POST /api/v1/qilv/journey/reply` 增加可选 `Idempotency-Key`：响应丢失后同 key 重试返回第一次的回应（`Idempotent-Replayed: true`），不是 409；不同 key / 不带 key 的重复回应仍为 409 `QILV_EVENT_ANSWERED`。
+- `POST /api/v1/qilv/journey/arrive`：重复或并发调用返回同一份结果（首次 `arrivedAt`，`skippedCount` 为旅程累计跳过数）。此前第二次调用返回 `skippedCount=0`，与第一次不一致。
+- 共享 Mock 修正：`qilv-narrate-success` / `qilv-event-success` 的 `sourceIds` 改为来源卡 url（原为 `src-demo-1`，与来源卡对不上）；`fact` 句补上来源。`validate.mjs` 新增逐句溯源检查。
+- 向后兼容：只新增可选请求头，响应结构不变。
 
 ## 2026-11-18 — V1.3（看山奇旅：景点讲解与游戏化旅程）
 - 新增 tag `Qilv`：`POST /api/v1/qilv/narrate`（202 异步任务）、`POST /api/v1/qilv/journey/plan`（200 同步，创建旅程）、`POST /api/v1/qilv/journey/event`（202 异步任务）、`POST /api/v1/qilv/journey/reply`（200 同步）、`POST /api/v1/qilv/journey/arrive`（200 同步，幂等）。讲解/事件复用既有任务 SSE、取消与快照接口，不新增第二套 SSE。

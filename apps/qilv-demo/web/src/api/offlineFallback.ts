@@ -1,5 +1,5 @@
 import contentJson from '../content.json';
-import type {QilvLineKind, QilvNarrativeItem, SourceCard} from './types';
+import {QilvApiError, type QilvLineKind, type QilvNarrativeItem, type SourceCard} from './types';
 import type {NarrationResult} from './QilvApiClient';
 
 /**
@@ -34,14 +34,18 @@ const KIND_MAP: Record<string, QilvLineKind> = {
 
 export const toQilvKind = (localKind: string): QilvLineKind => KIND_MAP[localKind] ?? 'staged';
 
+// 离线来源是人工核对过的官网 / 媒体资料，不是知乎回答：发布方写进标题，作者与赞同数一律 null，不伪造
 const toSourceCard = (s: LocalSource): SourceCard => ({
-  title: s.title,
+  title: s.publisher ? `${s.title}（${s.publisher}）` : s.title,
   url: s.url,
-  authorName: s.publisher ?? null,
+  authorName: null,
   voteUpCount: null,
   excerpt: s.quote ?? null,
   capturedAt: null,
 });
+
+/** 本地来源 id → url；sourceIds 统一用 url，与在线结果同构 */
+const urlOf = (sid: string): string | null => content.sources[sid]?.url ?? null;
 
 /** 离线标识：界面必须显示它，说明这不是实时检索结果 */
 export const OFFLINE_NOTICE = '离线演示脚本（来源已人工核对，非实时检索）';
@@ -59,14 +63,14 @@ export function offlineNarration(sceneId: string): NarrationResult & {offline: t
       for (const sid of l.sources ?? []) {
         const card = content.sources[sid];
         if (!card) continue;
-        sources[sid] = toSourceCard(card);
-        ids.push(sid);
+        sources[card.url] = toSourceCard(card);
+        ids.push(card.url);
       }
     }
     return {index, text: l.text, kind, sourceIds: ids};
   });
 
-  return {lines, sources, status: 'succeeded', fromSnapshot: false, offline: true, notice: OFFLINE_NOTICE};
+  return {lines, sources, status: 'succeeded', error: null, fromSnapshot: false, offline: true, notice: OFFLINE_NOTICE};
 }
 
 /** 把某条本地追问答复转成契约的叙事项，供事件卡复用 */
@@ -75,33 +79,34 @@ export function offlineNarrativeItem(line: LocalLine): QilvNarrativeItem {
   return {
     text: line.text,
     kind,
-    sourceIds: kind === 'staged' ? [] : (line.sources ?? []).filter((s) => content.sources[s]),
+    sourceIds: kind === 'staged' ? [] : (line.sources ?? []).map(urlOf).filter((u): u is string => u !== null),
   };
 }
 
 /**
- * 判断某个错误是否应当切到离线脚本。
+ * 是否“连不上后端”——只有这种情况才自动切离线脚本（并在界面显式标注）。
  *
- * 判据要同时看错误码和 HTTP 状态：后端未部署时拿到的是 404，
- * 只认白名单错误码会把演示卡在规划页（真实环境里踩过这个坑）。
+ * - fetch 本身失败（NETWORK_ERROR / 普通 Error）；
+ * - 拿到的不是后端的契约错误体（代理错误页 502/504、静态服务器 404 —— fromServer=false）；
+ * - 后端在线但没有奇旅路由（404 VALIDATION_ERROR「接口不存在」），等同未部署。
+ *
+ * 后端给出的业务错误（额度、功能关闭、模型不可用、鉴权、内部错误）一律不自动切：
+ * 那是真实失败，必须如实展示，不能变成一段“成功的离线旅程”。
  */
 export function shouldFallbackOffline(err: unknown): boolean {
-  const code = (err as {code?: string})?.code;
-  const status = (err as {status?: number})?.status;
+  if (!(err instanceof QilvApiError)) {
+    const code = (err as {code?: string})?.code;
+    return !code; // 普通 Error / TypeError：网络层异常
+  }
+  if (err.code === 'NETWORK_ERROR' || err.status === 0) return true;
+  if (!err.fromServer) return err.status === 404 || err.status >= 500;
+  return err.status === 404 && err.code === 'VALIDATION_ERROR';
+}
 
-  // 网络层异常（fetch reject，没有响应）：直接降级，别把演示卡住
-  if (!code && status === undefined) return true;
+/** 真实失败但可以“提供”离线演示让用户自己选（界面上是一个明确的按钮，不自动切换） */
+const OFFER_OFFLINE = new Set(['QUOTA_EXHAUSTED', 'RATE_LIMITED', 'FEATURE_DISABLED', 'UPSTREAM_UNAVAILABLE', 'ACCESS_CODE_REQUIRED', 'AUTH_REQUIRED', 'INTERNAL_ERROR', 'INVALID_SESSION']);
 
-  // 这些是正常业务状态，各自有专门处理，不该降级
-  if (code === 'EVENT_CURSOR_EXPIRED') return false; // 应改查任务快照
-  if (code === 'QILV_JOURNEY_ARRIVED') return false; // 旅程已到达
-  if (code === 'QILV_UNKNOWN_CITY') return false; // 用户输错城市，要提示而不是假装成功
-
-  if (['UNAUTHORIZED', 'QUOTA_EXHAUSTED', 'FEATURE_DISABLED', 'UPSTREAM_UNAVAILABLE'].includes(code ?? '')) return true;
-
-  // 服务端不可用 / 接口不存在（后端未部署）→ 降级
-  if (status !== undefined && (status >= 500 || status === 404 || status === 0)) return true;
-
-  // 其余 4xx 多半是调用方参数问题，应当暴露出来而不是悄悄降级
-  return false;
+export function offerOfflineFor(err: unknown): boolean {
+  if (shouldFallbackOffline(err)) return true;
+  return err instanceof QilvApiError && OFFER_OFFLINE.has(err.code);
 }

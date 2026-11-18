@@ -120,12 +120,34 @@ export type QilvStreamEvent =
   | {type: 'search.progress'; data: Record<string, unknown>}
   | {type: 'task.done'; data: {status: string}};
 
+// ───────── 任务快照（契约 TaskSnapshot 中奇旅用到的字段） ─────────
+export type TaskError = {code: string; message: string; retryable: boolean};
+export type TerminalStatus = 'succeeded' | 'failed' | 'cancelled';
+export type TaskSnapshot = {
+  taskId: string;
+  status: 'submitting' | 'running' | TerminalStatus | string;
+  qilvNarration?: {lines: QilvLineEvent[]} | null;
+  qilvEvent?: QilvEventData | null;
+  sources?: SourceCard[];
+  error?: TaskError | null;
+  /** 快照包含到的事件（taskId:seq）；用它续订 SSE 避免重复追加 */
+  lastEventId?: string | null;
+};
+
 /** SSE 帧：id 用于断线续传的 Last-Event-ID */
 export type SseFrame = {id?: string; event?: string; data: string};
 
 // ───────── 错误 ─────────
 export type QilvErrorCode =
-  | 'UNAUTHORIZED'
+  | 'AUTH_REQUIRED'
+  | 'ACCESS_CODE_REQUIRED'
+  | 'NETWORK_ERROR'
+  | 'STREAM_INTERRUPTED'
+  | 'TASK_NOT_FOUND'
+  | 'QILV_JOURNEY_NOT_FOUND'
+  | 'QILV_EVENT_ANSWERED'
+  | 'VALIDATION_ERROR'
+  | 'RATE_LIMITED'
   | 'QUOTA_EXHAUSTED'
   | 'EVENT_CURSOR_EXPIRED'
   | 'QILV_JOURNEY_ARRIVED'
@@ -138,16 +160,46 @@ export class QilvApiError extends Error {
   readonly code: QilvErrorCode | string;
   readonly status: number;
   readonly retryable: boolean;
+  /** session：申请 / 续期匿名会话时失败；request：业务请求失败 */
+  readonly scope: 'session' | 'request';
+  /** 服务端返回了契约错误体（{error:{code}}）。false 表示没拿到后端的业务响应（网络错误、代理错误页等） */
+  readonly fromServer: boolean;
 
-  constructor(code: QilvErrorCode | string, status: number, message?: string) {
+  constructor(
+    code: QilvErrorCode | string,
+    status: number,
+    message?: string,
+    opts: {scope?: 'session' | 'request'; fromServer?: boolean; retryable?: boolean} = {},
+  ) {
     super(message ?? code);
     this.name = 'QilvApiError';
     this.code = code;
     this.status = status;
-    // 401 / 额度不足 / 已到达 都不该重试；5xx 与网络抖动可以
-    this.retryable = status >= 500 || status === 0;
+    this.scope = opts.scope ?? 'request';
+    this.fromServer = opts.fromServer ?? false;
+    // 401 / 额度不足 / 已到达 都不该重试；5xx 与网络抖动可以。服务端显式给出 retryable 时以服务端为准。
+    this.retryable = opts.retryable ?? (status >= 500 || status === 0);
   }
 }
+
+/** 错误体解析：服务端契约错误 → 带 code 的 QilvApiError；其余（代理错误页、非 JSON）→ HTTP_<status> */
+export async function errorFromResponse(res: Response, scope: 'session' | 'request' = 'request'): Promise<QilvApiError> {
+  type ErrorBody = {error?: {code?: unknown; message?: unknown; retryable?: unknown}};
+  const body = (await res.json().catch(() => null)) as ErrorBody | null;
+  const e = body?.error;
+  if (e && typeof e.code === 'string') {
+    return new QilvApiError(e.code, res.status, typeof e.message === 'string' ? e.message : undefined, {
+      scope,
+      fromServer: true,
+      retryable: typeof e.retryable === 'boolean' ? e.retryable : undefined,
+    });
+  }
+  return new QilvApiError(`HTTP_${res.status}`, res.status, undefined, {scope});
+}
+
+/** fetch 本身失败（断网、连接被拒、跨域被拦）→ NETWORK_ERROR */
+export const networkError = (err: unknown, scope: 'session' | 'request' = 'request'): QilvApiError =>
+  err instanceof QilvApiError ? err : new QilvApiError('NETWORK_ERROR', 0, '连不上看山服务', {scope});
 
 /** estimate 守卫（D6）：两个估算字段都为 null 时，界面不得出现任何数字 */
 export const showEstimate = (plan: Pick<QilvJourneyPlanData, 'distanceKm' | 'daysApprox'>): boolean =>

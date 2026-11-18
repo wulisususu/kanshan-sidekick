@@ -222,3 +222,21 @@
     transition: none;
   }
 }
+
+/* I1：数据来源标识（离线 / Mock 后端 / 实时服务必须可见且可区分） */
+.journey-source {
+  font-size: 12px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(46, 125, 50, 0.14);
+  color: #2e7d32;
+}
+.journey-source[data-offline] {
+  background: rgba(230, 81, 0, 0.14);
+  color: #e65100;
+}
+.event-source-missing {
+  margin-left: 6px;
+  font-size: 12px;
+  color: #9e9e9e;
+}

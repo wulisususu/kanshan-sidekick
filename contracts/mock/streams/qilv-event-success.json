@@ -2,6 +2,6 @@
   { "at": 0, "type": "task.status", "data": { "status": "running", "stage": "searching" } },
   { "at": 100, "type": "search.progress", "data": { "completed": 1, "total": 2 } },
   { "at": 200, "type": "search.progress", "data": { "completed": 2, "total": 2 } },
-  { "at": 300, "type": "qilv.event", "data": { "eventId": "evt-demo-1", "theme": "scenery", "narrative": [ { "text": "［示意］路过一座特别好看的跨江大桥，晚霞铺在水面上。", "kind": "story", "sourceIds": ["src-demo-1"] }, { "text": "［示意］（情境演绎）风把衣服吹得鼓起来，像帆一样。", "kind": "staged", "sourceIds": [] } ], "options": [ { "optionId": "a", "label": "停下来拍照" }, { "optionId": "b", "label": "继续赶路" } ], "sources": [ { "title": "［示意］骑行路过大桥的傍晚", "url": "https://zhuanlan.zhihu.com/p/12345678", "authorName": null, "voteUpCount": 56, "excerpt": "［示意］那天骑到桥上正好日落……", "capturedAt": "2026-11-18T00:00:00.000Z" } ] } },
+  { "at": 300, "type": "qilv.event", "data": { "eventId": "evt-demo-1", "theme": "scenery", "narrative": [ { "text": "［示意］路过一座特别好看的跨江大桥，晚霞铺在水面上。", "kind": "story", "sourceIds": ["https://zhuanlan.zhihu.com/p/12345678"] }, { "text": "［示意］（情境演绎）风把衣服吹得鼓起来，像帆一样。", "kind": "staged", "sourceIds": [] } ], "options": [ { "optionId": "a", "label": "停下来拍照" }, { "optionId": "b", "label": "继续赶路" } ], "sources": [ { "title": "［示意］骑行路过大桥的傍晚", "url": "https://zhuanlan.zhihu.com/p/12345678", "authorName": null, "voteUpCount": 56, "excerpt": "［示意］那天骑到桥上正好日落……", "capturedAt": "2026-11-18T00:00:00.000Z" } ] } },
   { "at": 400, "type": "task.done", "data": { "status": "succeeded", "finishedAt": "2026-11-18T00:00:02.000Z" } }
 ]

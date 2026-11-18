@@ -60,6 +60,117 @@ describe('httpTransport 请求头', () => {
   });
 });
 
+describe('httpTransport 会话与错误归一化（I1）', () => {
+  const authErr = () =>
+    new Response(JSON.stringify({error: {code: 'AUTH_REQUIRED', message: '需要会话', retryable: false}}), {
+      status: 401,
+      headers: {'Content-Type': 'application/json'},
+    });
+  const fakeSession = () => {
+    const tokens = ['tok_session_aaaaaaaa', 'tok_session_bbbbbbbb'];
+    let i = 0;
+    return {
+      token: vi.fn(async () => tokens[i]),
+      invalidate: vi.fn(() => {
+        i += 1;
+      }),
+    };
+  };
+
+  it('Bearer 来自 SessionManager，而不是写死的 token', async () => {
+    const fetchMock = vi.fn(async () => ok({x: 1}));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = fakeSession();
+    await createHttpTransport({session: s}).post('/api/v1/qilv/journey/plan', {});
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>).Authorization).toBe('Bearer tok_session_aaaaaaaa');
+  });
+
+  it('401 → 作废当前 token、重新领取并只重试一次', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(authErr()).mockResolvedValueOnce(ok({x: 2}));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = fakeSession();
+    const res = await createHttpTransport({session: s}).post<{x: number}>('/api/v1/qilv/journey/plan', {});
+    expect(res).toEqual({x: 2});
+    expect(s.invalidate).toHaveBeenCalledWith('tok_session_aaaaaaaa');
+    const [, init2] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init2.headers as Record<string, string>).Authorization).toBe('Bearer tok_session_bbbbbbbb');
+  });
+
+  it('重试后仍 401 → 抛 AUTH_REQUIRED，不无限重试', async () => {
+    const fetchMock = vi.fn(async () => authErr());
+    vi.stubGlobal('fetch', fetchMock);
+    await expect(createHttpTransport({session: fakeSession()}).get('/api/v1/tasks/t')).rejects.toMatchObject({code: 'AUTH_REQUIRED', status: 401});
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('会话申请失败直接抛出（scope=session），不发业务请求', async () => {
+    const fetchMock = vi.fn(async () => ok({}));
+    vi.stubGlobal('fetch', fetchMock);
+    const session = {
+      token: vi.fn(async () => {
+        throw new QilvApiError('ACCESS_CODE_REQUIRED', 403, '需要体验码', {scope: 'session', fromServer: true});
+      }),
+      invalidate: vi.fn(),
+    };
+    await expect(createHttpTransport({session}).post('/api/v1/qilv/narrate', {})).rejects.toMatchObject({code: 'ACCESS_CODE_REQUIRED', scope: 'session'});
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('Idempotency-Key 透传为请求头', async () => {
+    const fetchMock = vi.fn(async () => ok({}));
+    vi.stubGlobal('fetch', fetchMock);
+    await createHttpTransport({token: 'tk_abcdefgh'}).post('/api/v1/qilv/journey/reply', {}, {idempotencyKey: 'reply-evt_1-1'});
+    const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+    expect((init.headers as Record<string, string>)['Idempotency-Key']).toBe('reply-evt_1-1');
+  });
+
+  it('响应 meta 交给 onMeta（界面据此标注 mock / live / cache）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({data: {}, meta: {dataMode: 'mock', requestId: 'r'}}), {status: 200})));
+    const onMeta = vi.fn();
+    await createHttpTransport({token: 'tk_abcdefgh', onMeta}).get('/api/v1/tasks/t');
+    expect(onMeta).toHaveBeenCalledWith(expect.objectContaining({dataMode: 'mock'}));
+  });
+
+  it('fetch 失败 → NETWORK_ERROR（status 0，非服务端响应）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Promise.reject(new TypeError('Failed to fetch'))));
+    await expect(createHttpTransport({token: 'tk_abcdefgh'}).post('/x', {})).rejects.toMatchObject({code: 'NETWORK_ERROR', status: 0, fromServer: false});
+  });
+
+  it('代理错误页（非 JSON 的 502）→ HTTP_502，标记为非服务端业务响应', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response('Bad Gateway', {status: 502})));
+    await expect(createHttpTransport({token: 'tk_abcdefgh'}).post('/x', {})).rejects.toMatchObject({code: 'HTTP_502', fromServer: false});
+  });
+
+  it('后端业务错误保留服务端 retryable 与 fromServer=true', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(JSON.stringify({error: {code: 'UPSTREAM_UNAVAILABLE', message: '模型不可用', retryable: true}}), {status: 503})),
+    );
+    await expect(createHttpTransport({token: 'tk_abcdefgh'}).post('/x', {})).rejects.toMatchObject({code: 'UPSTREAM_UNAVAILABLE', fromServer: true, retryable: true});
+  });
+
+  it('SSE 401 → 换新 token 重连一次', async () => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(authErr())
+      .mockResolvedValueOnce(new Response(streamOf(['id: t:1\nevent: task.done\ndata: {}\n\n']), {status: 200}));
+    vi.stubGlobal('fetch', fetchMock);
+    const s = fakeSession();
+    const frames: unknown[] = [];
+    await new Promise<void>((resolve) => {
+      createHttpTransport({session: s}).openStream('/api/v1/tasks/t/events', undefined, {
+        onFrame: (f) => frames.push(f),
+        onClose: () => resolve(),
+        onError: () => resolve(),
+      });
+    });
+    expect(frames).toHaveLength(1);
+    const [, init2] = fetchMock.mock.calls[1] as unknown as [string, RequestInit];
+    expect((init2.headers as Record<string, string>).Authorization).toBe('Bearer tok_session_bbbbbbbb');
+  });
+});
+
 describe('httpTransport SSE', () => {
   it('用 fetch 流式读取而非 EventSource，并带 Accept: text/event-stream', async () => {
     const fetchMock = vi.fn(

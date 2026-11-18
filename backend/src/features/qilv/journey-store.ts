@@ -162,14 +162,15 @@ export class JourneyStore {
   /** 快进到达：pending 与生成中的 generating 一并收口为 skipped，旅程标记 arrived（幂等）。 */
   arrive(journeyId: string): { answeredCount: number; skippedCount: number; arrivedAt: number } {
     const t = this.now();
-    const skipped = this.db.prepare("UPDATE qilv_journey_events SET status = 'skipped', answered_at = ? WHERE journey_id = ? AND status IN ('pending', 'generating')").run(t, journeyId);
-    const answered = this.db.prepare("SELECT COUNT(*) AS n FROM qilv_journey_events WHERE journey_id = ? AND status = 'answered'").get(journeyId) as { n: number };
+    // 顺序：先锁旅程（之后不能再建事件），再收口事件；统计按库内累计数计算，
+    // 重复 / 并发调用都返回同一份结果（V1.3.1），不再用本次 UPDATE 的行数。
+    this.db.prepare("UPDATE qilv_journeys SET status = 'arrived', arrived_at = ?, updated_at = ? WHERE id = ? AND arrived_at IS NULL").run(t, t, journeyId);
+    this.db.prepare("UPDATE qilv_journey_events SET status = 'skipped', answered_at = ? WHERE journey_id = ? AND status IN ('pending', 'generating')").run(t, journeyId);
+    const counts = this.db
+      .prepare("SELECT SUM(status = 'answered') AS answered, SUM(status = 'skipped') AS skipped FROM qilv_journey_events WHERE journey_id = ?")
+      .get(journeyId) as { answered: number | null; skipped: number | null };
     const row = this.db.prepare('SELECT arrived_at FROM qilv_journeys WHERE id = ?').get(journeyId) as { arrived_at: number | null } | undefined;
-    if (row && row.arrived_at === null) {
-      this.db.prepare("UPDATE qilv_journeys SET status = 'arrived', arrived_at = ?, updated_at = ? WHERE id = ? AND arrived_at IS NULL").run(t, t, journeyId);
-      return { answeredCount: answered.n, skippedCount: Number((skipped as { changes?: number }).changes ?? 0), arrivedAt: t };
-    }
-    return { answeredCount: answered.n, skippedCount: 0, arrivedAt: row?.arrived_at ?? t };
+    return { answeredCount: Number(counts.answered ?? 0), skippedCount: Number(counts.skipped ?? 0), arrivedAt: row?.arrived_at ?? t };
   }
 }
 

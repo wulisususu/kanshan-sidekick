@@ -1,20 +1,18 @@
-import {useCallback, useMemo, useReducer, useState} from 'react';
-import {createJourneyState, journeyReducer} from './machine';
+import {useMemo, useState, useSyncExternalStore} from 'react';
 import {EventCard} from './EventCard';
+import type {JourneyController} from './controller';
 import {RouteLayer, type RouteItem} from '../sandbox/RouteLayer';
 import {Traveler} from '../sandbox/Traveler';
 import {buildRoute, type Pt} from '../sandbox/routes';
 import {sandboxConfig} from '../sandbox/Sandbox';
-import type {QilvApiClient} from '../api/QilvApiClient';
-import {shouldFallbackOffline} from '../api/offlineFallback';
-import type {QilvEventData} from '../api/types';
 
 type Props = {
-  client: QilvApiClient;
+  /** 旅程状态的持有者：面板卸载不丢状态 */
+  controller: JourneyController;
   onClose: () => void;
-  /** API 不可用时的内置事件脚本，保证演示闭环 */
-  offlineEvents?: QilvEventData[];
   offlineNotice?: string;
+  /** 在线时的数据来源说明（由会话的 dataMode 得出，如「Mock 后端（示意数据）」） */
+  serviceLabel?: string;
 };
 
 const cityPt = (name: string): Pt => {
@@ -23,20 +21,16 @@ const cityPt = (name: string): Pt => {
 };
 
 /**
- * 旅程面板（F6）。
- *
- * 叠在沙盘之上：路线与行进动画直接复用 F3B 的 RouteLayer / Traveler，
- * 这里只做玩法——规划、事件、回应、到达。
+ * 旅程面板（F6，I1 修订）。只负责渲染与派发：状态在 JourneyController 里。
+ * 路线与行进动画直接复用 F3B 的 RouteLayer / Traveler。
  */
-export function JourneyPanel({client, onClose, offlineEvents = [], offlineNotice}: Props) {
-  const [state, dispatch] = useReducer(journeyReducer, undefined, createJourneyState);
-  const [origin, setOrigin] = useState('南京');
-  const [destination, setDestination] = useState('杭州');
-  const [transport, setTransport] = useState('骑行');
-  const [busy, setBusy] = useState(false);
-  const [offline, setOffline] = useState(false);
+export function JourneyPanel({controller, onClose, offlineNotice, serviceLabel}: Props) {
+  const {view: state, busy, offline, offerOffline} = useSyncExternalStore(controller.subscribe, controller.getState);
+  // 输入框是界面草稿；已有旅程时用旅程的起终点回填
+  const [origin, setOrigin] = useState(state.origin || '南京');
+  const [destination, setDestination] = useState(state.destination || '杭州');
+  const [transport, setTransport] = useState(state.transportRaw || '骑行');
 
-  // 路线：起终点取沙盘坐标，几何交给 F3B 的纯函数
   const routeItems: RouteItem[] = useMemo(() => {
     if (!state.plan) return [];
     const names = state.plan.waypoints.map((w) => w.name);
@@ -52,113 +46,19 @@ export function JourneyPanel({client, onClose, offlineEvents = [], offlineNotice
   }, [state.plan]);
 
   const activeRoute = routeItems[Math.min(state.legIndex, routeItems.length - 1)] ?? null;
-  // 行进进度：按已完成事件数在当前路段上推进，到达时走到终点
+  // 行进进度：按已完成事件数在当前路段上推进，确认到达后走到终点
   const progress = state.phase === 'arrived' ? 1 : Math.min(0.9, 0.15 + state.completed.length * 0.25);
+  const sourceBadge = offline ? offlineNotice ?? '离线演示脚本（非实时检索）' : serviceLabel ?? '实时服务';
 
-  const plan = useCallback(async () => {
-    if (state.phase === 'planning') return;
-    dispatch({type: 'PLAN', origin, destination, transport});
-    setBusy(true);
-    try {
-      const data = await client.planJourney({origin, destination, transport});
-      dispatch({type: 'PLANNED', plan: data});
-    } catch (err) {
-      if (shouldFallbackOffline(err)) {
-        setOffline(true);
-        // 离线也要能跑完：用沙盘坐标拼一条示意路线，估算一律为 null
-        dispatch({
-          type: 'PLANNED',
-          plan: {
-            journeyId: 'offline',
-            distanceKm: null,
-            daysApprox: null,
-            waypoints: [
-              {name: origin, lat: 0, lng: 0},
-              {name: destination, lat: 0, lng: 0},
-            ],
-            transport: {raw: transport, category: 'other'},
-            routeForDisplay: {points: [[0, 0], [1, 1]]},
-            capturedAt: new Date().toISOString(),
-            disclaimer: '离线示意路线，不含里程与天数估算。',
-          },
-        });
-      } else {
-        dispatch({type: 'PLAN_FAILED', message: (err as Error).message});
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [client, destination, origin, state.phase, transport]);
-
-  const nextEvent = useCallback(async () => {
-    if (!state.canRequestEvent || !state.journeyId) return;
-    setBusy(true);
-    try {
-      if (offline) {
-        const ev = offlineEvents[state.completed.length % Math.max(1, offlineEvents.length)];
-        if (ev) dispatch({type: 'EVENT_ARRIVED', event: ev});
-        return;
-      }
-      const created = await client.createJourneyEvent({
-        journeyId: state.journeyId,
-        legIndex: state.legIndex,
-        excludeEventIds: state.completed.map((c) => c.eventId),
-      });
-      const ev = await client.collectEvent(created.taskId);
-      if (ev) dispatch({type: 'EVENT_ARRIVED', event: ev});
-    } catch (err) {
-      const code = (err as {code?: string}).code;
-      if (code === 'QILV_JOURNEY_ARRIVED') {
-        dispatch({type: 'FAST_FORWARD'});
-      } else if (shouldFallbackOffline(err)) {
-        setOffline(true);
-        const ev = offlineEvents[0];
-        if (ev) dispatch({type: 'EVENT_ARRIVED', event: ev});
-      }
-    } finally {
-      setBusy(false);
-    }
-  }, [client, offline, offlineEvents, state.canRequestEvent, state.completed, state.journeyId, state.legIndex]);
-
-  const reply = useCallback(
-    async (payload: {choiceId?: string; text?: string}) => {
-      if (!state.current || !state.journeyId || busy) return;
-      const eventId = state.current.eventId;
-      setBusy(true);
-      try {
-        if (offline) {
-          dispatch({type: 'REPLIED', eventId, reply: '记下了。', nextLegIndex: state.legIndex + 1, finished: false});
-          return;
-        }
-        const r = await client.replyEvent({journeyId: state.journeyId, eventId, ...payload});
-        dispatch({type: 'REPLIED', eventId, reply: r.reply, nextLegIndex: r.nextLegIndex, finished: r.finished});
-      } catch {
-        // 回应失败不该把人卡在事件里，按跳过处理
-        dispatch({type: 'SKIP'});
-      } finally {
-        setBusy(false);
-      }
-    },
-    [busy, client, offline, state.current, state.journeyId, state.legIndex],
-  );
-
-  const finish = useCallback(async () => {
-    dispatch({type: 'FAST_FORWARD'});
-    if (!state.journeyId || offline) return;
-    try {
-      const data = await client.arrive({journeyId: state.journeyId});
-      dispatch({type: 'ARRIVED', answeredCount: data.answeredCount, skippedCount: data.skippedCount});
-    } catch {
-      // 到达统计拿不到不影响闭环
-    }
-  }, [client, offline, state.journeyId]);
+  const setup = state.phase === 'idle' || state.phase === 'planning';
+  const road = state.phase === 'onRoad' || state.phase === 'paused' || state.phase === 'arriving';
 
   return (
-    <div className="journey-panel" data-testid="journey-panel" data-phase={state.phase}>
+    <div className="journey-panel" data-testid="journey-panel" data-phase={state.phase} aria-busy={busy || undefined}>
       <RouteLayer routes={routeItems} activeId={activeRoute?.id ?? null} />
       {activeRoute ? <Traveler route={activeRoute.route} progress={progress} /> : null}
 
-      {state.phase === 'idle' || state.phase === 'planning' ? (
+      {setup ? (
         <div className="journey-setup">
           <h3>想去哪儿？</h3>
           <div className="journey-fields">
@@ -181,21 +81,33 @@ export function JourneyPanel({client, onClose, offlineEvents = [], offlineNotice
               />
             </label>
           </div>
-          <button className="primary" onClick={plan} disabled={state.phase === 'planning'}>
+          <button className="primary" onClick={() => void controller.plan(origin.trim(), destination.trim(), transport.trim())} disabled={state.phase === 'planning' || busy}>
             {state.phase === 'planning' ? '规划中…' : '出发'}
           </button>
-          {state.error ? <p className="journey-error">{state.error}</p> : null}
+          {state.error ? (
+            <p className="journey-error" role="alert">
+              {state.error}
+            </p>
+          ) : null}
+          {offerOffline ? (
+            <button className="ghost" onClick={() => controller.useOffline()}>
+              用离线演示继续
+            </button>
+          ) : null}
           <button className="link" onClick={onClose}>
             回画卷
           </button>
         </div>
       ) : null}
 
-      {state.phase === 'onRoad' || state.phase === 'paused' ? (
+      {road ? (
         <div className="journey-road">
           <div className="journey-meta">
             <span>
               {state.origin} → {state.destination} · {state.transportRaw}
+            </span>
+            <span className="journey-source" data-testid="journey-source-badge" data-offline={offline || undefined}>
+              {sourceBadge}
             </span>
             {/* D6：没有可信估算时一个数字都不显示 */}
             {state.showEstimate ? (
@@ -207,27 +119,50 @@ export function JourneyPanel({client, onClose, offlineEvents = [], offlineNotice
             )}
           </div>
 
-          {state.current ? (
-            <EventCard
-              event={state.current}
-              busy={busy}
-              offlineNotice={offline ? offlineNotice : null}
-              onChoose={(optionId) => reply({choiceId: optionId})}
-              onReplyText={(text) => reply({text})}
-              onSkip={() => dispatch({type: 'SKIP'})}
-              onFastForward={finish}
-            />
+          {state.phase === 'arriving' ? (
+            <p className="journey-waiting" data-testid="journey-arriving">
+              正在确认到达…
+            </p>
+          ) : state.phase === 'paused' ? (
+            <div className="journey-waiting">
+              <p>旅程暂停中</p>
+              <button className="primary" onClick={() => controller.resume()}>
+                继续旅程
+              </button>
+            </div>
+          ) : state.current ? (
+            <>
+              <EventCard
+                event={state.current}
+                busy={busy}
+                offlineNotice={offline ? offlineNotice : null}
+                onChoose={(optionId) => void controller.reply({choiceId: optionId})}
+                onReplyText={(text) => void controller.reply({text})}
+                onSkip={() => controller.skip()}
+                onFastForward={() => void controller.arrive()}
+              />
+              {state.replyError ? (
+                <p className="journey-error" role="alert" data-testid="journey-reply-error">
+                  {state.replyError}（可以再点一次选项重试）
+                </p>
+              ) : null}
+            </>
           ) : (
             <div className="journey-waiting">
-              <p>在路上…</p>
-              <button className="primary" onClick={nextEvent} disabled={busy || !state.canRequestEvent}>
+              <p>{busy ? '看山在路上找故事…' : '在路上…'}</p>
+              <button className="primary" onClick={() => void controller.nextEvent()} disabled={busy || !state.canRequestEvent}>
                 看看路上发生了什么
               </button>
-              <button className="link" onClick={finish}>
+              <button className="link" onClick={() => void controller.arrive()} disabled={busy}>
                 快进到达
               </button>
             </div>
           )}
+          {state.error && state.phase !== 'arriving' ? (
+            <p className="journey-error" role="alert" data-testid="journey-error">
+              {state.error}
+            </p>
+          ) : null}
           <button className="link" onClick={onClose}>
             回画卷
           </button>
@@ -238,8 +173,11 @@ export function JourneyPanel({client, onClose, offlineEvents = [], offlineNotice
         <div className="journey-arrived" data-testid="journey-arrived">
           <h3>到了 · {state.destination}</h3>
           <p>
-            一路上回应了 {state.completed.filter((c) => !c.skipped).length} 件事，跳过 {state.completed.filter((c) => c.skipped).length} 件。
+            一路上回应了 {state.answeredCount} 件事，跳过 {state.skippedCount} 件。
           </p>
+          <button className="ghost" onClick={() => controller.reset()}>
+            再规划一段
+          </button>
           <button className="primary" onClick={onClose}>
             回画卷
           </button>

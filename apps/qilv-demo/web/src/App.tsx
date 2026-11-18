@@ -1,11 +1,10 @@
-import {useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
 import contentJson from './content.json';
 import audioJson from './audio.json';
 import {createStageState, stageReducer, type Phase} from './stage/machine';
 import {Sandbox, sandboxConfig} from './sandbox/Sandbox';
 import {JourneyPanel} from './journey/JourneyPanel';
-import {QilvApiClient} from './api/QilvApiClient';
-import {createHttpTransport} from './api/httpTransport';
+import {createQilvServices} from './api/services';
 import {OFFLINE_NOTICE} from './api/offlineFallback';
 import {PetPlaceholder} from './stage/PetPlaceholder';
 import {shouldAdvanceOnClick} from './stage/advance';
@@ -255,13 +254,8 @@ export function App() {
   );
   const inSandbox = phase === 'sandbox' || phase === 'zooming';
 
-  // ───────── 旅程（F6）─────────
+  // ───────── 旅程（F6，I1：真实会话 + 独立于面板的旅程控制器）─────────
   const [journeyOpen, setJourneyOpen] = useState(false);
-  // 后端未部署时 fetch 会失败，客户端内部走离线降级，演示闭环不受影响
-  const apiClient = useMemo(
-    () => new QilvApiClient(createHttpTransport({token: import.meta.env.VITE_QILV_TOKEN ?? 'demo'}), {token: 'demo'}),
-    [],
-  );
   const offlineEvents = useMemo(
     () => [
       {
@@ -287,6 +281,9 @@ export function App() {
     ],
     [],
   );
+  const services = useMemo(() => createQilvServices({offlineEvents}), [offlineEvents]);
+  const serviceMode = useSyncExternalStore(services.session.onChange.bind(services.session), () => services.session.info()?.dataMode ?? null);
+  const serviceLabel = serviceMode === 'mock' ? 'Mock 后端（［示意］数据）' : serviceMode === 'live' ? '实时服务（知乎检索）' : undefined;
 
   // 章节选择页只列当前城市的章节：跨城要回沙盘走，不在这里混着列
   const introCity = useMemo(
@@ -359,9 +356,9 @@ export function App() {
             <Sandbox onEnterCity={enterCity} zoomingCityId={phase === 'zooming' ? cityId : null} />
             {journeyOpen ? (
               <JourneyPanel
-                client={apiClient}
-                offlineEvents={offlineEvents}
+                controller={services.journey}
                 offlineNotice={OFFLINE_NOTICE}
+                serviceLabel={serviceLabel}
                 onClose={() => setJourneyOpen(false)}
               />
             ) : (

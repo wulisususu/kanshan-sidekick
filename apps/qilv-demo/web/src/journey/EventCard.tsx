@@ -32,10 +32,9 @@ export function EventCard({event, onChoose, onReplyText, onSkip, onFastForward, 
   const [text, setText] = useState('');
   const hasOptions = event.options.length > 0;
 
-  const sourceOf = (id: string): SourceCard | undefined => {
-    const idx = Number(id.replace(/^s/, ''));
-    return Number.isFinite(idx) ? event.sources[idx] : undefined;
-  };
+  // sourceIds 引用来源卡的 url（与后端一致）。找不到就不给链接，绝不打开错误的原文
+  const byUrl = new Map<string, SourceCard>(event.sources.map((s) => [s.url, s]));
+  const sourceOf = (id: string): SourceCard | undefined => byUrl.get(id);
 
   const submitText = () => {
     const t = text.trim();
@@ -69,15 +68,22 @@ export function EventCard({event, onChoose, onReplyText, onSkip, onFastForward, 
                   情境演绎
                 </span>
               ) : (
-                item.sourceIds.map((sid) => {
-                  const card = sourceOf(sid);
-                  if (!card) return null;
-                  return (
-                    <a key={sid} className="event-source" href={card.url} target="_blank" rel="noreferrer">
-                      {card.title} ↗
-                    </a>
-                  );
-                })
+                <>
+                  {item.sourceIds.map((sid) => {
+                    const card = sourceOf(sid);
+                    if (!card) return null;
+                    return (
+                      <a key={sid} className="event-source" href={card.url} target="_blank" rel="noreferrer">
+                        {card.title} ↗
+                      </a>
+                    );
+                  })}
+                  {item.sourceIds.length > 0 && item.sourceIds.every((sid) => !sourceOf(sid)) ? (
+                    <span className="event-source-missing" data-testid="source-missing">
+                      来源缺失
+                    </span>
+                  ) : null}
+                </>
               )}
             </p>
           );

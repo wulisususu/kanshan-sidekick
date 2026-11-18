@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {OFFLINE_NOTICE, offlineNarration, shouldFallbackOffline, toQilvKind} from './offlineFallback';
+import {OFFLINE_NOTICE, offerOfflineFor, offlineNarration, shouldFallbackOffline, toQilvKind} from './offlineFallback';
 import {QilvApiError} from './types';
 
 describe('离线脚本与契约同形', () => {
@@ -21,6 +21,7 @@ describe('离线脚本与契约同形', () => {
 
   it('sourceIds 都能在 sources 里解析', () => {
     const r = offlineNarration('hz-leifeng');
+    expect(r.lines.some((l) => l.sourceIds.length > 0), '该场景应有带来源的台词').toBe(true);
     for (const l of r.lines) {
       for (const id of l.sourceIds) {
         expect(r.sources[id], `来源 ${id} 应可解析`).toBeDefined();
@@ -60,38 +61,67 @@ describe('离线脚本与契约同形', () => {
   });
 });
 
-describe('何时切离线', () => {
-  it.each([
-    ['UNAUTHORIZED', 401],
-    ['QUOTA_EXHAUSTED', 429],
-    ['FEATURE_DISABLED', 403],
-    ['UPSTREAM_UNAVAILABLE', 503],
-  ])('%s 应切离线', (code, status) => {
-    expect(shouldFallbackOffline(new QilvApiError(code, status))).toBe(true);
+describe('离线来源与在线同构：按来源 url 索引（I1-3）', () => {
+  it('sources 的键就是来源卡的 url，sourceIds 引用的也是 url', () => {
+    for (const sceneId of ['monkey', 'qh-gate', 'hz-bridge', 'hz-leifeng']) {
+      const r = offlineNarration(sceneId);
+      for (const [key, card] of Object.entries(r.sources)) expect(key).toBe(card.url);
+      for (const l of r.lines) for (const id of l.sourceIds) expect(id).toMatch(/^https?:\/\//);
+    }
   });
 
-  it('网络层异常（无错误码）也切离线，别把演示卡住', () => {
+  it('离线来源不伪造作者与赞同数', () => {
+    for (const card of Object.values(offlineNarration('monkey').sources)) {
+      expect(card.voteUpCount).toBeNull();
+      expect(card.authorName).toBeNull();
+    }
+  });
+});
+
+describe('何时自动切离线：只在连不上后端时（I1-4）', () => {
+  it('网络层异常 / NETWORK_ERROR → 自动切离线', () => {
     expect(shouldFallbackOffline(new Error('network down'))).toBe(true);
+    expect(shouldFallbackOffline(new QilvApiError('NETWORK_ERROR', 0))).toBe(true);
   });
 
-  it('后端未部署时的 404 也切离线（真实演示环境就是这个状态）', () => {
+  it('不是后端给出的响应（代理错误页 502/504、静态服务器 404）→ 自动切离线', () => {
+    expect(shouldFallbackOffline(new QilvApiError('HTTP_502', 502))).toBe(true);
+    expect(shouldFallbackOffline(new QilvApiError('HTTP_504', 504))).toBe(true);
     expect(shouldFallbackOffline(new QilvApiError('HTTP_404', 404))).toBe(true);
   });
 
-  it('任何 5xx 都切离线', () => {
-    expect(shouldFallbackOffline(new QilvApiError('HTTP_502', 502))).toBe(true);
-    expect(shouldFallbackOffline(new QilvApiError('INTERNAL_ERROR', 500))).toBe(true);
+  it('后端在线但没有奇旅接口（404 VALIDATION_ERROR「接口不存在」）→ 视为后端未部署，自动切离线', () => {
+    expect(shouldFallbackOffline(new QilvApiError('VALIDATION_ERROR', 404, '接口不存在', {fromServer: true}))).toBe(true);
   });
 
-  it('400 参数错误不切离线——那是调用方自己的问题，应当暴露出来', () => {
-    expect(shouldFallbackOffline(new QilvApiError('BAD_REQUEST', 400))).toBe(false);
+  it.each([
+    ['QUOTA_EXHAUSTED', 429],
+    ['FEATURE_DISABLED', 403],
+    ['UPSTREAM_UNAVAILABLE', 503],
+    ['INTERNAL_ERROR', 500],
+    ['AUTH_REQUIRED', 401],
+    ['ACCESS_CODE_REQUIRED', 403],
+  ])('后端业务错误 %s 不得自动切离线（不能把真实失败显示成成功的离线旅程）', (code, status) => {
+    expect(shouldFallbackOffline(new QilvApiError(code, status, undefined, {fromServer: true}))).toBe(false);
   });
 
-  it('游标过期不切离线——它应该去拉任务快照', () => {
-    expect(shouldFallbackOffline(new QilvApiError('EVENT_CURSOR_EXPIRED', 409))).toBe(false);
-  });
+  it.each(['QUOTA_EXHAUSTED', 'FEATURE_DISABLED', 'UPSTREAM_UNAVAILABLE', 'ACCESS_CODE_REQUIRED', 'AUTH_REQUIRED'])(
+    '%s：可以“提供”离线演示，由用户自己选择',
+    (code) => {
+      expect(offerOfflineFor(new QilvApiError(code, 403, undefined, {fromServer: true}))).toBe(true);
+    },
+  );
 
-  it('旅程已到达不切离线——这是正常业务状态', () => {
-    expect(shouldFallbackOffline(new QilvApiError('QILV_JOURNEY_ARRIVED', 409))).toBe(false);
+  it('参数错误、未知城市、游标过期、已到达：既不自动切也不提供离线', () => {
+    for (const [code, status] of [
+      ['VALIDATION_ERROR', 400],
+      ['QILV_UNKNOWN_CITY', 404],
+      ['EVENT_CURSOR_EXPIRED', 409],
+      ['QILV_JOURNEY_ARRIVED', 409],
+    ] as const) {
+      const e = new QilvApiError(code, status, undefined, {fromServer: true});
+      expect(shouldFallbackOffline(e), code).toBe(false);
+      expect(offerOfflineFor(e), code).toBe(false);
+    }
   });
 });

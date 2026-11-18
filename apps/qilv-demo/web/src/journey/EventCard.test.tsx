@@ -7,7 +7,7 @@ import type {QilvEventData} from '../api/types';
 const base: QilvEventData = {
   eventId: 'ev_1',
   theme: 'condition',
-  narrative: [{text: '路边忽然下起雨。', kind: 'story', sourceIds: ['s0']}],
+  narrative: [{text: '路边忽然下起雨。', kind: 'story', sourceIds: ['https://www.zhihu.com/answer/1']}],
   options: [
     {optionId: 'opt_a', label: '找地方躲雨'},
     {optionId: 'opt_b', label: '冒雨继续'},
@@ -49,6 +49,17 @@ describe('EventCard 叙事与溯源', () => {
     expect(link.getAttribute('href')).toBe('https://www.zhihu.com/answer/1');
   });
 
+  it('sourceId 按来源 url 解析；找不到对应来源卡时不渲染任何链接，标明“来源缺失”（I1-3）', () => {
+    renderCard({narrative: [{text: '据说这里有座桥。', kind: 'story', sourceIds: ['https://www.zhihu.com/answer/404']}]});
+    expect(screen.queryByRole('link')).toBeNull();
+    expect(screen.getByTestId('source-missing').textContent).toContain('来源缺失');
+  });
+
+  it('旧式下标引用（s0）不会被误解析成第一张来源卡', () => {
+    renderCard({narrative: [{text: '一句话。', kind: 'story', sourceIds: ['s0']}]});
+    expect(screen.queryByRole('link')).toBeNull();
+  });
+
   it('staged 句子显示「情境演绎」且不显示来源角标', () => {
     renderCard({
       narrative: [{text: '天忽然暗下来。', kind: 'staged', sourceIds: []}],
@@ -61,7 +72,7 @@ describe('EventCard 叙事与溯源', () => {
     renderCard({
       narrative: [
         {text: '天忽然暗下来。', kind: 'staged', sourceIds: []},
-        {text: '有人说这段路雨天打滑。', kind: 'story', sourceIds: ['s0']},
+        {text: '有人说这段路雨天打滑。', kind: 'story', sourceIds: ['https://www.zhihu.com/answer/1']},
       ],
     });
     expect(screen.getAllByTestId('staged-badge')).toHaveLength(1);

@@ -65,6 +65,23 @@ for (const path of [
     assert.ok(event.data && typeof event.data === 'object', `${path}: event data must be an object`);
   }
 }
+// 奇旅逐句溯源：sourceIds 引用的是本任务来源卡的 url；fact/story 必须有来源，link/staged 不带来源。
+const checkQilvItems = (path, items, sources) => {
+  const urls = new Set(sources.map((s) => s.url));
+  for (const item of items) {
+    for (const id of item.sourceIds) assert.ok(urls.has(id), `${path}: sourceId ${id} is not a source card url`);
+    if (item.kind === 'fact' || item.kind === 'story') assert.ok(item.sourceIds.length > 0, `${path}: ${item.kind} line without source`);
+    if (item.kind === 'link' || item.kind === 'staged') assert.equal(item.sourceIds.length, 0, `${path}: ${item.kind} line must not cite sources`);
+  }
+};
+{
+  const events = await readJson('streams/qilv-narrate-success.json');
+  const lines = events.filter((e) => e.type === 'qilv.line').map((e) => e.data);
+  const sources = events.filter((e) => e.type === 'qilv.sources').flatMap((e) => e.data.sources);
+  checkQilvItems('qilv-narrate-success', lines, sources);
+  const occurred = (await readJson('streams/qilv-event-success.json')).filter((e) => e.type === 'qilv.event');
+  for (const e of occurred) checkQilvItems('qilv-event-success', e.data.narrative, e.data.sources);
+}
 const reconnect = await readJson('streams/transport.json');
 assert.ok(Number.isInteger(reconnect.disconnectAfterEvents) && reconnect.disconnectAfterEvents > 0);
 

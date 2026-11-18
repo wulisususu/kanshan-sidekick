@@ -509,7 +509,8 @@ describe('用户回应与旅程状态（B5）', () => {
 
     const again = await arrive(s, journeyId);
     expect(again.statusCode).toBe(200);
-    expect(again.json().data.skippedCount).toBe(0);
+    // V1.3.1：重复到达返回同一份结果（首次到达时间 + 累计统计），而不是本次新跳过的 0 条
+    expect(again.json().data).toEqual(res.json().data);
 
     const newRow = app.db.prepare('SELECT status FROM qilv_journey_events WHERE id = ?').get(event.eventId) as { status: string };
     expect(newRow.status).toBe('skipped');

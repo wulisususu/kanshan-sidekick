@@ -495,6 +495,8 @@ export interface paths {
         /**
          * 回应一个路上事件（选项或自由文本，只允许一次有效回应）
          * @description 事件被回应后进入 answered，重复提交返回 409 QILV_EVENT_ANSWERED；回应由刘看山口吻生成。
+         *     V1.3.1：建议携带 Idempotency-Key。响应丢失后用同一个 key 重试，返回第一次的回应（响应头 Idempotent-Replayed: true），
+         *     而不是 409；不同 key 或不带 key 的重复回应仍是 409。幂等记录按会话归属隔离。
          */
         post: operations["replyQilvJourneyEvent"];
         delete?: never;
@@ -515,6 +517,7 @@ export interface paths {
         /**
          * 快进到达（剩余事件跳过，旅程收尾）
          * @description 未回应的事件批量置为 skipped、旅程标记 arrived；重复调用幂等。
+         *     V1.3.1：重复或并发调用返回同一份结果（arrivedAt 为首次到达时间，answeredCount / skippedCount 为旅程的累计数）。
          */
         post: operations["arriveQilvJourney"];
         delete?: never;
@@ -2184,6 +2187,8 @@ export interface operations {
             header?: {
                 /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
                 "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description 创建任务 POST 建议提供，防止重复提交和重复消耗额度。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
             };
             path?: never;
             cookie?: never;

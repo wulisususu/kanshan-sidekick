@@ -22,7 +22,7 @@ const planData = (over: Partial<QilvJourneyPlanData> = {}): QilvJourneyPlanData 
 const eventData = (over: Partial<QilvEventData> = {}): QilvEventData => ({
   eventId: 'ev_1',
   theme: 'scenery',
-  narrative: [{text: '路边开着油菜花。', kind: 'story', sourceIds: ['s0']}],
+  narrative: [{text: '路边开着油菜花。', kind: 'story', sourceIds: ['https://www.zhihu.com/question/1/answer/1']}],
   options: [
     {optionId: 'opt_a', label: '停下来看看'},
     {optionId: 'opt_b', label: '继续赶路'},
@@ -146,7 +146,7 @@ describe('4. 返回沙盘不丢已完成事件', () => {
   });
 
   it('已到达的旅程 RESUME 后仍是 arrived', () => {
-    const s = run(planned(), {type: 'FAST_FORWARD'}, {type: 'BACK_TO_SANDBOX'}, {type: 'RESUME'});
+    const s = run(planned(), {type: 'FAST_FORWARD'}, {type: 'ARRIVED', answeredCount: 0, skippedCount: 0}, {type: 'BACK_TO_SANDBOX'}, {type: 'RESUME'});
     expect(s.phase).toBe('arrived');
   });
 });
@@ -176,23 +176,36 @@ describe('5. 幂等守卫：重复点击不重复创建任务', () => {
   });
 });
 
-describe('6. 快进到达后锁住事件', () => {
-  it('FAST_FORWARD 直接 arrived', () => {
+describe('6. 快进到达：服务端确认后才算到达（I1-4）', () => {
+  it('FAST_FORWARD 进入 arriving（等待服务端确认），不直接显示 arrived', () => {
     const s = run(planned(), {type: 'FAST_FORWARD'});
+    expect(s.phase).toBe('arriving');
+    expect(s.current).toBeNull();
+  });
+
+  it('服务端确认（ARRIVED）后才进入 arrived', () => {
+    const s = run(planned(), {type: 'FAST_FORWARD'}, {type: 'ARRIVED', answeredCount: 1, skippedCount: 2});
     expect(s.phase).toBe('arrived');
-    expect(s.current).toBeNull();
+    expect(s.skippedCount).toBe(2);
   });
 
-  it('到达后不可再请求事件（对应后端 409 QILV_JOURNEY_ARRIVED）', () => {
-    const s = run(planned(), {type: 'FAST_FORWARD'});
-    expect(s.canRequestEvent).toBe(false);
+  it('到达请求失败 → 回到 onRoad 并带错误，可重试', () => {
+    const s = run(planned(), {type: 'FAST_FORWARD'}, {type: 'ARRIVE_FAILED', message: '网络断了'});
+    expect(s.phase).toBe('onRoad');
+    expect(s.error).toBe('网络断了');
   });
 
-  it('到达后迟到的 EVENT_ARRIVED 被丢弃', () => {
-    const base = run(planned(), {type: 'FAST_FORWARD'});
-    const s = journeyReducer(base, {type: 'EVENT_ARRIVED', event: eventData()});
-    expect(s).toEqual(base);
-    expect(s.current).toBeNull();
+  it('arriving 与 arrived 都不可再请求事件（对应后端 409 QILV_JOURNEY_ARRIVED）', () => {
+    expect(run(planned(), {type: 'FAST_FORWARD'}).canRequestEvent).toBe(false);
+    expect(run(planned(), {type: 'FAST_FORWARD'}, {type: 'ARRIVED', answeredCount: 0, skippedCount: 0}).canRequestEvent).toBe(false);
+  });
+
+  it('到达途中 / 到达后迟到的 EVENT_ARRIVED 被丢弃', () => {
+    for (const base of [run(planned(), {type: 'FAST_FORWARD'}), run(planned(), {type: 'FAST_FORWARD'}, {type: 'ARRIVED', answeredCount: 0, skippedCount: 0})]) {
+      const s = journeyReducer(base, {type: 'EVENT_ARRIVED', event: eventData()});
+      expect(s).toEqual(base);
+      expect(s.current).toBeNull();
+    }
   });
 
   it('ARRIVED 带回统计数字', () => {
@@ -210,7 +223,7 @@ describe('7. staged 情境演绎必须明示', () => {
       event: eventData({
         narrative: [
           {text: '天忽然下起雨。', kind: 'staged', sourceIds: []},
-          {text: '有人说这段路雨天打滑。', kind: 'story', sourceIds: ['s0']},
+          {text: '有人说这段路雨天打滑。', kind: 'story', sourceIds: ['https://www.zhihu.com/question/1/answer/1']},
         ],
       }),
     });
@@ -224,6 +237,34 @@ describe('7. staged 情境演绎必须明示', () => {
 
   it('没有进行中事件时不需要角标', () => {
     expect(planned().needsStagedBadge).toBe(false);
+  });
+});
+
+describe('回应失败可重试（I1-4：不能悄悄当成跳过）', () => {
+  it('REPLY_FAILED 保留当前事件、不前进、不计入 completed，并记下错误', () => {
+    const base = run(planned(), {type: 'EVENT_ARRIVED', event: eventData()});
+    const s = journeyReducer(base, {type: 'REPLY_FAILED', eventId: 'ev_1', message: '回应没送到'});
+    expect(s.current?.eventId).toBe('ev_1');
+    expect(s.legIndex).toBe(0);
+    expect(s.completed).toHaveLength(0);
+    expect(s.skippedCount).toBe(0);
+    expect(s.replyError).toBe('回应没送到');
+  });
+
+  it('重试成功后清掉错误并正常推进', () => {
+    const s = run(
+      planned(),
+      {type: 'EVENT_ARRIVED', event: eventData()},
+      {type: 'REPLY_FAILED', eventId: 'ev_1', message: '回应没送到'},
+      {type: 'REPLIED', eventId: 'ev_1', reply: '好', nextLegIndex: 1, finished: false},
+    );
+    expect(s.replyError).toBeNull();
+    expect(s.completed).toHaveLength(1);
+  });
+
+  it('迟到的 REPLY_FAILED（eventId 不符）被忽略', () => {
+    const base = run(planned(), {type: 'EVENT_ARRIVED', event: eventData()});
+    expect(journeyReducer(base, {type: 'REPLY_FAILED', eventId: 'ev_old', message: 'x'})).toEqual(base);
   });
 });
 

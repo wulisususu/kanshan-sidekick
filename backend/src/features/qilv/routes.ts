@@ -175,8 +175,11 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
       requireFeature(req, 'qilv');
       const session = sessionOf(req);
       const mode = dataModeOf(req);
-      const data: QilvReplyData = await replyToEvent({ model, journeys }, session.ownerKey, req.body, mode === 'mock');
-      sendOk(req, reply, data, mode);
+      // V1.3.1：同一 Idempotency-Key 重试回放第一次的回应（响应丢失后客户端安全重试，不会得到 409）
+      return withIdempotency(req, reply, `qilv.reply:${req.body.eventId}`, async () => {
+        const data: QilvReplyData = await replyToEvent({ model, journeys }, session.ownerKey, req.body, mode === 'mock');
+        return { status: 200, body: { data, meta: successMeta(req, mode, app.clock) } };
+      });
     },
   );
 
