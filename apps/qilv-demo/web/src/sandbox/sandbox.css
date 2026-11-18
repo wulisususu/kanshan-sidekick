@@ -95,11 +95,11 @@
 }
 .sandbox-foreground {
   bottom: 0;
-  height: 22%;
+  height: 30%;
   background:
-    radial-gradient(80% 120% at 12% 100%, rgba(58, 48, 34, 0.75), transparent 70%),
-    radial-gradient(70% 110% at 88% 100%, rgba(48, 42, 30, 0.7), transparent 72%),
-    linear-gradient(180deg, transparent, rgba(24, 20, 14, 0.55));
+    radial-gradient(80% 120% at 12% 100%, rgba(58, 48, 34, 0.7), transparent 72%),
+    radial-gradient(70% 110% at 88% 100%, rgba(48, 42, 30, 0.65), transparent 74%),
+    linear-gradient(180deg, transparent 0%, rgba(90, 78, 56, 0.28) 38%, rgba(24, 20, 14, 0.6) 100%);
 }
 
 .sandbox-hotspots {
@@ -278,10 +278,10 @@
 /* ───────── 悬停信息卡 ───────── */
 .city-info {
   position: absolute;
-  translate: -50% calc(-100% - 7cqw);
-  min-width: 16cqw;
-  max-width: 24cqw;
-  padding: 1cqw 1.3cqw;
+  translate: -50% calc(-100% - 9cqw);
+  min-width: 13cqw;
+  max-width: 18cqw;
+  padding: 0.85cqw 1.1cqw;
   border-radius: 0.9cqw;
   background: rgba(16, 22, 32, 0.9);
   border: 1px solid rgba(255, 255, 255, 0.16);
@@ -292,25 +292,39 @@
   z-index: 5;
   animation: info-in 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.3, 1)) both;
 }
+/* 小箭头指回它所属的地标，避免卡片压在别的城市上时指向不明 */
+.city-info::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: -0.5cqw;
+  width: 1cqw;
+  height: 1cqw;
+  translate: -50% 0;
+  rotate: 45deg;
+  background: rgba(16, 22, 32, 0.9);
+  border-right: 1px solid rgba(255, 255, 255, 0.16);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
 @keyframes info-in {
   from {
     opacity: 0;
-    translate: -50% calc(-100% - 6cqw);
+    translate: -50% calc(-100% - 8cqw);
   }
 }
 .city-info-name {
   margin: 0;
-  font-size: 1.7cqw;
+  font-size: 1.5cqw;
 }
 .city-info-tagline {
   margin: 0.3em 0 0;
-  font-size: 1.15cqw;
+  font-size: 1.02cqw;
   color: rgba(255, 220, 170, 0.95);
 }
 .city-info-intro {
-  margin: 0.45em 0 0;
-  font-size: 1.1cqw;
-  line-height: 1.6;
+  margin: 0.4em 0 0;
+  font-size: 0.98cqw;
+  line-height: 1.55;
   color: rgba(255, 255, 255, 0.78);
 }
 .city-info-status {
@@ -453,12 +467,135 @@
   border-color: rgba(255, 255, 255, 0.4);
 }
 
+/* ───────── 冒险路线（F3B）─────────
+   几何来自 routes.ts，这里只负责画：暗色轨道 + 流动光带。
+   全部原生 SVG + CSS，不引绘图库、不依赖素材。 */
+.route-layer {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+}
+/* 注意：vector-effect: non-scaling-stroke 下，stroke-width 与 dasharray
+   都按【屏幕像素】计。viewBox 是 0→1，若在这里写 0.006 会细到看不见。 */
+/* 辉光：viewBox 为 0→1 时 CSS filter 的 blur/drop-shadow 会被滤镜区域裁掉
+   （实测包围盒不扩展），所以用多层描边由宽到窄叠出光晕。 */
+.route-halo-outer {
+  fill: none;
+  stroke: rgba(255, 176, 86, 0.16);
+  stroke-width: 22px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.route-halo-inner {
+  fill: none;
+  stroke: rgba(255, 198, 118, 0.3);
+  stroke-width: 14px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.route-track {
+  fill: none;
+  stroke: rgba(10, 16, 26, 0.6);
+  stroke-width: 7px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.route-flow {
+  fill: none;
+  stroke: rgba(255, 242, 208, 1);
+  stroke-width: 4px;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+  animation: route-flow 2.4s linear infinite;
+}
+@keyframes route-flow {
+  to {
+    stroke-dashoffset: -64px;
+  }
+}
+/* 当前行程：更亮、更粗、更快 */
+.route-group.active .route-halo-outer {
+  stroke: rgba(255, 186, 96, 0.3);
+  stroke-width: 34px;
+}
+.route-group.active .route-halo-inner {
+  stroke: rgba(255, 206, 128, 0.5);
+  stroke-width: 20px;
+}
+.route-group.active .route-track {
+  stroke: rgba(10, 16, 26, 0.75);
+  stroke-width: 9px;
+}
+.route-group.active .route-flow {
+  stroke: #fffdf6;
+  stroke-width: 6px;
+  animation-duration: 1.4s;
+}
+.route-group:not(.active) .route-halo-outer,
+.route-group:not(.active) .route-halo-inner {
+  opacity: 0.55;
+}
+.route-group:not(.active) .route-flow {
+  opacity: 0.55;
+}
+
+/* ───────── 沿路线行进的旅行者 ───────── */
+.traveler {
+  position: absolute;
+  translate: -50% -82%;
+  width: 3cqw;
+  height: 3cqw;
+  /* 压在路线之上、地标之下：避免人形嵌进地标球里 */
+  z-index: 2;
+  pointer-events: none;
+  transition: left 120ms linear, top 120ms linear;
+}
+/* 描边光圈：即使经过地标球面也能读出"这是个独立的人" */
+.traveler::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 150%;
+  height: 150%;
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(10, 16, 26, 0.5), rgba(10, 16, 26, 0) 68%);
+}
+.traveler img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  transform: scaleX(var(--facing, 1));
+  filter: drop-shadow(0 5px 10px rgba(0, 0, 0, 0.5));
+}
+.traveler .traveler-placeholder {
+  position: absolute;
+  inset: 0;
+}
+.traveler-shadow {
+  position: absolute;
+  left: 50%;
+  bottom: -6%;
+  width: 54%;
+  height: 12%;
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.45), transparent 70%);
+}
+
 @media (prefers-reduced-motion: reduce) {
   .sandbox,
   .sandbox-pet,
+  .traveler,
   .city-hotspot {
     transition: none;
   }
+  .route-flow,
   .city-hotspot.status-open[data-active='true'] .city-landmark::after,
   .city-hotspot[data-blocked='true'] {
     animation: none;

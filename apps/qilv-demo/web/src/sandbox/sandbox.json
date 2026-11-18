@@ -46,8 +46,8 @@
     }
   ],
   "routes": [
-    {"from": "nanjing", "to": "hangzhou", "curve": 0.18},
-    {"from": "nanjing", "to": "shanghai", "curve": -0.14},
-    {"from": "hangzhou", "to": "shanghai", "curve": 0.12}
+    {"from": "nanjing", "to": "hangzhou", "curve": 0.34},
+    {"from": "nanjing", "to": "shanghai", "curve": -0.3},
+    {"from": "hangzhou", "to": "shanghai", "curve": 0.28}
   ]
 }

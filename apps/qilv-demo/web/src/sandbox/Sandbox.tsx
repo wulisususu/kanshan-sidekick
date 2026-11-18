@@ -1,6 +1,8 @@
-import {useCallback, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
 import sandboxJson from './sandbox.json';
-import {PetPlaceholder} from '../stage/PetPlaceholder';
+import {RouteLayer, type RouteItem} from './RouteLayer';
+import {Traveler} from './Traveler';
+import {buildRoute} from './routes';
 
 export type CityStatus = 'open' | 'preview' | 'coming-soon';
 export type SandboxCity = {
@@ -18,6 +20,7 @@ export type SandboxCity = {
 type SandboxConfig = {
   world: {base: string; layers: {far: string; near: string}};
   cities: SandboxCity[];
+  routes: {from: string; to: string; curve: number}[];
 };
 
 export const sandboxConfig = sandboxJson as unknown as SandboxConfig;
@@ -46,13 +49,55 @@ export function Sandbox({onEnterCity, zoomingCityId = null}: Props) {
   const [farFailed, setFarFailed] = useState(false);
   const [nearFailed, setNearFailed] = useState(false);
   const [landmarkFailed, setLandmarkFailed] = useState<Record<string, boolean>>({});
-  const [petFailed, setPetFailed] = useState(false);
   const [activeId, setActiveId] = useState<string | null>(null);
   const [blockedId, setBlockedId] = useState<string | null>(null);
 
   const refs = useRef<Record<string, HTMLButtonElement | null>>({});
 
   const active = activeId ? cities.find((c) => c.id === activeId) ?? null : null;
+
+  // ───────── 冒险路线：按配置把城市两两连成弯道 ─────────
+  const routeItems: RouteItem[] = useMemo(() => {
+    const byId = new Map(cities.map((c) => [c.id, c]));
+    return sandboxConfig.routes.flatMap(({from, to, curve}) => {
+      const a = byId.get(from);
+      const b = byId.get(to);
+      if (!a || !b) return [];
+      return [{
+        id: `${from}-${to}`,
+        route: buildRoute({x: a.x, y: a.y}, {x: b.x, y: b.y}, curve),
+        label: `${a.name} → ${b.name}`,
+      }];
+    });
+  }, [cities]);
+
+  // 悬停某个城市时，高亮通往它的那条路线
+  const activeRouteId = useMemo(() => {
+    if (!activeId) return null;
+    return routeItems.find((r) => r.id.endsWith(`-${activeId}`) || r.id.startsWith(`${activeId}-`))?.id ?? null;
+  }, [activeId, routeItems]);
+
+  // 旅行者沿当前高亮路线来回走；没有高亮时走第一条
+  const tourRoute = (activeRouteId ? routeItems.find((r) => r.id === activeRouteId) : routeItems[0]) ?? null;
+  const [progress, setProgress] = useState(0);
+  useEffect(() => {
+    if (!tourRoute) return;
+    if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      setProgress(0.5);
+      return;
+    }
+    let raf = 0;
+    const start = performance.now();
+    const CYCLE = 7200;
+    const tick = (now: number) => {
+      const phase = ((now - start) % CYCLE) / CYCLE;
+      // 0→1→0 来回走，让画卷始终有人在动
+      setProgress(phase < 0.5 ? phase * 2 : 2 - phase * 2);
+      raf = requestAnimationFrame(tick);
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [tourRoute]);
 
   const activate = useCallback(
     (city: SandboxCity) => {
@@ -98,6 +143,8 @@ export function Sandbox({onEnterCity, zoomingCityId = null}: Props) {
       {!nearFailed && (
         <img className="sandbox-layer near" src={sandboxConfig.world.layers.near} alt="" aria-hidden onError={() => setNearFailed(true)} draggable={false} />
       )}
+
+      <RouteLayer routes={routeItems} activeId={activeRouteId} />
 
       <div className="sandbox-hotspots">
         {cities.map((c) => {
@@ -145,14 +192,8 @@ export function Sandbox({onEnterCity, zoomingCityId = null}: Props) {
           );
         })}
 
-        {/* 中性角色占位：pet 素材缺失时也必须看得见一个人，不能只剩影子 */}
-        <span className="sandbox-pet" style={{left: `${(active ?? cities[0]).x * 100}%`, top: `${(active ?? cities[0]).y * 100}%`}}>
-          {petFailed ? (
-            <PetPlaceholder />
-          ) : (
-            <img className="sandbox-pet-img" src="/pet/wander.gif" alt="旅行者" onError={() => setPetFailed(true)} draggable={false} />
-          )}
-        </span>
+        {/* 旅行者沿弯道行进；GIF 缺失时三级降级到可见的中性占位（D7） */}
+        {tourRoute ? <Traveler route={tourRoute.route} progress={progress} /> : null}
       </div>
 
       {active ? (

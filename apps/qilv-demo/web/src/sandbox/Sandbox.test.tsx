@@ -138,13 +138,16 @@ describe('Sandbox 素材缺失降级', () => {
 
   it('pet GIF 缺失时沙盘仍有可见的中性角色占位（不得只剩阴影）', () => {
     const {container} = render(<Sandbox onEnterCity={vi.fn()} />);
+    // 旅行者是三级降级：walk.gif → wander.gif → 中性占位，
+    // 所以要把两级 GIF 都打失败才会落到占位
+    breakAllImages(container);
     breakAllImages(container);
     const ph = screen.getByTestId('pet-placeholder');
     expect(ph.getAttribute('data-pet-placeholder')).toBe('true');
     // 必须是可见的角色本体，而不是仅有阴影
     expect(ph.querySelector('[data-part="body"]')).toBeTruthy();
     // 必须与正式素材明确区分
-    expect(ph.textContent).toContain('临时占位');
+    expect(ph.getAttribute('aria-label')).toContain('临时占位');
   });
 
   it('素材齐全时不渲染任何占位元素', () => {
