@@ -81,7 +81,7 @@
 | 上游模型不可用（UPSTREAM_UNAVAILABLE，可重试） | live + 替身 | 通过 |
 | QUOTA_EXHAUSTED：讲解失败、不产出台词 | live + 替身，`QUOTA_GENERAL_MODEL=0` | 通过 |
 
-`node _e2e/journey-live.mjs`：**51 项检查全部通过**。
+`node _e2e/journey-live.mjs`：**50 项检查全部通过**。
 - 共 20 次 API 调用，全部 2xx：sessions 1、plan 2、event 3、reply 2、arrive 2、narrate 3、SSE 7。
 - 页面刷新后复用会话，没有重新申请。
 - 没有控制台错误。
@@ -98,3 +98,34 @@
 ### 测试稳定性（前端）
 - 偶发的 `Vitest caught 1 unhandled error … ReferenceError: window is not defined`（报错来自 `Sandbox.test.tsx`）：点击不可进入的城市后，Sandbox 起了一个 800ms 的复位定时器，组件卸载时没有清掉。测试环境拆除后定时器才触发，回调里还在更新 React 状态。修复：卸载时清除定时器，并补了单测。修复后在 tsc 和 vite build 并发运行的负载下连续 4 轮全量测试，都没有再出现未处理错误；修复前 2 轮里复现过 1 次。
 - 前端新增 `@types/node` 开发依赖，只给 `src/integration`（node 环境的联调测试）做类型检查。这部分有单独的 `tsconfig.integration.json`，Node 的类型不会进入浏览器代码的类型检查。
+
+## I4 完整回归（服务器 afu 的 Docker 容器内执行）
+
+开发机不再跑验收。验收在服务器 124（`ssh afu`）的 Docker 里隔离执行，见 `deploy/qilv-it/`：
+- 镜像：`node:22-alpine` + Chromium + 中文字体；
+- 限制：`--cpus 2 --memory 1600m`，不映射端口，不读取真实密钥；
+- 宿主机上的 `kanshan-backend` 服务全程 `active`，没有被触碰。
+
+2026-11-18 结果（`f22dfb7` + I4 工作区，Node 22.23.3）：**21/21 全部通过，容器退出码 0。**
+
+| 步骤 | 结果 |
+|---|---|
+| 城市目录校验、`sync --check`、共享 Mock 校验 | 通过 |
+| 后端 `api:types`（生成结果与提交一致）、`typecheck`、`npm test`（371 通过 / 4 跳过）、`build`、`check:secrets` | 通过 |
+| 前端 `npm test`（357）、`typecheck`（含 node 联调代码）、`build`、`test:integration`（22，真实 Fastify） | 通过 |
+| `journey-live.mjs`（真实后端，50 项）：共 20 次 API 调用，全部 2xx | 通过 |
+| `walk.mjs`、`walk-qh.mjs`、`sandbox.mjs`（24）、`routes.mjs`（23）、`hangzhou.mjs`（17） | 通过 |
+| `journey.mjs`（停掉后端后验证离线降级，26 项） | 通过 |
+
+### 本阶段改动
+- **新增 `deploy/qilv-it/`**：`Dockerfile`、`run.sh`（全量验收）、`probe.mjs`（页面加载诊断，也用作 Vite 预热）、`counts.sh`（汇总测试数量）、`README.md`。
+- **E2E 脚本**：
+  - 新增两个环境变量：`E2E_NAV_TIMEOUT`（导航超时，默认 30s）和 `E2E_SLOW`（固定等待的倍率，默认 1）。容器里 Chromium 是软件渲染，又只分到 2 核，所以容器内分别设为 90s 和 2.5。这只拉长等待时间，断言不变。
+  - `journey.mjs` 的前提改为“后端不可达”（经代理返回 5xx，或未配代理时返回 404），并新增一条检查：数据来源必须标为离线演示。
+- **容器里浏览器 E2E 用生产构建 + `vite preview`**：preview 同样代理 `/api/v1`。开发服务器在容器里首屏冷启动要 13–18s，生产构建约 6s，也更接近实际部署。
+- **`apps/qilv-demo/README.md`**：新增“连接后端（联调）”一节，说明 Mock / 受控 Live / 正式部署 / 后端不可达四种模式，以及测试命令。
+
+### 非阻塞记录
+- **刘看山官方 GIF 不在仓库里**（IP 限制，`.gitignore` 已排除）。`walk` / `walk-qh` 会记录 `pet/*.gif` 请求失败，界面显示中性占位，这两个脚本本身照常通过。
+- **`apps/qilv-demo/_e2e/package-lock.json` 没有提交**：主工作区里它同样是未跟踪状态，维持原样。
+- **验收在服务器上跑一次约 25 分钟**，主要耗时在容器内的浏览器 E2E。

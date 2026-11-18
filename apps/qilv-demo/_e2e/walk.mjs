@@ -5,7 +5,8 @@ import {mkdirSync} from 'node:fs';
 const URL = process.env.DEMO_URL ?? 'http://127.0.0.1:5180/';
 const OUT = './shots';
 mkdirSync(OUT, {recursive: true});
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+// E2E_SLOW：受限环境下放大固定等待（只拉长等待，断言不变）
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms * Number(process.env.E2E_SLOW ?? 1)));
 
 const browser = await puppeteer.launch({
   executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
@@ -14,6 +15,8 @@ const browser = await puppeteer.launch({
   defaultViewport: {width: 1600, height: 960},
 });
 const page = await browser.newPage();
+// 受限环境（如服务器容器内的软件渲染）可放宽导航超时；默认与 puppeteer 一致 30s，断言不变
+page.setDefaultNavigationTimeout(Number(process.env.E2E_NAV_TIMEOUT ?? 30000));
 const errors = [];
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
 page.on('pageerror', (e) => errors.push(String(e)));
