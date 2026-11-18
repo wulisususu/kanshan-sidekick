@@ -47,6 +47,10 @@ export const qilvMigrations: Migration[] = [
       CREATE INDEX qilv_events_journey ON qilv_journey_events(journey_id, leg_index);
     `,
   },
+  {
+    id: 'qilv-003-arrived-at',
+    sql: `ALTER TABLE qilv_journeys ADD COLUMN arrived_at INTEGER;`,
+  },
 ];
 
 export interface JourneyRow {
@@ -122,5 +126,47 @@ export class JourneyStore {
       for (const c of JSON.parse(row.sources_json) as { url: string }[]) urls.add(c.url);
     }
     return urls;
+  }
+
+  // ---------- 回应与到达（B5） ----------
+
+  getEvent(eventId: string): { id: string; journeyId: string; legIndex: number; status: string; options: { optionId: string; label: string }[]; narrative: { text: string }[] } | undefined {
+    const row = this.db.prepare('SELECT * FROM qilv_journey_events WHERE id = ?').get(eventId) as
+      | { id: string; journey_id: string; leg_index: number; status: string; options_json: string | null; narrative_json: string | null }
+      | undefined;
+    if (!row) return undefined;
+    return {
+      id: row.id,
+      journeyId: row.journey_id,
+      legIndex: row.leg_index,
+      status: row.status,
+      options: row.options_json ? (JSON.parse(row.options_json) as { optionId: string; label: string }[]) : [],
+      narrative: row.narrative_json ? (JSON.parse(row.narrative_json) as { text: string }[]) : [],
+    };
+  }
+
+  /** 原子回应：只有 pending 状态能被回答一次（并发重复回应第二个落空）。 */
+  answerEvent(eventId: string, kind: 'choice' | 'text', answerText: string): boolean {
+    const r = this.db
+      .prepare("UPDATE qilv_journey_events SET status = 'answered', answer_kind = ?, answer_text = ?, answered_at = ? WHERE id = ? AND status = 'pending'")
+      .run(kind, answerText, this.now(), eventId);
+    return Number((r as { changes?: number }).changes ?? 0) === 1;
+  }
+
+  setReply(eventId: string, reply: string): void {
+    this.db.prepare('UPDATE qilv_journey_events SET reply_text = ? WHERE id = ?').run(reply, eventId);
+  }
+
+  /** 快进到达：pending → skipped，旅程标记 arrived（幂等，返回本次统计与到达时间）。 */
+  arrive(journeyId: string): { answeredCount: number; skippedCount: number; arrivedAt: number } {
+    const t = this.now();
+    const skipped = this.db.prepare("UPDATE qilv_journey_events SET status = 'skipped', answered_at = ? WHERE journey_id = ? AND status = 'pending'").run(t, journeyId);
+    const answered = this.db.prepare("SELECT COUNT(*) AS n FROM qilv_journey_events WHERE journey_id = ? AND status = 'answered'").get(journeyId) as { n: number };
+    const row = this.db.prepare('SELECT arrived_at FROM qilv_journeys WHERE id = ?').get(journeyId) as { arrived_at: number | null } | undefined;
+    if (row && row.arrived_at === null) {
+      this.db.prepare("UPDATE qilv_journeys SET status = 'arrived', arrived_at = ?, updated_at = ? WHERE id = ? AND arrived_at IS NULL").run(t, t, journeyId);
+      return { answeredCount: answered.n, skippedCount: Number((skipped as { changes?: number }).changes ?? 0), arrivedAt: t };
+    }
+    return { answeredCount: answered.n, skippedCount: 0, arrivedAt: row?.arrived_at ?? t };
   }
 }

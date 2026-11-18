@@ -5,7 +5,7 @@
 import type { FastifyPluginAsync } from 'fastify';
 import { ref } from '../../core/contract.js';
 import { AppError } from '../../core/errors.js';
-import { successMeta } from '../../core/http.js';
+import { sendOk, successMeta } from '../../core/http.js';
 import { withIdempotency } from '../../core/idempotency.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
 import type { QilvJourneyPlanData, QilvJourneyPlanRequest, QilvJourneyEventRequest, QilvNarrateRequest, QilvTaskCreated } from '../../core/types.js';
@@ -18,7 +18,8 @@ import { sceneOf } from './scenes.js';
 import { JourneyStore } from './journey-store.js';
 import { mockPlan, planJourney } from './journey-plan.js';
 import { THEMES, createQilvJourneyEventEngine } from './journey-event.js';
-import type { QilvEventData } from '../../core/types.js';
+import { replyToEvent } from './journey-reply.js';
+import type { QilvEventData, QilvJourneyArriveData, QilvJourneyReplyRequest, QilvReplyData } from '../../core/types.js';
 
 export const qilvRoutes: FastifyPluginAsync = async (app) => {
   const journeys = new JourneyStore(app.db, (prefix) => newId(prefix), app.clock.now);
@@ -30,7 +31,6 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
     quota,
     clock: app.clock,
     journeys,
-    newEventId: () => newId('evt'),
   });
   app.post<{ Body: QilvNarrateRequest }>('/qilv/narrate', { schema: { body: ref('QilvNarrateRequest') } }, async (req, reply) => {
     requireFeature(req, 'qilv');
@@ -127,7 +127,13 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
             run: async (ctx) => {
               const holder: { data?: QilvEventData } = {};
               const emit = (type: unknown, data: unknown) => {
-                if (type === 'qilv.event' && data && typeof data === 'object') holder.data = structuredClone(data) as QilvEventData;
+                // 脚本里的示意 eventId 改写为真实事件行 ID：对外（回应）与库内是同一个 ID
+                if (type === 'qilv.event' && data && typeof data === 'object') {
+                  const rewritten = { ...(data as object), eventId: eventRowId } as QilvEventData;
+                  holder.data = rewritten;
+                  ctx.emit('qilv.event', rewritten);
+                  return;
+                }
                 ctx.emit(type as never, data as never);
               };
               try {
@@ -156,6 +162,34 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
         const data: QilvTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'qilv', createdAt: snap.createdAt, journeyId: req.body.journeyId };
         return { status: 202, body: { data, meta: successMeta(req, mode, app.clock) } };
       });
+    },
+  );
+
+  // B5 回应：事件只允许一次有效回应（store 原子更新兜底并发）；choiceId 归属校验；跨会话 404
+  app.post<{ Body: QilvJourneyReplyRequest }>(
+    '/qilv/journey/reply',
+    { schema: { body: ref('QilvJourneyReplyRequest') } },
+    async (req, reply) => {
+      requireFeature(req, 'qilv');
+      const session = sessionOf(req);
+      const mode = dataModeOf(req);
+      const data: QilvReplyData = await replyToEvent({ model, journeys }, session.ownerKey, req.body, mode === 'mock');
+      sendOk(req, reply, data, mode);
+    },
+  );
+
+  // B5 快进到达：未回应事件批量 skipped、旅程收尾；幂等
+  app.post<{ Body: { journeyId: string } }>(
+    '/qilv/journey/arrive',
+    { schema: { body: ref('QilvJourneyArriveRequest') } },
+    async (req, reply) => {
+      requireFeature(req, 'qilv');
+      const session = sessionOf(req);
+      const mode = dataModeOf(req);
+      if (!journeys.get(req.body.journeyId, session.ownerKey)) throw new RouteAppError('QILV_JOURNEY_NOT_FOUND');
+      const r = journeys.arrive(req.body.journeyId);
+      const data: QilvJourneyArriveData = { arrivedAt: new Date(r.arrivedAt).toISOString(), answeredCount: r.answeredCount, skippedCount: r.skippedCount };
+      sendOk(req, reply, data, mode);
     },
   );
 };

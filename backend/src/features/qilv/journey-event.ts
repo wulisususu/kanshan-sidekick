@@ -40,7 +40,6 @@ export interface JourneyEventDeps {
   quota: QuotaManager;
   clock: Clock;
   journeys: JourneyStore;
-  newEventId: () => string;
 }
 
 interface RawItem {
@@ -148,7 +147,8 @@ export function createQilvJourneyEventEngine(deps: JourneyEventDeps) {
 
         const used = new Set(parsed.narrative.flatMap((n) => n.sourceIds));
         const sources = cards.filter((c) => used.has(c.url));
-        const data: QilvEventData = { eventId: deps.newEventId(), theme: theme.key, narrative: parsed.narrative, options: parsed.options, sources };
+        // 事件 ID = 路由层先建好的事件行 ID：对外（qilv.event/回应）与库内是同一个 ID
+        const data: QilvEventData = { eventId: input.eventRowId, theme: theme.key, narrative: parsed.narrative, options: parsed.options, sources };
         ctx.emit('qilv.event', data);
         deps.journeys.markPending(input.eventRowId, data.narrative, data.options, sources);
       } catch (err) {

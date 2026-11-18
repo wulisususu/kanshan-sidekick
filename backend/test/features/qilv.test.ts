@@ -375,8 +375,179 @@ describe('路上事件（B4）', () => {
     const res = await requestEvent(s, { journeyId, legIndex: 0 });
     expect(res.statusCode).toBe(202);
     const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
-    expect(snap.qilvEvent.eventId).toBe('evt-demo-1');
+    // 事件 ID 被改写为真实行 ID（与回应接口一致），不是脚本里的示意常量
+    expect(snap.qilvEvent.eventId).toMatch(/^evt_/);
     const row = (app.db.prepare('SELECT status FROM qilv_journey_events WHERE journey_id = ?').get(journeyId)) as { status: string };
     expect(row.status).toBe('pending');
   });
 });
+
+/** ---------- B5 用户回应与旅程状态 ---------- */
+const reply = (s: TestSession, body: unknown) =>
+  app!.inject({ method: 'POST', url: '/api/v1/qilv/journey/reply', headers: s.auth, payload: body as object });
+const arrive = (s: TestSession, journeyId: string) =>
+  app!.inject({ method: 'POST', url: '/api/v1/qilv/journey/arrive', headers: s.auth, payload: { journeyId } });
+
+/** 建旅程并生成一个已就绪（pending）事件。 */
+async function journeyWithEvent(s: TestSession): Promise<{ journeyId: string; event: { eventId: string; legIndex: number; options: { optionId: string }[] } }> {
+  const journeyId = await createJourney(s);
+  const res = await requestEvent(s, { journeyId, legIndex: 0 });
+  const snap = await waitForTask(app!, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+  return { journeyId, event: snap.qilvEvent };
+}
+
+describe('用户回应与旅程状态（B5）', () => {
+  it('选项回应：一次有效，落库 answered，返回刘看山的回应', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem({ url: 'https://www.zhihu.com/question/9/answer/99' })];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s);
+
+    const res = await reply(s, { journeyId, eventId: event.eventId, choiceId: event.options[0]!.optionId });
+    expect(res.statusCode).toBe(200);
+    expectContract(app, res, 'QilvReplyData');
+    const d = res.json().data;
+    expect(d.reply.length).toBeGreaterThan(0);
+    expect(d.finished).toBe(false);
+    expect(d.nextLegIndex).toBeGreaterThanOrEqual(0);
+    const row = app.db.prepare('SELECT * FROM qilv_journey_events WHERE id = ?').get(event.eventId) as { status: string; answer_kind: string; answer_text: string; reply_text: string };
+    expect(row.status).toBe('answered');
+    expect(row.answer_kind).toBe('choice');
+    expect(row.answer_text).toBe(event.options[0]!.optionId);
+    expect(row.reply_text).toBeTruthy();
+  });
+
+  it('自由文本回应同样一次有效', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s);
+    const res = await reply(s, { journeyId, eventId: event.eventId, text: '我想停下来看看' });
+    expect(res.statusCode).toBe(200);
+    const row = app.db.prepare('SELECT answer_kind FROM qilv_journey_events WHERE id = ?').get(event.eventId) as { answer_kind: string };
+    expect(row.answer_kind).toBe('text');
+  });
+
+  it('重复回应同一事件：409；并发双回应只成功一次', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s);
+    const first = await reply(s, { journeyId, eventId: event.eventId, choiceId: 'a' });
+    expect(first.statusCode).toBe(200);
+    const again = await reply(s, { journeyId, eventId: event.eventId, choiceId: 'a' });
+    expect(again.statusCode).toBe(409);
+    expect(again.json().error.code).toBe('QILV_EVENT_ANSWERED');
+
+    // 并发：第二个事件两条同时回应 → 恰好一条 200
+    const second = await requestEvent(s, { journeyId, legIndex: 1 });
+    const snap2 = await waitForTask(app, s, second.json().data.taskId, (t) => t.status === 'succeeded');
+    const [r1, r2] = await Promise.all([
+      reply(s, { journeyId, eventId: snap2.qilvEvent.eventId, choiceId: 'a' }),
+      reply(s, { journeyId, eventId: snap2.qilvEvent.eventId, choiceId: 'a' }),
+    ]);
+    expect([r1.statusCode, r2.statusCode].sort()).toEqual([200, 409]);
+  });
+
+  it('choiceId 不属于该事件选项：400；eventId 与 journeyId 不匹配：404', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s);
+    const badChoice = await reply(s, { journeyId, eventId: event.eventId, choiceId: 'zzz' });
+    expect(badChoice.statusCode).toBe(400);
+
+    const other = await journeyWithEvent(s);
+    const mismatch = await reply(s, { journeyId, eventId: other.event.eventId, choiceId: 'a' });
+    expect(mismatch.statusCode).toBe(404);
+  });
+
+  it('跨会话回应：404', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s1 = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s1);
+    const s2 = await newSession(app);
+    const res = await reply(s2, { journeyId, eventId: event.eventId, choiceId: 'a' });
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('快进到达：pending 变 skipped、旅程 arrived；幂等；到达后创建事件 409、回应 skipped 事件 409', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const { journeyId, event } = await journeyWithEvent(s);
+
+    const res = await arrive(s, journeyId);
+    expect(res.statusCode).toBe(200);
+    expectContract(app, res, 'QilvJourneyArriveData');
+    expect(res.json().data.skippedCount).toBe(1);
+    expect(res.json().data.answeredCount).toBe(0);
+    expect(res.json().data.arrivedAt).toBeTruthy();
+
+    const again = await arrive(s, journeyId);
+    expect(again.statusCode).toBe(200);
+    expect(again.json().data.skippedCount).toBe(0);
+
+    const newRow = app.db.prepare('SELECT status FROM qilv_journey_events WHERE id = ?').get(event.eventId) as { status: string };
+    expect(newRow.status).toBe('skipped');
+
+    const createAfter = await requestEvent(s, { journeyId, legIndex: 1 });
+    expect(createAfter.statusCode).toBe(409);
+    expect(createAfter.json().error.code).toBe('QILV_JOURNEY_ARRIVED');
+
+    const replySkipped = await reply(s, { journeyId, eventId: event.eventId, choiceId: 'a' });
+    expect(replySkipped.statusCode).toBe(409);
+  });
+
+  it('模型不可用：回应走固定模板仍 200；mock 模式给［示意］回应', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    (model as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = async () => {
+      throw new Error('down');
+    };
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    // 模型不可用：规划走规则降级；事件生成会失败 → 直接造一个 pending 事件测回应降级
+    const journeyId = await createJourney(s);
+    app.db
+      .prepare("INSERT INTO qilv_journey_events (id, journey_id, leg_index, theme, status, narrative_json, options_json, sources_json, created_at) VALUES (?, ?, 0, 'food', 'pending', '[]', ?, '[]', ?)")
+      .run('evt_probe_1', journeyId, JSON.stringify([{ optionId: 'a', label: '尝一口' }, { optionId: 'b', label: '赶路' }]), Date.now());
+    const res = await reply(s, { journeyId, eventId: 'evt_probe_1', choiceId: 'a' });
+    expect(res.statusCode).toBe(200);
+    expect(res.json().data.reply.length).toBeGreaterThan(0);
+
+    // mock 模式：事件回放脚本后回应，得到［示意］回应
+    const app2 = await makeApp();
+    const s2 = await newSession(app2);
+    const planRes = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/plan', headers: s2.auth, payload: { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' } });
+    const jid = planRes.json().data.journeyId;
+    const ev = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/event', headers: { ...s2.auth, 'x-kanshan-mock-scenario': 'qilv-event-success' }, payload: { journeyId: jid, legIndex: 0 } });
+    const snapEv = await waitForTask(app2, s2, ev.json().data.taskId, (t) => t.status === 'succeeded');
+    const r = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/reply', headers: s2.auth, payload: { journeyId: jid, eventId: snapEv.qilvEvent.eventId, choiceId: 'a' } });
+    expect(r.statusCode).toBe(200);
+    expect(r.json().data.reply).toContain('示意');
+    await app2.close();
+  });
+});
+
