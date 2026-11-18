@@ -8,7 +8,7 @@
  * - 模型引用了 allowed 之外的 url → 带错误反馈修复一次，修复后仍不合法的句子丢弃，保留合法句；
  * - 检索不到：只发一句 kind=link 的“暂无可验证资料”提示，来源为空，任务照常成功。
  */
-import type { ModelPort } from '../../core/model/port.js';
+import type { ModelMessage, ModelPort } from '../../core/model/port.js';
 import type { QuotaManager } from '../../core/quota.js';
 import type { CachedZhihuSearch } from '../../core/zhihu/search.js';
 import { sanitizeZhihuUrl, stripZhihuTitleSuffix } from '../../core/zhihu/url.js';
@@ -115,8 +115,8 @@ export function createQilvNarrationEngine(deps: NarrationDeps) {
       const userMsg = `景点：${scene.name}（南京）\n知乎来源片段：\n${excerpts}`;
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(MODEL_TIMEOUT_MS)]);
       // 模型不可用/超时一律按可重试的上游失败收口（任务 task.error retryable=true），不产出无来源内容
-      const chatJson = (messages: Parameters<ModelPort['chatJson']>[0]): Promise<string> =>
-        deps.model.chatJson(messages, signal).catch((err: unknown) => {
+      const chatJson = (messages: ModelMessage[]): Promise<string> =>
+        deps.model.chatJson({ messages }, signal).catch((err: unknown) => {
           if (err instanceof AppError) throw err;
           throw new AppError('UPSTREAM_UNAVAILABLE', { message: '讲解模型暂时不可用，稍后再试', cause: err });
         });
