@@ -121,18 +121,18 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
 
         let engine: QilvJourneyEventEnginePort;
         if (mode === 'mock') {
-          // 回放共享脚本；捕获 qilv.event 数据回写事件行（与 live 引擎同一条落库路径）
+          // 回放共享脚本。与 live 引擎严格同序：先 markPending 落库，成功后才向外 emit；
+          // 事件已被快进到达收口（skipped/answered）或不存在时不再投递。
           const script = app.mock.qilvScript(req.mockProfile!, 'journeyEvent');
           engine = {
             run: async (ctx) => {
-              const holder: { data?: QilvEventData } = {};
+              let landed = false;
               const emit = (type: unknown, data: unknown) => {
                 // 脚本里的示意 eventId 改写为真实事件行 ID：对外（回应）与库内是同一个 ID
                 if (type === 'qilv.event' && data && typeof data === 'object') {
-                  // 生成期间用户已快进到达：事件已被收口，不再投递一个无法回应的事件
-                  if (journeys.getEvent(eventRowId)?.status !== 'generating') return;
                   const rewritten = { ...(data as object), eventId: eventRowId } as QilvEventData;
-                  holder.data = rewritten;
+                  if (!journeys.markPending(eventRowId, rewritten.narrative, rewritten.options, rewritten.sources)) return;
+                  landed = true;
                   ctx.emit('qilv.event', rewritten);
                   return;
                 }
@@ -140,8 +140,8 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
               };
               try {
                 await scriptEngine<QilvJourneyEventInput>(script, app.config.mockTimeScale)({ ...ctx, emit } as never);
-                if (holder.data) journeys.markPending(eventRowId, holder.data.narrative, holder.data.options, holder.data.sources);
-                else journeys.removeEvent(eventRowId);
+                // 脚本没产出事件（或已被到达收口）：清理仍占着主题的 generating 行
+                if (!landed) journeys.removeEvent(eventRowId);
               } catch (err) {
                 journeys.removeEvent(eventRowId);
                 throw err;

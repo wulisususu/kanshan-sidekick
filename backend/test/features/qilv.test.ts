@@ -820,6 +820,8 @@ describe('mock 规划参数一致性', () => {
     expect(d.waypoints.at(-1).name).toContain('上海');
     expect(d.distanceKm).toBeGreaterThanOrEqual(300);
     expect(d.distanceKm).toBeLessThanOrEqual(450);
+    // drive 日均 450 km：约 365 km 按规则折算为 1 天（不是 3 天）
+    expect(d.daysApprox).toBe(1);
     expect(d.routeForDisplay.points.at(-1)).toEqual([121.47, 31.23]);
     expect(d.transport.category).toBe('drive');
   });
@@ -892,3 +894,59 @@ describe('服务重启后事件状态恢复', () => {
   });
 });
 
+
+describe('mock 事件与 live 时序一致', () => {
+  it('收到 qilv.event 时库内已是 pending，可立即回应成功', async () => {
+    // 放慢回放节奏（event→done 间隔 200ms），留出“收到事件当下”的观测窗口
+    app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '2' });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    const taskId = res.json().data.taskId as string;
+
+    let statusAtEmit: string | null = null;
+    let eventId = '';
+    const start = Date.now();
+    for (;;) {
+      const snap = (await app.inject({ method: 'GET', url: `/api/v1/tasks/${taskId}`, headers: s.auth })).json().data;
+      if (snap.qilvEvent) {
+        eventId = snap.qilvEvent.eventId as string;
+        const row = app.db.prepare('SELECT status FROM qilv_journey_events WHERE id = ?').get(eventId) as { status: string } | undefined;
+        statusAtEmit = row?.status ?? null;
+        break;
+      }
+      if (snap.status === 'succeeded' || snap.status === 'failed') break;
+      if (Date.now() - start > 3000) throw new Error('未等到 mock 事件');
+      await sleep(5);
+    }
+    // 事件对外可见的那一刻，数据库必须已经是 pending（不是脚本结束才补写）
+    expect(statusAtEmit).toBe('pending');
+
+    const rep = await reply(s, { journeyId, eventId, choiceId: 'a' });
+    expect(rep.statusCode).toBe(200);
+    const row = app.db.prepare('SELECT status FROM qilv_journey_events WHERE id = ?').get(eventId) as { status: string };
+    expect(row.status).toBe('answered');
+    await waitForTask(app, s, taskId, (t) => t.status === 'succeeded');
+  });
+
+  it('mock 生成中快进到达：不再 emit qilv.event，事件保持 skipped', async () => {
+    app = await makeApp({ KANSHAN_MOCK_TIME_SCALE: '2' });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    const taskId = res.json().data.taskId as string;
+
+    // 事件行在建任务时已同步插入 generating；脚本首个事件在 600ms 后，此时到达
+    const arrived = await arrive(s, journeyId);
+    expect(arrived.statusCode).toBe(200);
+    expect(arrived.json().data.skippedCount).toBe(1);
+
+    const snap = await waitForTask(app, s, taskId, (t) => t.status === 'succeeded' || t.status === 'failed');
+    expect(snap.status).toBe('succeeded');
+    expect(snap.qilvEvent).toBeNull();
+    const row = app.db.prepare('SELECT status FROM qilv_journey_events WHERE journey_id = ?').get(journeyId) as { status: string };
+    expect(row.status).toBe('skipped');
+  });
+});
