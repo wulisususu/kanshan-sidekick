@@ -128,6 +128,9 @@ button {
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
   container-type: inline-size;
 }
+.stage[data-hidden='true'] {
+  display: none;
+}
 .bg,
 .transition-video {
   position: absolute;
@@ -811,6 +814,15 @@ button {
   from {
     opacity: 0;
   }
+}
+
+/* D7：舞台上的中性占位角色（沙盘样式见 sandbox.css，二者共用 PetPlaceholder 组件） */
+.pet .pet-placeholder {
+  position: absolute;
+  inset: 0;
+}
+.pet .pet-placeholder .pet-ph-label {
+  font-size: 1.1cqw;
 }
 
 @media (prefers-reduced-motion: reduce) {

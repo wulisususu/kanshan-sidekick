@@ -36,6 +36,9 @@ const clickStage = (n = 1) =>
 
 await page.goto('http://127.0.0.1:5180/', {waitUntil: 'networkidle0'});
 await sleep(700);
+// F3 起入口是旅行沙盘：先走进南京
+await page.evaluate(() => document.querySelector('[data-city="nanjing"]')?.click());
+await sleep(1400);
 await page.evaluate(() => [...document.querySelectorAll('.chapter-card')].find((b) => b.textContent.includes('红山')).click());
 await sleep(1200);
 

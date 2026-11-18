@@ -16,9 +16,9 @@ const run = (state: StageState, ...actions: Parameters<typeof stageReducer>[1][]
   actions.reduce((s, a) => stageReducer(s, a), state);
 
 describe('createStageState', () => {
-  it('初始为 intro，章节与场景指向第一章开场', () => {
+  it('初始为沙盘，章节与场景指向第一章开场', () => {
     const s = createStageState();
-    expect(s.phase).toBe('intro');
+    expect(s.phase).toBe('sandbox');
     expect(s.chapterId).toBe(CH0.id);
     expect(s.sceneId).toBe(CH0.start);
     expect(s.lineIndex).toBe(0);
@@ -26,6 +26,7 @@ describe('createStageState', () => {
     expect(s.asked).toEqual([]);
     expect(s.pending).toBeNull();
     expect(s.videoFailed).toBe(false);
+    expect(s.cityId).toBeNull();
   });
 });
 
@@ -76,7 +77,7 @@ describe('NEXT_LINE', () => {
 
   it('非 stage 阶段忽略推进', () => {
     const s = run(createStageState(), {type: 'NEXT_LINE'});
-    expect(s.phase).toBe('intro');
+    expect(s.phase).toBe('sandbox');
     expect(s.lineIndex).toBe(0);
   });
 });
@@ -250,6 +251,95 @@ describe('ENDING', () => {
 
   it('非 stage 阶段不会被推进 ending', () => {
     const s = stageReducer(createStageState(), {type: 'ENDING'});
+    expect(s.phase).toBe('sandbox');
+  });
+});
+
+describe('沙盘与镜头推进（F3）', () => {
+  it('OPEN_SANDBOX 进入沙盘', () => {
+    const s = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    expect(s.phase).toBe('sandbox');
+  });
+
+  it('ENTER_CITY 开放城市 → zooming 并记下城市', () => {
+    const s = run(createStageState(), {type: 'OPEN_SANDBOX'}, {type: 'ENTER_CITY', cityId: 'nanjing'});
+    expect(s.phase).toBe('zooming');
+    expect(s.cityId).toBe('nanjing');
+  });
+
+  it('ZOOM_DONE → 进入该城市的章节选择', () => {
+    const s = run(
+      createStageState(),
+      {type: 'OPEN_SANDBOX'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+      {type: 'ZOOM_DONE'},
+    );
     expect(s.phase).toBe('intro');
+    expect(s.cityId).toBe('nanjing');
+  });
+
+  it('杭州 preview 态：ENTER_CITY 被拒绝，状态完全不变（不进不存在的舞台）', () => {
+    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    const s = stageReducer(base, {type: 'ENTER_CITY', cityId: 'hangzhou'});
+    expect(s).toEqual(base);
+    expect(s.phase).toBe('sandbox');
+    expect(s.cityId).toBeNull();
+  });
+
+  it('上海 coming-soon：ENTER_CITY 同样被拒绝', () => {
+    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    const s = stageReducer(base, {type: 'ENTER_CITY', cityId: 'shanghai'});
+    expect(s).toEqual(base);
+  });
+
+  it('未知城市 id 被拒绝', () => {
+    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    const s = stageReducer(base, {type: 'ENTER_CITY', cityId: 'atlantis'});
+    expect(s).toEqual(base);
+  });
+
+  it('连点同一个城市不会重复推进（zooming 中忽略新的 ENTER_CITY）', () => {
+    const s = run(
+      createStageState(),
+      {type: 'OPEN_SANDBOX'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+    );
+    expect(s.phase).toBe('zooming');
+    expect(s.cityId).toBe('nanjing');
+  });
+
+  it('BACK_TO_SANDBOX 从舞台回沙盘并清掉未完成的过场', () => {
+    const s = run(
+      createStageState(),
+      {type: 'OPEN_SANDBOX'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+      {type: 'ZOOM_DONE'},
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'BACK_TO_SANDBOX'},
+    );
+    expect(s.phase).toBe('sandbox');
+    expect(s.pending).toBeNull();
+  });
+
+  it('回沙盘后迟到的 ARRIVE 不会把人拽回舞台', () => {
+    const s = run(
+      createStageState(),
+      {type: 'OPEN_SANDBOX'},
+      {type: 'ENTER_CITY', cityId: 'nanjing'},
+      {type: 'ZOOM_DONE'},
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'BACK_TO_SANDBOX'},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.phase).toBe('sandbox');
+  });
+
+  it('非沙盘阶段的 ZOOM_DONE 被忽略', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    expect(stageReducer(base, {type: 'ZOOM_DONE'})).toEqual(base);
   });
 });

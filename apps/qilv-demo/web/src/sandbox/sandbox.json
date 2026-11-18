@@ -1,0 +1,53 @@
+{
+  "_note": "艺术化旅行画卷的城市热点。坐标为归一化 x/y（0-1，相对底图宽高），按真实地理大致方位布局，不代表精确比例，不含任何行政区划或界线数据。",
+  "world": {
+    "base": "/sandbox/world.jpg",
+    "layers": {
+      "far": "/sandbox/world-far.png",
+      "near": "/sandbox/world-near.png"
+    }
+  },
+  "cities": [
+    {
+      "id": "nanjing",
+      "name": "南京",
+      "x": 0.42,
+      "y": 0.46,
+      "landmark": "/sandbox/city-nanjing.png",
+      "placeholderMotif": "lantern",
+      "status": "open",
+      "tagline": "秦淮灯火与红山的动物们",
+      "intro": "六朝烟水气，夜里最好看。",
+      "chapters": ["NJ-HS", "NJ-QH"]
+    },
+    {
+      "id": "hangzhou",
+      "name": "杭州",
+      "x": 0.52,
+      "y": 0.58,
+      "landmark": "/sandbox/city-hangzhou.png",
+      "placeholderMotif": "ripple",
+      "status": "preview",
+      "tagline": "一湖春水，断桥残雪",
+      "intro": "西湖边走一走，四季都不一样。",
+      "chapters": []
+    },
+    {
+      "id": "shanghai",
+      "name": "上海",
+      "x": 0.64,
+      "y": 0.44,
+      "landmark": "/sandbox/city-shanghai.png",
+      "placeholderMotif": "tower",
+      "status": "coming-soon",
+      "tagline": "即将开放",
+      "intro": "刘看山还在收拾行李。",
+      "chapters": []
+    }
+  ],
+  "routes": [
+    {"from": "nanjing", "to": "hangzhou", "curve": 0.18},
+    {"from": "nanjing", "to": "shanghai", "curve": -0.14},
+    {"from": "hangzhou", "to": "shanghai", "curve": 0.12}
+  ]
+}

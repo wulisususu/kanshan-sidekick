@@ -1,0 +1,168 @@
+import {useCallback, useMemo, useRef, useState} from 'react';
+import sandboxJson from './sandbox.json';
+import {PetPlaceholder} from '../stage/PetPlaceholder';
+
+export type CityStatus = 'open' | 'preview' | 'coming-soon';
+export type SandboxCity = {
+  id: string;
+  name: string;
+  x: number;
+  y: number;
+  landmark: string;
+  placeholderMotif: string;
+  status: CityStatus;
+  tagline: string;
+  intro: string;
+  chapters: string[];
+};
+type SandboxConfig = {
+  world: {base: string; layers: {far: string; near: string}};
+  cities: SandboxCity[];
+};
+
+export const sandboxConfig = sandboxJson as unknown as SandboxConfig;
+
+/** 只有 open 的城市能进入舞台。preview 是"可看不可玩"：章节尚未创建。 */
+export const isPlayable = (c: {status: CityStatus}) => c.status === 'open';
+
+const STATUS_BADGE: Record<CityStatus, string> = {
+  open: '可游玩',
+  preview: '章节制作中',
+  'coming-soon': '即将开放',
+};
+
+type Props = {
+  onEnterCity: (cityId: string) => void;
+  /** 镜头推进时由外部传入，用于让被选中的城市作为推进原点 */
+  zoomingCityId?: string | null;
+};
+
+export function Sandbox({onEnterCity, zoomingCityId = null}: Props) {
+  const cities = sandboxConfig.cities;
+  // 按 x 排序用于方向键导航：画卷上"左右相邻"就是地理上的东西相邻
+  const ordered = useMemo(() => [...cities].sort((a, b) => a.x - b.x), [cities]);
+
+  const [baseFailed, setBaseFailed] = useState(false);
+  const [farFailed, setFarFailed] = useState(false);
+  const [nearFailed, setNearFailed] = useState(false);
+  const [landmarkFailed, setLandmarkFailed] = useState<Record<string, boolean>>({});
+  const [petFailed, setPetFailed] = useState(false);
+  const [activeId, setActiveId] = useState<string | null>(null);
+  const [blockedId, setBlockedId] = useState<string | null>(null);
+
+  const refs = useRef<Record<string, HTMLButtonElement | null>>({});
+
+  const active = activeId ? cities.find((c) => c.id === activeId) ?? null : null;
+
+  const activate = useCallback(
+    (city: SandboxCity) => {
+      if (isPlayable(city)) {
+        onEnterCity(city.id);
+        return;
+      }
+      // 不可玩：绝不进入不存在的舞台，改为抖一下提示（800ms 后自动复位）
+      setBlockedId(city.id);
+      window.setTimeout(() => setBlockedId((id) => (id === city.id ? null : id)), 800);
+    },
+    [onEnterCity],
+  );
+
+  const moveFocus = useCallback(
+    (fromId: string, delta: number) => {
+      const i = ordered.findIndex((c) => c.id === fromId);
+      const next = ordered[i + delta];
+      if (!next) return;
+      refs.current[next.id]?.focus();
+      setActiveId(next.id);
+    },
+    [ordered],
+  );
+
+  return (
+    <div className="sandbox" data-testid="sandbox">
+      {/* 底图：缺失时用 CSS 渐变画卷兜底，热点照常可用 */}
+      {baseFailed ? (
+        <div className="sandbox-base-placeholder" data-testid="sandbox-base-placeholder" aria-hidden>
+          <span className="sandbox-sky" />
+          <span className="sandbox-foreground" />
+          <span className="sandbox-placeholder-note">示意画卷（底图待交付）</span>
+        </div>
+      ) : (
+        <img className="sandbox-base" src={sandboxConfig.world.base} alt="旅行画卷" onError={() => setBaseFailed(true)} draggable={false} />
+      )}
+
+      {/* 视差层：可选，失败就跳过 */}
+      {!farFailed && (
+        <img className="sandbox-layer far" src={sandboxConfig.world.layers.far} alt="" aria-hidden onError={() => setFarFailed(true)} draggable={false} />
+      )}
+      {!nearFailed && (
+        <img className="sandbox-layer near" src={sandboxConfig.world.layers.near} alt="" aria-hidden onError={() => setNearFailed(true)} draggable={false} />
+      )}
+
+      <div className="sandbox-hotspots">
+        {cities.map((c) => {
+          const playable = isPlayable(c);
+          const failed = landmarkFailed[c.id];
+          return (
+            <button
+              key={c.id}
+              ref={(el) => {
+                refs.current[c.id] = el;
+              }}
+              type="button"
+              className={`city-hotspot status-${c.status}`}
+              style={{left: `${c.x * 100}%`, top: `${c.y * 100}%`}}
+              data-city={c.id}
+              data-active={activeId === c.id ? 'true' : undefined}
+              data-blocked={blockedId === c.id ? 'true' : undefined}
+              data-zooming={zoomingCityId === c.id ? 'true' : undefined}
+              aria-disabled={playable ? undefined : 'true'}
+              onMouseEnter={() => setActiveId(c.id)}
+              onMouseLeave={() => setActiveId((id) => (id === c.id ? null : id))}
+              onFocus={() => setActiveId(c.id)}
+              onBlur={() => setActiveId((id) => (id === c.id ? null : id))}
+              onClick={() => activate(c)}
+              onKeyDown={(e) => {
+                if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+                  e.preventDefault();
+                  moveFocus(c.id, 1);
+                } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+                  e.preventDefault();
+                  moveFocus(c.id, -1);
+                }
+              }}
+            >
+              <span className="city-landmark">
+                {failed ? (
+                  <span className="city-motif" data-testid={`motif-${c.id}`} data-motif={c.placeholderMotif} aria-hidden />
+                ) : (
+                  <img src={c.landmark} alt="" aria-hidden onError={() => setLandmarkFailed((m) => ({...m, [c.id]: true}))} draggable={false} />
+                )}
+              </span>
+              <span className="city-name">{c.name}</span>
+              <span className="city-badge">{STATUS_BADGE[c.status]}</span>
+            </button>
+          );
+        })}
+
+        {/* 中性角色占位：pet 素材缺失时也必须看得见一个人，不能只剩影子 */}
+        <span className="sandbox-pet" style={{left: `${(active ?? cities[0]).x * 100}%`, top: `${(active ?? cities[0]).y * 100}%`}}>
+          {petFailed ? (
+            <PetPlaceholder />
+          ) : (
+            <img className="sandbox-pet-img" src="/pet/wander.gif" alt="旅行者" onError={() => setPetFailed(true)} draggable={false} />
+          )}
+        </span>
+      </div>
+
+      {active ? (
+        <aside className="city-info" data-testid="city-info" style={{left: `${active.x * 100}%`, top: `${active.y * 100}%`}}>
+          <h3 className="city-info-name">{active.name}</h3>
+          <p className="city-info-tagline">{active.tagline}</p>
+          <p className="city-info-intro">{active.intro}</p>
+          <span className={`city-info-status status-${active.status}`}>{STATUS_BADGE[active.status]}</span>
+        </aside>
+      ) : null}
+    </div>
+  );
+}

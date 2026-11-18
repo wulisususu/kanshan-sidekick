@@ -2,6 +2,8 @@ import {useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSP
 import contentJson from './content.json';
 import audioJson from './audio.json';
 import {createStageState, stageReducer, type Phase} from './stage/machine';
+import {Sandbox, sandboxConfig} from './sandbox/Sandbox';
+import {PetPlaceholder} from './stage/PetPlaceholder';
 import {shouldAdvanceOnClick} from './stage/advance';
 import {useNarration} from './stage/useNarration';
 import type {RevealTimeline} from './stage/reveal';
@@ -74,12 +76,14 @@ const prefersReducedMotion = () =>
 export function App() {
   // 舞台状态集中在 stage/machine.ts，这里只做 UI 偏好与播放副作用
   const [stage, dispatch] = useReducer(stageReducer, undefined, createStageState);
-  const {phase, chapterId, sceneId, lineIndex, path, asked, pending, videoFailed} = stage;
+  const {phase, chapterId, sceneId, lineIndex, path, asked, pending, videoFailed, cityId} = stage;
   const chapter = content.chapters.find((c) => c.id === chapterId) ?? content.chapters[0];
 
   const [auto, setAuto] = useState(true);
   const [muted, setMuted] = useState(false);
   const [drawer, setDrawer] = useState(false);
+  // pet GIF 全缺时舞台也要有可见的中性角色（D7）
+  const [petGifFailed, setPetGifFailed] = useState(false);
 
   const {talk, shown, speak, stopAudio, finishLine, clearTalk, scheduleAuto} = useNarration<Line>({
     muted,
@@ -213,38 +217,91 @@ export function App() {
   const detail = phase === 'stage' && currentLine?.detail;
   const transitionChoice = pending;
 
+  // ───────── 沙盘：选城市 → 镜头推进 → 章节选择 ─────────
+  const enterCity = useCallback((cityId: string) => {
+    dispatch({type: 'ENTER_CITY', cityId});
+  }, []);
+
+  // 镜头推进结束后进入该城市（reduced-motion 时几乎立即）
+  useEffect(() => {
+    if (phase !== 'zooming') return;
+    const ms = prefersReducedMotion() ? 120 : 760;
+    const t = window.setTimeout(() => dispatch({type: 'ZOOM_DONE'}), ms);
+    return () => window.clearTimeout(t);
+  }, [phase]);
+
+  const zoomCity = useMemo(
+    () => (cityId ? sandboxConfig.cities.find((c) => c.id === cityId) ?? null : null),
+    [cityId],
+  );
+  const inSandbox = phase === 'sandbox' || phase === 'zooming';
+
   return (
     <div className="app">
       <header className="topbar">
         <div className="brand">
           <span className="brand-mark">看山奇旅</span>
-          <span className="brand-sep">/</span>
-          <span>{chapter.city}</span>
-          <span className="brand-sep">/</span>
-          <strong>{chapter.title}</strong>
+          {inSandbox ? (
+            <>
+              <span className="brand-sep">/</span>
+              <strong>旅行画卷</strong>
+            </>
+          ) : (
+            <>
+              <span className="brand-sep">/</span>
+              <button className="brand-back" onClick={() => dispatch({type: 'BACK_TO_SANDBOX'})} title="回到旅行画卷">
+                {chapter.city}
+              </button>
+              <span className="brand-sep">/</span>
+              <strong>{chapter.title}</strong>
+            </>
+          )}
         </div>
         <ol className="trail" aria-label="已走过的站">
-          {path.map((id, i) => (
-            <li key={`${id}-${i}`} className={i === path.length - 1 ? 'here' : ''}>
-              {content.scenes[id].name}
-            </li>
-          ))}
+          {inSandbox
+            ? null
+            : path.map((id, i) => (
+                <li key={`${id}-${i}`} className={i === path.length - 1 ? 'here' : ''}>
+                  {content.scenes[id].name}
+                </li>
+              ))}
         </ol>
         <div className="tools">
-          <button className={`tool ${auto ? 'on' : ''}`} onClick={() => setAuto((a) => !a)} title="一句说完自动接下一句">
-            自动播放 {auto ? '开' : '关'}
-          </button>
-          <button className={`tool ${muted ? '' : 'on'}`} onClick={() => setMuted((m) => !m)} title="静音时仍按时间轴显示字幕">
-            {muted ? '已静音' : '配音 开'}
-          </button>
-          <button className={`tool ${drawer ? 'on' : ''}`} onClick={() => setDrawer((d) => !d)}>
-            来源 · {sceneSources.length}
-          </button>
+          {inSandbox ? null : (
+            <>
+              <button className={`tool ${auto ? 'on' : ''}`} onClick={() => setAuto((a) => !a)} title="一句说完自动接下一句">
+                自动播放 {auto ? '开' : '关'}
+              </button>
+              <button className={`tool ${muted ? '' : 'on'}`} onClick={() => setMuted((m) => !m)} title="静音时仍按时间轴显示字幕">
+                {muted ? '已静音' : '配音 开'}
+              </button>
+              <button className={`tool ${drawer ? 'on' : ''}`} onClick={() => setDrawer((d) => !d)}>
+                来源 · {sceneSources.length}
+              </button>
+            </>
+          )}
         </div>
       </header>
 
       <main className="viewport">
-        <div className="stage" data-phase={phase} onPointerDown={onStagePointerDown}>
+        {inSandbox ? (
+          <div
+            className="sandbox-host"
+            data-zoom={phase === 'zooming' ? 'in' : undefined}
+            style={
+              zoomCity
+                ? ({'--zoom-x': `${zoomCity.x * 100}%`, '--zoom-y': `${zoomCity.y * 100}%`} as CSSProperties)
+                : undefined
+            }
+          >
+            <Sandbox onEnterCity={enterCity} zoomingCityId={phase === 'zooming' ? cityId : null} />
+            <div className="sandbox-hint" aria-hidden={phase === 'zooming'}>
+              点亮的地标可以走进去 · 也可以用方向键挑一个
+            </div>
+          </div>
+        ) : null}
+
+        <div className="stage" data-phase={phase} data-hidden={inSandbox ? 'true' : undefined} onPointerDown={onStagePointerDown}>
           {/* L0 静景：与过场视频同一取景（cover + objectPosition） */}
           <img className="bg" src={`/bg/${scene.image}`} style={{objectPosition: scene.objectPosition}} alt={`${scene.name}（动漫化场景）`} />
           {/* L2 局部动景：光斑缓慢流动，不改变取景 */}
@@ -297,13 +354,22 @@ export function App() {
           ) : null}
 
           {/* L3 刘看山：独立角色层，不烘焙进背景和视频 */}
-          {phase === 'stage' || phase === 'leaving' || phase === 'ending' ? (
+          {phase === 'sandbox' || phase === 'zooming' ? null : phase === 'stage' || phase === 'leaving' || phase === 'ending' ? (
             <div
               className={`pet side-${scene.pet} ${talk?.state === 'speaking' ? 'talking' : ''} ${phase === 'leaving' ? 'exit' : ''}`}
               key={`pet-${sceneId}`}
               style={petVars}
             >
-              <img src={PET_GIF[petPose] ?? PET_GIF.idle} alt="刘看山" draggable={false} />
+              {petGifFailed ? (
+                <PetPlaceholder />
+              ) : (
+                <img
+                  src={PET_GIF[petPose] ?? PET_GIF.idle}
+                  alt="刘看山"
+                  draggable={false}
+                  onError={() => setPetGifFailed(true)}
+                />
+              )}
             </div>
           ) : null}
 

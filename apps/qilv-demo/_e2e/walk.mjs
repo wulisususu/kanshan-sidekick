@@ -59,6 +59,10 @@ await page.goto(URL, {waitUntil: 'networkidle0'});
 await sleep(800);
 await shot('intro');
 
+// F3 起入口是旅行沙盘：先走进南京，再进章节选择
+await page.evaluate(() => document.querySelector('[data-city="nanjing"]')?.click());
+await sleep(1400);
+
 await page.evaluate(() => [...document.querySelectorAll('.chapter-card')].find((b) => b.textContent.includes('红山')).click());
 await sleep(2600);
 const audioState = await page.evaluate(() => {

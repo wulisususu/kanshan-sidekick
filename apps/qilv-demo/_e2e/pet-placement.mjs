@@ -28,7 +28,11 @@ const petInfo = () =>
       cls: el.className,
       bottom: cs.bottom,
       width: cs.width,
-      imgAnimation: getComputedStyle(el.querySelector('img')).animationName,
+      // 素材缺失时 img 被中性占位替换，此时抖动动画自然不存在
+      imgAnimation: (() => {
+        const img = el.querySelector('img');
+        return img ? getComputedStyle(img).animationName : 'none';
+      })(),
       shadow: {content: af.content, width: af.width, height: af.height, opacity: af.opacity, bg: af.backgroundImage.slice(0, 30)},
       relX: ((r.left + r.width / 2 - stage.left) / stage.width).toFixed(3),
       relBottom: ((stage.bottom - r.bottom) / stage.height).toFixed(3),
@@ -47,6 +51,9 @@ const go = (text) => page.evaluate((t) => [...document.querySelectorAll('.go')].
 
 await page.goto('http://127.0.0.1:5180/', {waitUntil: 'networkidle0'});
 await sleep(700);
+// F3 起入口是旅行沙盘：先走进南京
+await page.evaluate(() => document.querySelector('[data-city="nanjing"]')?.click());
+await sleep(1400);
 await page.evaluate(() => [...document.querySelectorAll('.chapter-card')].find((b) => b.textContent.includes('秦淮')).click());
 await sleep(1500);
 
@@ -79,6 +86,26 @@ check('qh-boat 应用了 petPlacement.width（19cqw，窄于默认 21cqw）', bo
 check('qh-boat 阴影透明度为 0.45', boat && Math.abs(parseFloat(boat.shadow.opacity) - 0.45) < 0.01, `opacity=${boat?.shadow.opacity}`);
 check('qh-boat 角色抬高到船板上（比默认更靠上）', boat && parseFloat(boat.relBottom) > parseFloat((await (async () => gate.relBottom)())), `默认 relBottom=${gate?.relBottom} → ${boat?.relBottom}`);
 check('qh-boat 角色在画面右侧', boat && parseFloat(boat.relX) > 0.5, `relX=${boat?.relX}`);
+
+// ── D7：舞台上 pet GIF 缺失时也必须有可见的中性占位 ──
+const stagePh = await page.evaluate(() => {
+  const el = document.querySelector('.pet [data-pet-placeholder="true"]');
+  if (!el) return null;
+  const body = el.querySelector('[data-part="body"]');
+  const r = body?.getBoundingClientRect();
+  const cs = body ? getComputedStyle(body) : null;
+  return {
+    hasBody: !!body,
+    w: Math.round(r?.width ?? 0),
+    h: Math.round(r?.height ?? 0),
+    opacity: cs?.opacity,
+    display: cs?.display,
+    label: el.textContent.trim(),
+  };
+});
+check('舞台 pet 缺失 → 渲染中性占位角色', stagePh !== null);
+check('占位有可见的角色本体（不是只剩阴影）', stagePh && stagePh.hasBody && stagePh.w > 10 && stagePh.h > 10, stagePh ? `${stagePh.w}x${stagePh.h}px opacity=${stagePh.opacity}` : '');
+check('占位与正式素材明确区分', stagePh && stagePh.label.includes('临时占位'), stagePh?.label);
 
 console.log(fails.length ? `\n${fails.length} FAILED: ${fails.join(', ')}` : '\nALL PASS');
 await browser.close();
