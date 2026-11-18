@@ -90,19 +90,28 @@ const info = await page.evaluate(() => {
 check('悬停浮出信息卡（名/tagline/简介）', !!info && info.includes('南京') && info.includes('六朝烟水气'), (info ?? '').slice(0, 30));
 await shot('hover-nanjing');
 
-// 4) 杭州：可看不可玩
+// 4) 杭州：F4 已开放，可看也可玩
 const hzBox = await box('hangzhou');
 await page.mouse.move(hzBox.x, hzBox.y);
 await sleep(500);
 const hzInfo = await page.evaluate(() => document.querySelector('[data-testid="city-info"]')?.textContent.trim() ?? '');
 check('杭州可看：信息卡有名字与简介', hzInfo.includes('杭州') && hzInfo.includes('西湖边'), hzInfo.slice(0, 30));
-check('杭州标注章节制作中', (await metrics('hangzhou')).text.includes('章节制作中'));
-await shot('hover-hangzhou-preview');
+check('杭州已标为可游玩（F4 建好 HZ-XH 后开放）', (await metrics('hangzhou')).text.includes('可游玩'));
+await shot('hover-hangzhou-open');
 await page.mouse.click(hzBox.x, hzBox.y);
-await sleep(700);
-check('点杭州不进入舞台（仍在沙盘）', await page.evaluate(() => !!document.querySelector('[data-testid="sandbox"]')));
-check('点杭州不会切到不存在的场景', await page.evaluate(() => document.querySelector('.stage')?.getAttribute('data-hidden') === 'true'));
-await shot('hangzhou-blocked');
+await sleep(1500);
+check('点杭州能进入章节选择', await page.evaluate(() => !!document.querySelector('.intro')));
+check(
+  '杭州章节页只列西湖，不混南京',
+  await page.evaluate(() => {
+    const t = [...document.querySelectorAll('.chapter-card')].map((b) => b.textContent).join('|');
+    return t.includes('西湖') && !t.includes('红山') && !t.includes('秦淮');
+  }),
+);
+await shot('hangzhou-chapters');
+// 回沙盘继续后续检查
+await page.evaluate(() => document.querySelector('.brand-back')?.click());
+await sleep(900);
 
 // 5) 上海：灰显不可点
 const sh = await metrics('shanghai');

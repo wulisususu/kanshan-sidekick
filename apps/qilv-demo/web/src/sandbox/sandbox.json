@@ -27,10 +27,10 @@
       "y": 0.58,
       "landmark": "/sandbox/city-hangzhou.png",
       "placeholderMotif": "ripple",
-      "status": "preview",
+      "status": "open",
       "tagline": "一湖春水，断桥残雪",
       "intro": "西湖边走一走，四季都不一样。",
-      "chapters": []
+      "chapters": ["HZ-XH"]
     },
     {
       "id": "shanghai",

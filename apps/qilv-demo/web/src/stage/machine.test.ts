@@ -1,5 +1,6 @@
 import {describe, expect, it} from 'vitest';
 import contentJson from '../content.json';
+import {sandboxConfig} from '../sandbox/Sandbox';
 import {createStageState, stageReducer, type StageState} from './machine';
 
 const content = contentJson as unknown as {
@@ -278,18 +279,33 @@ describe('沙盘与镜头推进（F3）', () => {
     expect(s.cityId).toBe('nanjing');
   });
 
-  it('杭州 preview 态：ENTER_CITY 被拒绝，状态完全不变（不进不存在的舞台）', () => {
-    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
-    const s = stageReducer(base, {type: 'ENTER_CITY', cityId: 'hangzhou'});
-    expect(s).toEqual(base);
-    expect(s.phase).toBe('sandbox');
-    expect(s.cityId).toBeNull();
+  it('杭州 F4 已开放：ENTER_CITY 可进入西湖章节', () => {
+    const s = run(createStageState(), {type: 'OPEN_SANDBOX'}, {type: 'ENTER_CITY', cityId: 'hangzhou'});
+    expect(s.phase).toBe('zooming');
+    expect(s.cityId).toBe('hangzhou');
   });
 
   it('上海 coming-soon：ENTER_CITY 同样被拒绝', () => {
     const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
     const s = stageReducer(base, {type: 'ENTER_CITY', cityId: 'shanghai'});
     expect(s).toEqual(base);
+  });
+
+  it('非 open 城市一律拒绝进入（防止撞上不存在的舞台）', () => {
+    // 不写死某个城市：凡是 status 不为 open 的，reducer 都必须拒绝。
+    // 这样以后再有「地标先上、章节未建」的城市也不会漏网。
+    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    const blocked = sandboxConfig.cities.filter((c) => c.status !== 'open');
+    for (const c of blocked) {
+      expect(stageReducer(base, {type: 'ENTER_CITY', cityId: c.id}), `${c.id} 应被拒绝`).toEqual(base);
+    }
+    // 且每个 open 城市都必须真有章节可进，否则进去就是空舞台
+    for (const c of sandboxConfig.cities.filter((x) => x.status === 'open')) {
+      expect(c.chapters.length, `${c.id} 已开放却没有章节`).toBeGreaterThan(0);
+      for (const chId of c.chapters) {
+        expect(content.chapters.some((x) => x.id === chId), `${c.id} 的章节 ${chId} 不存在`).toBe(true);
+      }
+    }
   });
 
   it('未知城市 id 被拒绝', () => {

@@ -1,12 +1,10 @@
 import {describe, expect, it, vi} from 'vitest';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {Sandbox} from './Sandbox';
+import {Sandbox, type SandboxCity} from './Sandbox';
 import sandboxJson from './sandbox.json';
 
-const config = sandboxJson as unknown as {
-  cities: {id: string; name: string; x: number; y: number; status: string; tagline: string; intro: string}[];
-};
+const config = sandboxJson as unknown as {cities: SandboxCity[]};
 const city = (id: string) => config.cities.find((c) => c.id === id)!;
 
 const hotspot = (name: string) => screen.getByRole('button', {name: new RegExp(name)});
@@ -81,28 +79,40 @@ describe('Sandbox 城市状态三态', () => {
     expect(onEnterCity).not.toHaveBeenCalled();
   });
 
-  it('杭州 preview：地标与简介都在，悬停有反馈，但点击不进入舞台', async () => {
+  it('杭州 F4 已开放：信息齐全且可进入西湖章节', async () => {
     const onEnterCity = vi.fn();
     render(<Sandbox onEnterCity={onEnterCity} />);
     const hz = hotspot('杭州');
-    // 可看：名字、tagline、简介齐全
     await userEvent.hover(hz);
     const card = screen.getByTestId('city-info');
     expect(within(card).getByText('杭州')).toBeTruthy();
     expect(within(card).getByText(city('hangzhou').tagline)).toBeTruthy();
     expect(within(card).getByText(city('hangzhou').intro)).toBeTruthy();
-    // 可看的证据：悬停时该热点被标记为活跃（用于放大发光）
     expect(hz.getAttribute('data-active')).toBe('true');
-    // 不可玩：HZ-XH 舞台尚不存在，点击绝不能进入
+    // F4 建好 HZ-XH 后，杭州由 preview 改为 open
+    expect(city('hangzhou').status).toBe('open');
     await userEvent.click(hz);
-    expect(onEnterCity).not.toHaveBeenCalled();
-    expect(hz.textContent).toContain('章节制作中');
+    expect(onEnterCity).toHaveBeenCalledWith('hangzhou');
   });
 
-  it('杭州 preview：按 Enter 也不进入舞台', async () => {
+  it('杭州按 Enter 同样能进入', async () => {
     const onEnterCity = vi.fn();
     render(<Sandbox onEnterCity={onEnterCity} />);
     hotspot('杭州').focus();
+    await userEvent.keyboard('{Enter}');
+    expect(onEnterCity).toHaveBeenCalledWith('hangzhou');
+  });
+
+  it('preview 机制仍然有效：该态的城市不可进入且提示章节制作中', async () => {
+    // 杭州已开放，但 preview 这条规则本身必须继续守住，
+    // 否则下一个「地标先上、章节未建」的城市会直接撞进不存在的舞台。
+    const onEnterCity = vi.fn();
+    render(<Sandbox onEnterCity={onEnterCity} cities={[{...city('hangzhou'), status: 'preview', chapters: []}]} />);
+    const hz = hotspot('杭州');
+    expect(hz.textContent).toContain('章节制作中');
+    await userEvent.click(hz);
+    expect(onEnterCity).not.toHaveBeenCalled();
+    hz.focus();
     await userEvent.keyboard('{Enter}');
     expect(onEnterCity).not.toHaveBeenCalled();
   });

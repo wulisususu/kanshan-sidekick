@@ -38,10 +38,12 @@ type Props = {
   onEnterCity: (cityId: string) => void;
   /** 镜头推进时由外部传入，用于让被选中的城市作为推进原点 */
   zoomingCityId?: string | null;
+  /** 覆盖城市列表；仅用于测试各状态态的表现，正常运行走 sandbox.json */
+  cities?: SandboxCity[];
 };
 
-export function Sandbox({onEnterCity, zoomingCityId = null}: Props) {
-  const cities = sandboxConfig.cities;
+export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp}: Props) {
+  const cities = citiesProp ?? sandboxConfig.cities;
   // 按 x 排序用于方向键导航：画卷上"左右相邻"就是地理上的东西相邻
   const ordered = useMemo(() => [...cities].sort((a, b) => a.x - b.x), [cities]);
 

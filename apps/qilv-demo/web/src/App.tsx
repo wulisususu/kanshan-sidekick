@@ -84,6 +84,21 @@ export function App() {
   const [drawer, setDrawer] = useState(false);
   // pet GIF 全缺时舞台也要有可见的中性角色（D7）
   const [petGifFailed, setPetGifFailed] = useState(false);
+  // 背景图缺失时的占位层（F4-3）：换场景必须重置，否则会把失败标记带到下一站
+  const [bgFailed, setBgFailed] = useState(false);
+  // 明信片配图同样可能缺失，不能留浏览器碎图
+  const [postcardFailed, setPostcardFailed] = useState(false);
+  useEffect(() => {
+    setPostcardFailed(false);
+  }, [chapterId]);
+  useEffect(() => {
+    setBgFailed(false);
+  }, [sceneId]);
+  // 让每个场景的占位色调略有差别，避免几站看起来一模一样
+  const bgSeed = useMemo(
+    () => (Array.from(sceneId).reduce((n, ch) => n + ch.charCodeAt(0), 0) % 360).toString(),
+    [sceneId],
+  );
 
   const {talk, shown, speak, stopAudio, finishLine, clearTalk, scheduleAuto} = useNarration<Line>({
     muted,
@@ -236,6 +251,16 @@ export function App() {
   );
   const inSandbox = phase === 'sandbox' || phase === 'zooming';
 
+  // 章节选择页只列当前城市的章节：跨城要回沙盘走，不在这里混着列
+  const introCity = useMemo(
+    () => sandboxConfig.cities.find((c) => c.id === cityId) ?? sandboxConfig.cities[0],
+    [cityId],
+  );
+  const introChapters = useMemo(
+    () => content.chapters.filter((ch) => ch.city === introCity.name),
+    [introCity],
+  );
+
   return (
     <div className="app">
       <header className="topbar">
@@ -303,7 +328,24 @@ export function App() {
 
         <div className="stage" data-phase={phase} data-hidden={inSandbox ? 'true' : undefined} onPointerDown={onStagePointerDown}>
           {/* L0 静景：与过场视频同一取景（cover + objectPosition） */}
-          <img className="bg" src={`/bg/${scene.image}`} style={{objectPosition: scene.objectPosition}} alt={`${scene.name}（动漫化场景）`} />
+          {bgFailed ? (
+            <div className="bg-placeholder" data-testid="bg-placeholder" style={{['--bg-seed' as string]: bgSeed}}>
+              <span className="bg-ph-sky" aria-hidden />
+              <span className="bg-ph-ground" aria-hidden />
+              <span className="bg-ph-label">
+                <strong>{scene.name}</strong>
+                <span>示意图（场景素材待交付）</span>
+              </span>
+            </div>
+          ) : (
+            <img
+              className="bg"
+              src={`/bg/${scene.image}`}
+              style={{objectPosition: scene.objectPosition}}
+              alt={`${scene.name}（动漫化场景）`}
+              onError={() => setBgFailed(true)}
+            />
+          )}
           {/* L2 局部动景：光斑缓慢流动，不改变取景 */}
           <div className="ambient" aria-hidden />
 
@@ -438,11 +480,11 @@ export function App() {
           {phase === 'intro' ? (
             <div className="intro">
               <div className="intro-card">
-                <div className="intro-kicker">看山奇旅 · 南京篇</div>
-                <h1>跟刘看山逛南京</h1>
+                <div className="intro-kicker">看山奇旅 · {introCity.name}篇</div>
+                <h1>跟刘看山逛{introCity.name}</h1>
                 <p className="intro-q">选一章出发：</p>
                 <div className="chapter-list">
-                  {content.chapters.map((ch) => (
+                  {introChapters.map((ch) => (
                     <button key={ch.id} className="chapter-card" onClick={() => startChapter(ch.id)}>
                       <img src={`/bg/${content.scenes[ch.start].image}`} style={{objectPosition: content.scenes[ch.start].objectPosition}} alt="" />
                       <span className="chapter-text">
@@ -465,7 +507,14 @@ export function App() {
           {phase === 'ending' ? (
             <div className="ending">
               <div className="postcard">
-                <img src={`/bg/${chapter.postcard.image}`} alt={chapter.title} />
+                {postcardFailed ? (
+                  <div className="postcard-img-placeholder" data-testid="postcard-placeholder">
+                    <strong>{chapter.title}</strong>
+                    <span>示意图（明信片素材待交付）</span>
+                  </div>
+                ) : (
+                  <img src={`/bg/${chapter.postcard.image}`} alt={chapter.title} onError={() => setPostcardFailed(true)} />
+                )}
                 <div className="postcard-body">
                   <div className="postcard-kicker">看山奇旅明信片 · {chapter.city}</div>
                   <h2>{chapter.title}</h2>
@@ -496,9 +545,12 @@ export function App() {
                     </div>
                   ) : null}
                   <p className="postcard-next">
-                    {nextChapter ? '南京篇共 6 章，其余章节制作中' : '南京篇其余四章（明孝陵、牛首山、美龄宫、鸡鸣寺—玄武湖）制作中'}{' '}
+                    {chapter.city}篇其余章节制作中{' '}
                     <button className="link" onClick={() => setPhase('intro')}>
                       返回章节选择
+                    </button>
+                    <button className="link" onClick={() => dispatch({type: 'BACK_TO_SANDBOX'})}>
+                      去别的城市
                     </button>
                   </p>
                 </div>
