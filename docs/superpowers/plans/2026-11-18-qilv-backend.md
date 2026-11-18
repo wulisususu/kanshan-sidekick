@@ -6,7 +6,7 @@
 
 **Architecture:** 一个新任务类型 `qilv`（复用 TaskRuntime 的 SSE/取消/快照/重启恢复，仅加事件与快照归并分支）+ 同步端点（plan/reply/arrive，仿 decision/plan 先例）+ ownerKey 绑定的旅程状态表。讲解与事件的每句话都必须能回指到真实知乎来源（复用 sanitizeZhihuUrl/toEvidence 既有校验）；演示缓存复用 TtlCache + dataMode=cache/mock 如实标注。
 
-**Tech Stack:** Fastify 5、better-sqlite3、openapi-typescript、Ajv（契约即校验器）、DeepSeek（ModelPort.chatJson）、知乎开放平台（CachedZhihuSearch）。
+**Tech Stack:** Fastify 5、node:sqlite（Node 内置，无原生依赖）、openapi-typescript、Ajv（契约即校验器）、DeepSeek（ModelPort.chatJson）、知乎开放平台（CachedZhihuSearch）。
 
 **Spec:** `docs/看山奇旅_V1.3_需求草案_游戏化旅程.md`（§1.3 讲解、§3 旅程模式、§5 接口草案）+ 用户任务书 B1–B7。任务书与本计划冲突时以任务书验收标准为准。
 
@@ -126,7 +126,7 @@
 - [ ] **Step 6.2** 补齐实现缺口。Run → PASS。
 - [ ] **Step 6.3** 全量四件套：`npm run typecheck && npm test && npm run build && npm run check:secrets`（backend）+ desktop `mock:check`。Commit: `test(qilv)：幂等/断线/取消/恢复/重启/脱敏集成（B6）`，推送并开 PR 到 `feat/qilv-demo`（不进 main）。
 
-### Task 7（B7，可选）：动态 TTS 服务端适配
+### Task 7（B7，暂缓——用户指示优先 B2–B6 真实闭环与前后端联调）：动态 TTS 服务端适配
 
 **Files:**
 - Create: `backend/src/features/qilv/tts.ts` + routes 挂 `/qilv/tts` + 契约（`QilvTtsRequest{text≤300}`、`QilvTtsData{audioBase64,mimeType,durationMs,words[][3]}`）

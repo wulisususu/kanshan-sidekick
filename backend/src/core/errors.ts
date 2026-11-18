@@ -31,6 +31,7 @@ export const ERROR_CODES: Record<ApiErrorCode, CodeSpec> = {
   QILV_UNKNOWN_CITY: { status: 404, retryable: false, message: '看山还没去过这个地方，先选已开放的城市' },
   QILV_JOURNEY_NOT_FOUND: { status: 404, retryable: false, message: '查询不到这段旅程' },
   QILV_EVENT_ANSWERED: { status: 409, retryable: false, message: '这个路上事件已经回应过了' },
+  QILV_JOURNEY_ARRIVED: { status: 409, retryable: false, message: '这段旅程已经到达，不能再生成新的路上事件' },
 };
 
 export interface AppErrorOptions {

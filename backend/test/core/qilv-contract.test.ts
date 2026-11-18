@@ -20,6 +20,13 @@ describe('奇旅契约（B1）', () => {
     expect(contract.validate('QilvJourneyPlanRequest', { origin: 'nanjing', transport: '骑行' }).ok).toBe(false);
   });
 
+  it('规划估算可空：没有可信估算时 distanceKm/daysApprox 允许为 null（前端不展示）', () => {
+    const withEstimates = { journeyId: 'jny_1', distanceKm: 280.5, daysApprox: 3, waypoints: [], transport: { raw: '骑行', category: 'ride' }, routeForDisplay: { points: [[118.8, 32.1], [120.2, 30.3]] }, capturedAt: '2026-11-18T00:00:00.000Z', disclaimer: '非实时导航' };
+    expect(contract.validate('QilvJourneyPlanData', withEstimates).ok).toBe(true);
+    const noEstimates = { ...withEstimates, distanceKm: null, daysApprox: null };
+    expect(contract.validate('QilvJourneyPlanData', noEstimates).ok).toBe(true);
+  });
+
   it('讲解与事件请求 schema 存在且校验', () => {
     expect(contract.validate('QilvNarrateRequest', { sceneId: 'monkey' }).ok).toBe(true);
     expect(contract.validate('QilvNarrateRequest', { sceneId: '' }).ok).toBe(false);
@@ -43,7 +50,10 @@ describe('奇旅契约（B1）', () => {
     const eventData = {
       eventId: 'evt_1',
       theme: 'scenery',
-      narrative: ['［示意］路过一座大桥'],
+      narrative: [
+        { text: '［示意］路过一座大桥', kind: 'story', sourceIds: ['src-1'] },
+        { text: '［示意］晚霞铺在水面上（情境演绎）', kind: 'staged', sourceIds: [] },
+      ],
       options: [
         { optionId: 'a', label: '停下来拍照' },
         { optionId: 'b', label: '继续赶路' },
@@ -52,6 +62,8 @@ describe('奇旅契约（B1）', () => {
     };
     const event = envelopeOf('qilv.event', eventData);
     expect(contract.validate('TaskEventEnvelope', event).ok).toBe(true);
+    // 叙事必须是逐句结构（text/kind/sourceIds），纯字符串不再合法
+    expect(contract.validate('TaskEventEnvelope', envelopeOf('qilv.event', { ...eventData, narrative: ['［示意］纯字符串'] })).ok).toBe(false);
     // 选项数量 2–3
     expect(contract.validate('TaskEventEnvelope', envelopeOf('qilv.event', { ...eventData, options: [{ optionId: 'a', label: 'x' }] })).ok).toBe(false);
   });

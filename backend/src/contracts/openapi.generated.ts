@@ -537,7 +537,7 @@ export interface components {
         };
         SuccessMeta: components["schemas"]["ApiMeta"] & Record<string, never>;
         /** @enum {string} */
-        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR" | "ZHIHU_NOT_BOUND" | "ZHIHU_AUTH_EXPIRED" | "ACCESS_CODE_REQUIRED" | "QILV_UNKNOWN_CITY" | "QILV_JOURNEY_NOT_FOUND" | "QILV_EVENT_ANSWERED";
+        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR" | "ZHIHU_NOT_BOUND" | "ZHIHU_AUTH_EXPIRED" | "ACCESS_CODE_REQUIRED" | "QILV_UNKNOWN_CITY" | "QILV_JOURNEY_NOT_FOUND" | "QILV_EVENT_ANSWERED" | "QILV_JOURNEY_ARRIVED";
         ApiError: {
             code: components["schemas"]["ApiErrorCode"];
             message: string;
@@ -921,7 +921,7 @@ export interface components {
         QilvEventOccurredEvent: {
             eventId: string;
             theme: components["schemas"]["QilvEventTheme"];
-            narrative: string[];
+            narrative: components["schemas"]["QilvNarrativeItem"][];
             options: {
                 optionId: string;
                 label: string;
@@ -1009,10 +1009,10 @@ export interface components {
             data: components["schemas"]["QilvEventOccurredEvent"];
         });
         /**
-         * @description 事实（官方口径）/ 网友经历（知乎内容）/ 串场（刘看山的话）
+         * @description 事实（官方口径，必须有来源）/ 网友经历（知乎内容，必须有来源）/ 串场（刘看山的话）/ 情境演绎（无来源支撑的创作内容，必须明示）
          * @enum {string}
          */
-        QilvLineKind: "fact" | "story" | "link";
+        QilvLineKind: "fact" | "story" | "link" | "staged";
         /**
          * @description 路上事件主题（V1.3 §3.2）：风景 / 人情 / 美食 / 状态 / 突发
          * @enum {string}
@@ -1027,10 +1027,16 @@ export interface components {
             kind: components["schemas"]["QilvLineKind"];
             sourceIds: string[];
         };
+        /** @description 事件叙事的一句：有来源的用 fact/story 并给 sourceIds；没有来源支撑的创作内容必须用 staged（情境演绎），前端据此明示。 */
+        QilvNarrativeItem: {
+            text: string;
+            kind: components["schemas"]["QilvLineKind"];
+            sourceIds: string[];
+        };
         QilvEventData: {
             eventId: string;
             theme: components["schemas"]["QilvEventTheme"];
-            narrative: string[];
+            narrative: components["schemas"]["QilvNarrativeItem"][];
             options: {
                 optionId: string;
                 label: string;
@@ -1086,10 +1092,10 @@ export interface components {
         };
         QilvJourneyPlanData: {
             journeyId: string;
-            /** @description 近似直线/路线距离（公里），估算值，非导航 */
-            distanceKm: number;
-            /** @description 估算天数（按交通方式日均里程折算） */
-            daysApprox: number;
+            /** @description 近似距离（公里）估算值，非导航；没有可信估算时为 null，前端不展示任何里程 */
+            distanceKm: number | null;
+            /** @description 估算天数（按交通方式日均里程折算）；没有可信估算时为 null，前端不展示天数 */
+            daysApprox: number | null;
             waypoints: components["schemas"]["QilvWaypoint"][];
             transport: components["schemas"]["QilvTransport"];
             routeForDisplay: {
@@ -2151,6 +2157,15 @@ export interface operations {
             403: components["responses"]["FeatureDisabled"];
             /** @description 旅程不存在或不属于当前会话（QILV_JOURNEY_NOT_FOUND） */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 旅程已快进到达，不能再创建事件（QILV_JOURNEY_ARRIVED）；或该路段已存在同主题未完成事件 */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };
