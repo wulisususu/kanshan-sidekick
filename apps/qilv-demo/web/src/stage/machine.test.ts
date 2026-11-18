@@ -1,0 +1,212 @@
+import {describe, expect, it} from 'vitest';
+import contentJson from '../content.json';
+import {createStageState, stageReducer, type StageState} from './machine';
+
+const content = contentJson as unknown as {
+  chapters: {id: string; start: string; next?: string}[];
+  scenes: Record<string, {lines: unknown[]; choices: {label: string; to: string; transition: string}[]}>;
+};
+
+const CH0 = content.chapters[0];
+const CH1 = content.chapters[1];
+const firstChoice = content.scenes[CH0.start].choices[0];
+
+/** 连续派发多个动作，便于描述真实点击序列 */
+const run = (state: StageState, ...actions: Parameters<typeof stageReducer>[1][]) =>
+  actions.reduce((s, a) => stageReducer(s, a), state);
+
+describe('createStageState', () => {
+  it('初始为 intro，章节与场景指向第一章开场', () => {
+    const s = createStageState();
+    expect(s.phase).toBe('intro');
+    expect(s.chapterId).toBe(CH0.id);
+    expect(s.sceneId).toBe(CH0.start);
+    expect(s.lineIndex).toBe(0);
+    expect(s.path).toEqual([CH0.start]);
+    expect(s.asked).toEqual([]);
+    expect(s.pending).toBeNull();
+    expect(s.videoFailed).toBe(false);
+  });
+});
+
+describe('START_CHAPTER', () => {
+  it('进入指定章节并重置台词、路径、追问', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH1.id});
+    expect(s.phase).toBe('stage');
+    expect(s.chapterId).toBe(CH1.id);
+    expect(s.sceneId).toBe(CH1.start);
+    expect(s.lineIndex).toBe(0);
+    expect(s.path).toEqual([CH1.start]);
+    expect(s.asked).toEqual([]);
+  });
+
+  it('未知章节 id 回落到第一章而不是崩掉', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: 'NOT_EXIST'});
+    expect(s.chapterId).toBe(CH0.id);
+    expect(s.sceneId).toBe(CH0.start);
+  });
+
+  it('快速连续切章以最后一次为准，且不残留上一章路径', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'NEXT_LINE'},
+      {type: 'START_CHAPTER', chapterId: CH1.id},
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+    );
+    expect(s.chapterId).toBe(CH0.id);
+    expect(s.sceneId).toBe(CH0.start);
+    expect(s.lineIndex).toBe(0);
+    expect(s.path).toEqual([CH0.start]);
+  });
+});
+
+describe('NEXT_LINE', () => {
+  it('推进一句', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, {type: 'NEXT_LINE'});
+    expect(s.lineIndex).toBe(1);
+  });
+
+  it('连续猛点不会越过本场景台词总数', () => {
+    const total = content.scenes[CH0.start].lines.length;
+    const clicks = Array.from({length: total + 8}, () => ({type: 'NEXT_LINE'}) as const);
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, ...clicks);
+    expect(s.lineIndex).toBe(total);
+  });
+
+  it('非 stage 阶段忽略推进', () => {
+    const s = run(createStageState(), {type: 'NEXT_LINE'});
+    expect(s.phase).toBe('intro');
+    expect(s.lineIndex).toBe(0);
+  });
+});
+
+describe('GO / ARRIVE 过场', () => {
+  it('GO 进入 leaving 并记下待抵达选项', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, {type: 'GO', choice: firstChoice});
+    expect(s.phase).toBe('leaving');
+    expect(s.pending).toEqual(firstChoice);
+    expect(s.videoFailed).toBe(false);
+  });
+
+  it('GO 后连点同一个选项不会把路径记两次', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'GO', choice: firstChoice},
+      {type: 'TRANSITION'},
+      {type: 'ARRIVE', choice: firstChoice},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.sceneId).toBe(firstChoice.to);
+    expect(s.path).toEqual([CH0.start, firstChoice.to]);
+  });
+
+  it('ARRIVE 落地新场景并重置台词与追问', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'ASK', question: 'q1'},
+      {type: 'GO', choice: firstChoice},
+      {type: 'TRANSITION'},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.phase).toBe('stage');
+    expect(s.sceneId).toBe(firstChoice.to);
+    expect(s.lineIndex).toBe(0);
+    expect(s.asked).toEqual([]);
+    expect(s.pending).toBeNull();
+  });
+
+  it('切章后迟到的 ARRIVE 回调被忽略（异步过期）', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'START_CHAPTER', chapterId: CH1.id},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.chapterId).toBe(CH1.id);
+    expect(s.sceneId).toBe(CH1.start);
+    expect(s.path).toEqual([CH1.start]);
+  });
+
+  it('没有 GO 过就收到 ARRIVE 一律忽略', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    const s = stageReducer(base, {type: 'ARRIVE', choice: firstChoice});
+    expect(s.sceneId).toBe(CH0.start);
+    expect(s.path).toEqual([CH0.start]);
+  });
+
+  it('素材缺失：VIDEO_FAILED 后依然能完成抵达', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'TRANSITION'},
+      {type: 'VIDEO_FAILED'},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.videoFailed).toBe(true);
+    expect(s.phase).toBe('stage');
+    expect(s.sceneId).toBe(firstChoice.to);
+  });
+
+  it('下一次 GO 会清掉上一次的失败标记', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'VIDEO_FAILED'},
+      {type: 'TRANSITION'},
+      {type: 'ARRIVE', choice: firstChoice},
+      {type: 'GO', choice: content.scenes[firstChoice.to].choices[0]},
+    );
+    expect(s.videoFailed).toBe(false);
+  });
+});
+
+describe('ASK', () => {
+  it('记录追问且不重复', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'ASK', question: 'q1'},
+      {type: 'ASK', question: 'q1'},
+      {type: 'ASK', question: 'q2'},
+    );
+    expect(s.asked).toEqual(['q1', 'q2']);
+  });
+});
+
+describe('SET_PHASE', () => {
+  it('回到片头（App 的"重看开场"按钮）', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, {type: 'SET_PHASE', phase: 'intro'});
+    expect(s.phase).toBe('intro');
+  });
+
+  it('回片头会清掉未完成的过场，避免迟到回调乱跳', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'GO', choice: firstChoice},
+      {type: 'SET_PHASE', phase: 'intro'},
+      {type: 'ARRIVE', choice: firstChoice},
+    );
+    expect(s.phase).toBe('intro');
+    expect(s.sceneId).toBe(CH0.start);
+  });
+});
+
+describe('ENDING', () => {
+  it('终局场景可进入 ending', () => {
+    const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, {type: 'ENDING'});
+    expect(s.phase).toBe('ending');
+  });
+
+  it('非 stage 阶段不会被推进 ending', () => {
+    const s = stageReducer(createStageState(), {type: 'ENDING'});
+    expect(s.phase).toBe('intro');
+  });
+});

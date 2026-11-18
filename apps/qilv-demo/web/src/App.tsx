@@ -1,6 +1,9 @@
-import {useCallback, useEffect, useMemo, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
 import contentJson from './content.json';
 import audioJson from './audio.json';
+import {createStageState, stageReducer, type Phase} from './stage/machine';
+import {useNarration} from './stage/useNarration';
+import type {RevealTimeline} from './stage/reveal';
 
 // ───────── 类型 ─────────
 type KindId = 'official' | 'media' | 'guide' | 'common' | 'story' | 'unknown';
@@ -45,7 +48,6 @@ const content = contentJson as unknown as {
 };
 const audioInfo = audioJson as unknown as Record<string, AudioInfo>;
 
-type Phase = 'intro' | 'stage' | 'leaving' | 'transition' | 'ending';
 type Talk = {line: Line; state: 'speaking' | 'done'; isFollowup: boolean};
 
 const PET_GIF: Record<string, string> = {
@@ -57,107 +59,33 @@ const PET_GIF: Record<string, string> = {
 const prefersReducedMotion = () =>
   typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
-// 按逐词时间轴把展示文本揭示出来（配音文本里的数字读法可能和展示文本不同，所以按比例映射）
-function revealed(line: Line, ms: number): string {
-  const info = audioInfo[line.id];
-  if (!info || !info.words.length) return line.text;
-  const total = info.words.reduce((n, w) => n + w[2].length, 0);
-  let spoken = 0;
-  for (const [start, end, text] of info.words) {
-    if (ms >= end) spoken += text.length;
-    else if (ms > start) spoken += (text.length * (ms - start)) / Math.max(1, end - start);
-    else break;
-  }
-  const ratio = Math.min(1, spoken / total);
-  return line.text.slice(0, Math.ceil(ratio * line.text.length));
-}
-
 export function App() {
-  const [phase, setPhase] = useState<Phase>('intro');
-  const [chapterId, setChapterId] = useState(content.chapters[0].id);
+  // 舞台状态集中在 stage/machine.ts，这里只做 UI 偏好与播放副作用
+  const [stage, dispatch] = useReducer(stageReducer, undefined, createStageState);
+  const {phase, chapterId, sceneId, lineIndex, path, asked, pending, videoFailed} = stage;
   const chapter = content.chapters.find((c) => c.id === chapterId) ?? content.chapters[0];
-  const [sceneId, setSceneId] = useState(content.chapters[0].start);
-  const [lineIndex, setLineIndex] = useState(0);
-  const [talk, setTalk] = useState<Talk | null>(null);
-  const [shown, setShown] = useState('');
-  const [path, setPath] = useState<string[]>([content.chapters[0].start]);
-  const [asked, setAsked] = useState<string[]>([]);
+
   const [auto, setAuto] = useState(true);
   const [muted, setMuted] = useState(false);
   const [drawer, setDrawer] = useState(false);
-  const [pending, setPending] = useState<Choice | null>(null);
-  const [videoFailed, setVideoFailed] = useState(false);
 
-  const audioRef = useRef<HTMLAudioElement | null>(null);
-  const rafRef = useRef(0);
-  const autoTimer = useRef<number | undefined>(undefined);
+  const {talk, shown, speak, stopAudio, finishLine, clearTalk, scheduleAuto} = useNarration<Line>({
+    muted,
+    timeline: audioInfo as unknown as Record<string, RevealTimeline>,
+  });
+
   const videoRefs = useRef<Record<string, HTMLVideoElement | null>>({});
 
   const scene = content.scenes[sceneId];
   const linesDone = lineIndex >= scene.lines.length;
   const atChoices = phase === 'stage' && linesDone && (!talk || talk.state === 'done');
 
-  // ───────── 配音播放 ─────────
-  const stopAudio = useCallback(() => {
-    cancelAnimationFrame(rafRef.current);
-    window.clearTimeout(autoTimer.current);
-    const a = audioRef.current;
-    if (a) {
-      a.pause();
-      a.onended = null;
-    }
-  }, []);
-
-  const speak = useCallback(
-    (line: Line, isFollowup: boolean) => {
-      stopAudio();
-      setTalk({line, state: 'speaking', isFollowup});
-      // 台词里提到的动作，说到时让场景里的动物做出来
-      setShown('');
-      const a = audioRef.current ?? new Audio();
-      audioRef.current = a;
-      a.src = `/audio/${line.id}.mp3`;
-      a.muted = muted;
-      const finish = () => {
-        cancelAnimationFrame(rafRef.current);
-        setShown(line.text);
-        setTalk((t) => (t && t.line.id === line.id ? {...t, state: 'done'} : t));
-      };
-      const tick = () => {
-        setShown(revealed(line, a.currentTime * 1000));
-        rafRef.current = requestAnimationFrame(tick);
-      };
-      a.onended = finish;
-      a.play()
-        .then(() => {
-          rafRef.current = requestAnimationFrame(tick);
-        })
-        .catch(() => {
-          // 音频不可用：按时间轴时长纯文字播放
-          const start = performance.now();
-          const dur = audioInfo[line.id]?.duration ?? line.text.length * 220;
-          const textTick = () => {
-            const ms = performance.now() - start;
-            setShown(revealed(line, ms));
-            if (ms >= dur) finish();
-            else rafRef.current = requestAnimationFrame(textTick);
-          };
-          rafRef.current = requestAnimationFrame(textTick);
-        });
-    },
-    [muted, stopAudio],
-  );
-
-  useEffect(() => {
-    if (audioRef.current) audioRef.current.muted = muted;
-  }, [muted]);
-
   // 进入场景 / 前进一句
   useEffect(() => {
     if (phase !== 'stage') return;
     if (lineIndex < scene.lines.length) speak(scene.lines[lineIndex], false);
     else if (!scene.choices.length) {
-      const t = window.setTimeout(() => setPhase('ending'), 900);
+      const t = window.setTimeout(() => dispatch({type: 'ENDING'}), 900);
       return () => window.clearTimeout(t);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -166,74 +94,59 @@ export function App() {
   // 自动播放：一句说完，停顿一下进入下一句
   useEffect(() => {
     if (!talk || talk.state !== 'done' || talk.isFollowup || !auto || phase !== 'stage') return;
-    autoTimer.current = window.setTimeout(() => setLineIndex((i) => i + 1), 700);
-    return () => window.clearTimeout(autoTimer.current);
-  }, [talk, auto, phase]);
+    return scheduleAuto(() => dispatch({type: 'NEXT_LINE'}), 700);
+  }, [talk, auto, phase, scheduleAuto]);
 
   const next = useCallback(() => {
     if (phase !== 'stage' || !talk) return;
     if (talk.state === 'speaking') {
       // 说话中点“跳过”：直接显示完整这句
-      stopAudio();
-      setShown(talk.line.text);
-      setTalk({...talk, state: 'done'});
+      finishLine();
       return;
     }
     if (talk.isFollowup) {
-      setTalk(null);
+      clearTalk();
       return;
     }
-    if (!linesDone) setLineIndex((i) => i + 1);
-  }, [phase, talk, linesDone, stopAudio]);
+    if (!linesDone) dispatch({type: 'NEXT_LINE'});
+  }, [phase, talk, linesDone, finishLine, clearTalk]);
 
   const ask = (q: string, a: Line) => {
-    setAsked((s) => (s.includes(q) ? s : [...s, q]));
+    dispatch({type: 'ASK', question: q});
     speak(a, true);
   };
 
   // ───────── 场景切换：A → 过场视频 → B ─────────
   const go = (choice: Choice) => {
     stopAudio();
-    setTalk(null);
-    setPending(choice);
-    setVideoFailed(false);
-    setPhase('leaving');
+    clearTalk();
+    dispatch({type: 'GO', choice});
     window.setTimeout(() => {
-      setPhase('transition');
+      dispatch({type: 'TRANSITION'});
       const v = videoRefs.current[choice.transition];
       if (prefersReducedMotion() || !v) {
-        setVideoFailed(true);
+        dispatch({type: 'VIDEO_FAILED'});
         window.setTimeout(() => arrive(choice), 600);
         return;
       }
       v.currentTime = 0;
       v.play().catch(() => {
-        setVideoFailed(true);
+        dispatch({type: 'VIDEO_FAILED'});
         window.setTimeout(() => arrive(choice), 600);
       });
     }, 380);
   };
 
   const arrive = useCallback((choice: Choice) => {
-    setSceneId(choice.to);
-    setLineIndex(0);
-    setPath((p) => [...p, choice.to]);
-    setAsked([]);
-    setPending(null);
-    setPhase('stage');
+    dispatch({type: 'ARRIVE', choice});
   }, []);
 
   const startChapter = (id: string) => {
-    const ch = content.chapters.find((c) => c.id === id) ?? content.chapters[0];
     stopAudio();
-    setTalk(null);
-    setChapterId(ch.id);
-    setSceneId(ch.start);
-    setLineIndex(0);
-    setPath([ch.start]);
-    setAsked([]);
-    setPhase('stage');
+    clearTalk();
+    dispatch({type: 'START_CHAPTER', chapterId: id});
   };
+  const setPhase = (p: Phase) => dispatch({type: 'SET_PHASE', phase: p});
   const restart = () => startChapter(chapter.id);
   const nextChapter = chapter.next ? content.chapters.find((c) => c.id === chapter.next) : undefined;
 
@@ -317,7 +230,7 @@ export function App() {
               onEnded={() => arrive(c)}
               onError={() => {
                 if (phase === 'transition' && transitionChoice?.transition === c.transition) {
-                  setVideoFailed(true);
+                  dispatch({type: 'VIDEO_FAILED'});
                   window.setTimeout(() => arrive(c), 600);
                 }
               }}
@@ -377,7 +290,7 @@ export function App() {
                     跳过这句
                   </button>
                 ) : talk.isFollowup ? (
-                  <button className="link" onClick={() => setTalk(null)}>
+                  <button className="link" onClick={clearTalk}>
                     好的 ›
                   </button>
                 ) : !linesDone && !auto ? (
