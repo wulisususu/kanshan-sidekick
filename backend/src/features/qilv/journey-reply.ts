@@ -22,6 +22,8 @@ export async function replyToEvent(deps: ReplyDeps, ownerKey: string, req: QilvJ
   if (!journey) throw new AppError('QILV_JOURNEY_NOT_FOUND');
   const event = deps.journeys.getEvent(req.eventId);
   if (!event || event.journeyId !== req.journeyId) throw new AppError('QILV_JOURNEY_NOT_FOUND');
+  // 只有 pending 的事件可回应：已回应 / 到达后收口（skipped）/ 仍在生成的事件一律 409
+  if (event.status !== 'pending') throw new AppError('QILV_EVENT_ANSWERED');
 
   const hasChoice = typeof req.choiceId === 'string';
   const hasText = typeof req.text === 'string';

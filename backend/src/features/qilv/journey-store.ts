@@ -106,15 +106,17 @@ export class JourneyStore {
     }
   }
 
-  markPending(id: string, narrative: unknown, options: unknown, sources: unknown): void {
-    this.db
-      .prepare("UPDATE qilv_journey_events SET status = 'pending', narrative_json = ?, options_json = ?, sources_json = ? WHERE id = ?")
+  /** generating → pending；只有仍处于 generating 的事件能落地（到达后已收口的事件不会被翻回 pending）。 */
+  markPending(id: string, narrative: unknown, options: unknown, sources: unknown): boolean {
+    const r = this.db
+      .prepare("UPDATE qilv_journey_events SET status = 'pending', narrative_json = ?, options_json = ?, sources_json = ? WHERE id = ? AND status = 'generating'")
       .run(JSON.stringify(narrative), JSON.stringify(options), JSON.stringify(sources), id);
+    return Number((r as { changes?: number }).changes ?? 0) === 1;
   }
 
-  /** 生成失败：删除行，主题释放可重试。 */
+  /** 生成失败：删除仍在 generating 的行，主题释放可重试（已到达/已收口的行保留原状态）。 */
   removeEvent(id: string): void {
-    this.db.prepare('DELETE FROM qilv_journey_events WHERE id = ?').run(id);
+    this.db.prepare("DELETE FROM qilv_journey_events WHERE id = ? AND status = 'generating'").run(id);
   }
 
   /** 已发生事件引用过的来源 url（引擎用于避开重复来源）。 */
@@ -157,10 +159,10 @@ export class JourneyStore {
     this.db.prepare('UPDATE qilv_journey_events SET reply_text = ? WHERE id = ?').run(reply, eventId);
   }
 
-  /** 快进到达：pending → skipped，旅程标记 arrived（幂等，返回本次统计与到达时间）。 */
+  /** 快进到达：pending 与生成中的 generating 一并收口为 skipped，旅程标记 arrived（幂等）。 */
   arrive(journeyId: string): { answeredCount: number; skippedCount: number; arrivedAt: number } {
     const t = this.now();
-    const skipped = this.db.prepare("UPDATE qilv_journey_events SET status = 'skipped', answered_at = ? WHERE journey_id = ? AND status = 'pending'").run(t, journeyId);
+    const skipped = this.db.prepare("UPDATE qilv_journey_events SET status = 'skipped', answered_at = ? WHERE journey_id = ? AND status IN ('pending', 'generating')").run(t, journeyId);
     const answered = this.db.prepare("SELECT COUNT(*) AS n FROM qilv_journey_events WHERE journey_id = ? AND status = 'answered'").get(journeyId) as { n: number };
     const row = this.db.prepare('SELECT arrived_at FROM qilv_journeys WHERE id = ?').get(journeyId) as { arrived_at: number | null } | undefined;
     if (row && row.arrived_at === null) {
@@ -169,4 +171,13 @@ export class JourneyStore {
     }
     return { answeredCount: answered.n, skippedCount: 0, arrivedAt: row?.arrived_at ?? t };
   }
+}
+
+/**
+ * 启动恢复（服务重启）：上一个进程遗留的 generating 事件已不可能再生成（对应任务已经被
+ * TaskRuntime.recoverInterrupted 标记失败），删除这些行让主题重新可用。
+ */
+export function releaseStaleGeneratingEvents(db: { prepare(sql: string): { run(...a: unknown[]): unknown } }): number {
+  const r = db.prepare("DELETE FROM qilv_journey_events WHERE status = 'generating'").run();
+  return Number((r as { changes?: number }).changes ?? 0);
 }

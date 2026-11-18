@@ -129,6 +129,8 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
               const emit = (type: unknown, data: unknown) => {
                 // 脚本里的示意 eventId 改写为真实事件行 ID：对外（回应）与库内是同一个 ID
                 if (type === 'qilv.event' && data && typeof data === 'object') {
+                  // 生成期间用户已快进到达：事件已被收口，不再投递一个无法回应的事件
+                  if (journeys.getEvent(eventRowId)?.status !== 'generating') return;
                   const rewritten = { ...(data as object), eventId: eventRowId } as QilvEventData;
                   holder.data = rewritten;
                   ctx.emit('qilv.event', rewritten);

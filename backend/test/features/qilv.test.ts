@@ -7,7 +7,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import { makeApp, newSession, waitForTask, expectContract, type TestSession } from '../helpers.js';
+import { makeApp, newSession, waitForTask, expectContract, sleep, type TestSession } from '../helpers.js';
 import { FakeModel, FakeZhihu, searchItem } from '../fakes.js';
 
 let app: FastifyInstance | undefined;
@@ -731,6 +731,164 @@ describe('稳定性与集成（B6）', () => {
     const logs = chunks.join('');
     expect(logs).not.toContain(s.token);
     expect(logs).not.toContain('Bearer ');
+  });
+});
+
+/** ---------- 补充验收（B7 修复）：并发到达 / mock 规划参数一致性 / 重启事件恢复 ---------- */
+
+const eventSourceUrl = 'https://www.zhihu.com/question/9/answer/99';
+const eventSourceSearch = () => [searchItem({ url: eventSourceUrl, contentText: '［测试替身］路边小摊的豆腐脑很香。' })];
+
+async function waitForRow(journeyId: string, status: string, timeoutMs = 3000): Promise<{ id: string; status: string }> {
+  const start = Date.now();
+  for (;;) {
+    const row = app!.db.prepare('SELECT id, status FROM qilv_journey_events WHERE journey_id = ?').get(journeyId) as { id: string; status: string } | undefined;
+    if (row?.status === status) return row;
+    if (Date.now() - start > timeoutMs) throw new Error(`event row ${status} timeout: ${JSON.stringify(row)}`);
+    await sleep(20);
+  }
+}
+
+describe('事件生成中到达（并发收口）', () => {
+  it('生成中快进到达：generating 收口为 skipped，生成完成后不回 pending、不再 emit 事件、不能回应', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = eventSourceSearch();
+    const model = new FakeModel();
+    let calls = 0;
+    let release!: (json: string) => void;
+    (model as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = () => {
+      calls++;
+      if (calls === 1) return Promise.resolve(planJson());
+      return new Promise<string>((resolve) => {
+        release = resolve;
+      });
+    };
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const journeyId = await createJourney(s);
+
+    const res = await requestEvent(s, { journeyId, legIndex: 0 });
+    expect(res.statusCode).toBe(202);
+    const generating = await waitForRow(journeyId, 'generating');
+
+    // 用户在事件生成中快进到达
+    const arrived = await arrive(s, journeyId);
+    expect(arrived.statusCode).toBe(200);
+    expect(arrived.json().data.skippedCount).toBe(1);
+
+    // 生成任务此刻才完成：不得把事件重新变回 pending，也不得再对外 emit
+    release(eventJson());
+    const snap = await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+    expect(snap.qilvEvent).toBeNull();
+    const row = app.db.prepare('SELECT status FROM qilv_journey_events WHERE id = ?').get(generating.id) as { status: string };
+    expect(row.status).toBe('skipped');
+
+    // 到达后未完成事件不能继续参与回应
+    const rep = await reply(s, { journeyId, eventId: generating.id, choiceId: 'a' });
+    expect(rep.statusCode).toBe(409);
+  });
+});
+
+describe('mock 规划参数一致性', () => {
+  const planInMock = async (body: Record<string, unknown>) => {
+    app = await makeApp();
+    const s = await newSession(app);
+    const res = await plan(s, body);
+    return res;
+  };
+
+  it('杭州→南京：起终点与请求一致，距离量级合理，全部标注［示意］', async () => {
+    const res = await planInMock({ origin: 'hangzhou', destination: 'nanjing', transport: '骑行' });
+    expect(res.statusCode).toBe(200);
+    expectContract(app!, res, 'QilvJourneyPlanData');
+    const d = res.json().data;
+    expect(d.waypoints[0].name).toContain('杭州');
+    expect(d.waypoints.at(-1).name).toContain('南京');
+    expect(d.waypoints[0].name).toContain('示意');
+    expect(d.waypoints.at(-1).name).toContain('示意');
+    expect(d.distanceKm).toBeGreaterThanOrEqual(250);
+    expect(d.distanceKm).toBeLessThanOrEqual(400);
+    expect(d.routeForDisplay.points[0]).toEqual([120.16, 30.27]);
+    expect(d.routeForDisplay.points.at(-1)).toEqual([118.79, 32.06]);
+    expect(d.transport).toEqual({ raw: '骑行', category: 'ride' });
+  });
+
+  it('南京→上海：终点为上海，距离随城市变化（不是固定宁杭）', async () => {
+    const res = await planInMock({ origin: 'nanjing', destination: 'shanghai', transport: '自驾' });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().data;
+    expect(d.waypoints.at(-1).name).toContain('上海');
+    expect(d.distanceKm).toBeGreaterThanOrEqual(300);
+    expect(d.distanceKm).toBeLessThanOrEqual(450);
+    expect(d.routeForDisplay.points.at(-1)).toEqual([121.47, 31.23]);
+    expect(d.transport.category).toBe('drive');
+  });
+
+  it('同城：距离 < 50 公里、天数 1，起终点相同', async () => {
+    const res = await planInMock({ origin: 'nanjing', destination: 'nanjing', transport: '骑共享单车' });
+    expect(res.statusCode).toBe(200);
+    const d = res.json().data;
+    expect(d.distanceKm).toBeLessThan(50);
+    expect(d.daysApprox).toBe(1);
+    expect(d.waypoints[0].name).toBe(d.waypoints.at(-1).name);
+    expect(d.routeForDisplay.points).toHaveLength(2);
+  });
+
+  it('未知城市：与 live 一致，404 QILV_UNKNOWN_CITY 且不建旅程', async () => {
+    const res = await planInMock({ origin: 'nanjing', destination: 'guilin', transport: '骑行' });
+    expect(res.statusCode).toBe(404);
+    expect(res.json().error.code).toBe('QILV_UNKNOWN_CITY');
+    const n = app!.db.prepare('SELECT COUNT(*) AS n FROM qilv_journeys').get() as { n: number };
+    expect(n.n).toBe(0);
+  });
+});
+
+describe('服务重启后事件状态恢复', () => {
+  it('同库重启：遗留 generating 事件被释放，主题可重新发起并成功', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-qilv-generating-'));
+    const dbPath = join(dir, 'app.db');
+    const env = { KANSHAN_MODE: 'live', DATABASE_PATH: dbPath };
+
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = eventSourceSearch();
+    const model = new FakeModel();
+    let calls = 0;
+    (model as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = () => {
+      calls++;
+      return calls === 1 ? Promise.resolve(planJson()) : new Promise<string>(() => undefined);
+    };
+    const app1 = await makeApp(env, { zhihu, model });
+    const s1 = await newSession(app1);
+    const plan1 = await app1.inject({ method: 'POST', url: '/api/v1/qilv/journey/plan', headers: s1.auth, payload: { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' } });
+    const jid = plan1.json().data.journeyId as string;
+    const ev1 = await app1.inject({ method: 'POST', url: '/api/v1/qilv/journey/event', headers: s1.auth, payload: { journeyId: jid, legIndex: 0 } });
+    expect(ev1.statusCode).toBe(202);
+    // 等事件行进入 generating 后直接关停（模拟进程中断，生成任务永远不结束）
+    const start = Date.now();
+    for (;;) {
+      const row = app1.db.prepare('SELECT status FROM qilv_journey_events WHERE journey_id = ?').get(jid) as { status: string } | undefined;
+      if (row?.status === 'generating') break;
+      if (Date.now() - start > 3000) throw new Error('generating 状态超时');
+      await sleep(20);
+    }
+    await app1.close();
+
+    // 第二个实例（同库）：启动时释放遗留 generating 事件（对应任务已被标记失败）
+    const model2 = new FakeModel();
+    model2.json = eventJson();
+    const app2 = await makeApp(env, { zhihu, model: model2 });
+    const leftovers = app2.db.prepare("SELECT COUNT(*) AS n FROM qilv_journey_events WHERE journey_id = ? AND status = 'generating'").get(jid) as { n: number };
+    expect(leftovers.n).toBe(0);
+
+    // 同一会话、同一路段重新发起事件：主题未被永久占用，可以重新生成并落库 pending
+    const again = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/event', headers: s1.auth, payload: { journeyId: jid, legIndex: 0 } });
+    expect(again.statusCode).toBe(202);
+    const snap = await waitForTask(app2, s1, again.json().data.taskId, (t) => t.status === 'succeeded');
+    expect(snap.qilvEvent).toBeTruthy();
+    const row = app2.db.prepare('SELECT status, theme FROM qilv_journey_events WHERE journey_id = ?').get(jid) as { status: string; theme: string };
+    expect(row.status).toBe('pending');
+    expect(row.theme).toBe(snap.qilvEvent.theme);
+    await app2.close();
   });
 });
 

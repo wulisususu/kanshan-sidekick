@@ -161,18 +161,29 @@ export async function planJourney(deps: PlanDeps, req: QilvJourneyPlanRequest): 
   };
 }
 
-/** mock 模式的［示意］规划（contracts/mock 规则：示意数据必须可识别）。 */
+/**
+ * mock 模式的［示意］规划（contracts/mock 规则：示意数据必须可识别）。
+ * 与 live 同源规则：按请求的起终点/途经/交通方式计算，未知城市同样 404，不返回固定示例。
+ */
 export function mockPlan(clock: Clock, req: QilvJourneyPlanRequest): Omit<QilvJourneyPlanData, 'journeyId'> {
+  const origin = resolveCity(req.origin);
+  const dest = resolveCity(req.destination);
+  if (!origin || !dest) throw new AppError('QILV_UNKNOWN_CITY');
+  const via = (req.waypoints ?? []).map((w) => resolveCity(w)).filter((c): c is { id: string; city: QilvCity } => !!c);
   const transport = classifyTransport(req.transport);
+  const chain = [origin.city, ...via.map((v) => v.city), dest.city];
+
+  let direct = 0;
+  for (let i = 1; i < chain.length; i++) direct += haversineKm(chain[i - 1]!, chain[i]!);
+  const { factor, dailyKm } = MODE_FACTORS[transport.category];
+  const distanceKm = Math.max(8, Math.round(direct * factor));
+
   return {
-    distanceKm: 280,
-    daysApprox: 3,
-    waypoints: [
-      { name: '［示意］南京', lat: 32.06, lng: 118.79 },
-      { name: '［示意］杭州', lat: 30.27, lng: 120.16 },
-    ],
+    distanceKm,
+    daysApprox: Math.max(1, Math.round(distanceKm / dailyKm)),
+    waypoints: chain.map((c) => ({ name: `［示意］${c.name}`, lat: c.lat, lng: c.lng })),
     transport,
-    routeForDisplay: { points: [[118.79, 32.06], [120.16, 30.27]] },
+    routeForDisplay: { points: chain.map((c) => [c.lng, c.lat] as [number, number]) },
     capturedAt: new Date(clock.now()).toISOString(),
     disclaimer: DISCLAIMER,
   };

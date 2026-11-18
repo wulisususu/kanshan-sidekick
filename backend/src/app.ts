@@ -38,7 +38,7 @@ import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.j
 import { decisionRoutes } from './features/decision/index.js';
 import { qilvRoutes } from './features/qilv/routes.js';
 import { createQilvNarrationEngine } from './features/qilv/narration.js';
-import { qilvMigrations } from './features/qilv/journey-store.js';
+import { qilvMigrations, releaseStaleGeneratingEvents } from './features/qilv/journey-store.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
@@ -259,6 +259,9 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
 
   const recovered = tasks.recoverInterrupted();
   if (recovered) app.log.warn({ recovered }, 'marked interrupted tasks as failed');
+  // 中断任务对应的奇旅事件不可能再生成：释放 generating 占用的路段主题（否则重启后一直 409）。
+  const releasedQilvEvents = releaseStaleGeneratingEvents(db);
+  if (releasedQilvEvents) app.log.warn({ released: releasedQilvEvents }, 'released interrupted qilv events');
 
   const maintenance = setInterval(() => {
     try {

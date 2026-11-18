@@ -149,10 +149,12 @@ export function createQilvJourneyEventEngine(deps: JourneyEventDeps) {
         const sources = cards.filter((c) => used.has(c.url));
         // 事件 ID = 路由层先建好的事件行 ID：对外（qilv.event/回应）与库内是同一个 ID
         const data: QilvEventData = { eventId: input.eventRowId, theme: theme.key, narrative: parsed.narrative, options: parsed.options, sources };
+        // 先落库再 emit：生成期间用户已快进到达时事件已被收口（skipped），不能翻回 pending，
+        // 也不再对外发出一个无法回应的事件。
+        if (!deps.journeys.markPending(input.eventRowId, data.narrative, data.options, sources)) return;
         ctx.emit('qilv.event', data);
-        deps.journeys.markPending(input.eventRowId, data.narrative, data.options, sources);
       } catch (err) {
-        // 生成失败：事件行删除，主题释放供重试（B4 补充要求）
+        // 生成失败：删除仍在 generating 的行，主题释放供重试（已到达收口的行保持 skipped）
         deps.journeys.removeEvent(input.eventRowId);
         throw err;
       }
