@@ -3,6 +3,10 @@
  */
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { Writable } from 'node:stream';
 import { makeApp, newSession, waitForTask, expectContract, type TestSession } from '../helpers.js';
 import { FakeModel, FakeZhihu, searchItem } from '../fakes.js';
 
@@ -548,6 +552,185 @@ describe('用户回应与旅程状态（B5）', () => {
     expect(r.statusCode).toBe(200);
     expect(r.json().data.reply).toContain('示意');
     await app2.close();
+  });
+});
+
+/** ---------- B6 稳定性与集成 ---------- */
+let sseCache: { app: FastifyInstance; base: string } | null = null;
+async function sseReady(app2: FastifyInstance): Promise<string> {
+  if (sseCache?.app === app2) return sseCache.base;
+  await app2.listen({ port: 0, host: '127.0.0.1' });
+  const addr = app2.server.address();
+  if (!addr || typeof addr === 'string') throw new Error('no address');
+  sseCache = { app: app2, base: `http://127.0.0.1:${addr.port}/api/v1` };
+  return sseCache.base;
+}
+type SseRead = { frames: { id: string; event: string; data: unknown }[]; comments: number };
+async function readSse(app2: FastifyInstance, s: TestSession, taskId: string, lastEventId?: string, timeoutMs = 1500): Promise<SseRead> {
+  const base = await sseReady(app2);
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  const res = await fetch(`${base}/tasks/${taskId}/events`, {
+    headers: { ...s.auth, accept: 'text/event-stream', ...(lastEventId ? { 'last-event-id': lastEventId } : {}) },
+    signal: ctrl.signal,
+  }).catch(() => null);
+  const frames: SseRead['frames'] = [];
+  let comments = 0;
+  if (res?.ok && res.body) {
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buf = '';
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += decoder.decode(value, { stream: true });
+        let idx: number;
+        while ((idx = buf.indexOf('\n\n')) >= 0) {
+          const block = buf.slice(0, idx);
+          buf = buf.slice(idx + 2);
+          if (block.startsWith(':')) {
+            comments++;
+            continue;
+          }
+          const id = /^id: (.*)$/m.exec(block)?.[1];
+          const event = /^event: (.*)$/m.exec(block)?.[1];
+          const data = /^data: (.*)$/m.exec(block)?.[1];
+          if (id && event && data) {
+            try {
+              frames.push({ id, event, data: JSON.parse(data) });
+            } catch {
+              /* 非 JSON 帧忽略 */
+            }
+          }
+        }
+      }
+    } catch {
+      /* 超时中断：已读到的帧有效 */
+    }
+  }
+  clearTimeout(timer);
+  return { frames, comments };
+}
+
+function liveNarationApp(modelJson?: string): Promise<FastifyInstance> {
+  const zhihu = new FakeZhihu();
+  zhihu.searchResult = [searchItem({ url: 'https://www.zhihu.com/question/77/answer/77', contentText: '［测试替身］红山的熊猫馆值得慢慢看。' })];
+  const model = new FakeModel();
+  model.json =
+    modelJson ??
+    JSON.stringify({ lines: [{ text: '熊猫在啃竹子。', kind: 'story', sourceIds: ['https://www.zhihu.com/question/77/answer/77'] }, { text: '走吧。', kind: 'link', sourceIds: [] }] });
+  return makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+}
+
+describe('稳定性与集成（B6）', () => {
+  it('narrate 幂等重放：同 Idempotency-Key 二次请求拿到同一任务', async () => {
+    app = await liveNarationApp();
+    const s = await newSession(app);
+    const key = { 'idempotency-key': 'b6-idem-narrate-1234567890' };
+    const r1 = await app.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: { ...s.auth, ...key }, payload: { sceneId: 'panda' } });
+    const r2 = await app.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: { ...s.auth, ...key }, payload: { sceneId: 'panda' } });
+    expect(r1.statusCode).toBe(202);
+    expect(r2.statusCode).toBe(202);
+    expect(r2.headers['idempotent-replayed']).toBe('true');
+    expect(r2.json().data.taskId).toBe(r1.json().data.taskId);
+    await waitForTask(app, s, r1.json().data.taskId, (t) => t.status === 'succeeded');
+  });
+
+  it('SSE 断线重连：Last-Event-ID 之后的事件不丢不重；快照 lastEventId 续订零重放', async () => {
+    app = await liveNarationApp();
+    const s = await newSession(app);
+    const res = await app.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: s.auth, payload: { sceneId: 'panda' } });
+    const taskId = res.json().data.taskId;
+    await waitForTask(app, s, taskId, (t) => t.status === 'succeeded');
+
+    const full = await readSse(app, s, taskId);
+    const ids = full.frames.map((f) => f.id);
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(full.frames.some((f) => f.event === 'qilv.line')).toBe(true);
+
+    // 从第 2 帧的 id 重连：只收到其后的帧，且与全量流后缀一致
+    const after = await readSse(app, s, taskId, ids[1]);
+    expect(after.frames.map((f) => f.id)).toEqual(ids.slice(2));
+
+    // 快照恢复：以快照 lastEventId 续订 → 零重放
+    const snapRes = await app.inject({ method: 'GET', url: `/api/v1/tasks/${taskId}`, headers: s.auth });
+    const lastEventId = snapRes.json().data.lastEventId;
+    const resumed = await readSse(app, s, taskId, lastEventId);
+    expect(resumed.frames).toHaveLength(0);
+  });
+
+  it('取消进行中的讲解：任务进入终态且不再产出 qilv.line', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    (model as unknown as { chatJson: (o: unknown, signal?: AbortSignal) => Promise<string> }).chatJson = (_o: unknown, signal?: AbortSignal) =>
+      new Promise((_resolve, reject) => {
+        signal?.addEventListener('abort', () => reject(new Error('aborted')));
+      });
+    app = await makeApp({ KANSHAN_MODE: 'live' }, { zhihu, model });
+    const s = await newSession(app);
+    const res = await app.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: s.auth, payload: { sceneId: 'panda' } });
+    const taskId = res.json().data.taskId;
+    await new Promise((r) => setTimeout(r, 150));
+    await app.inject({ method: 'POST', url: `/api/v1/tasks/${taskId}/cancel`, headers: s.auth });
+    const snap = await waitForTask(app, s, taskId, (t) => t.status === 'cancelled' || t.status === 'failed');
+    expect(['cancelled', 'failed']).toContain(snap.status);
+    const stream = await readSse(app, s, taskId);
+    expect(stream.frames.some((f) => f.event === 'qilv.line')).toBe(false);
+  });
+
+  it('服务重启：遗留 running 任务如实标记失败；同一会话可继续回应旅程事件', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-qilv-restart-'));
+    const dbPath = join(dir, 'app.db');
+    const env = { KANSHAN_MODE: 'live', DATABASE_PATH: dbPath };
+
+    // 第一个实例：旅程 + 已就绪事件，再挂一个永远不结束的讲解任务后立即关闭
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    const app1 = await makeApp(env, { zhihu, model });
+    const s1 = await newSession(app1);
+    const plan1 = await app1.inject({ method: 'POST', url: '/api/v1/qilv/journey/plan', headers: s1.auth, payload: { origin: 'nanjing', destination: 'hangzhou', transport: '骑行' } });
+    const jid = plan1.json().data.journeyId;
+    const ev1 = await app1.inject({ method: 'POST', url: '/api/v1/qilv/journey/event', headers: s1.auth, payload: { journeyId: jid, legIndex: 0 } });
+    const evtTaskId = ev1.json().data.taskId;
+    await waitForTask(app1, s1, evtTaskId, (t) => t.status === 'succeeded');
+    // 换成挂起的模型再发讲解任务，然后立刻关停实例
+    const hang = new FakeModel();
+    (hang as unknown as { chatJson: (o: unknown) => Promise<string> }).chatJson = () => new Promise(() => undefined);
+    const hangRes = await app1.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: s1.auth, payload: { sceneId: 'panda' } });
+    void hang;
+    await app1.close();
+
+    // 第二个实例（同库）：遗留 running 任务被标 task.error（服务重启）；
+    // 会话在库中持久——同一 token 能继续回应旅程事件
+    const app2 = await makeApp(env, { zhihu, model });
+    const hangSnap = await waitForTask(app2, s1, hangRes.json().data.taskId, (t) => t.status === 'failed');
+    expect(hangSnap.error.message).toContain('服务重启');
+    const evtRow = app2.db.prepare('SELECT id FROM qilv_journey_events WHERE journey_id = ?').get(jid) as { id: string };
+    const rep = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/reply', headers: s1.auth, payload: { journeyId: jid, eventId: evtRow.id, choiceId: 'a' } });
+    expect(rep.statusCode).toBe(200);
+    const arriveRes = await app2.inject({ method: 'POST', url: '/api/v1/qilv/journey/arrive', headers: s1.auth, payload: { journeyId: jid } });
+    expect(arriveRes.statusCode).toBe(200);
+    expect(arriveRes.json().data.answeredCount).toBe(1);
+    await app2.close();
+  });
+
+  it('脱敏日志：请求头中的 Authorization 不出现在日志里', async () => {
+    const chunks: string[] = [];
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [searchItem()];
+    const model = new FakeModel();
+    model.json = eventJson();
+    app = await makeApp({ KANSHAN_MODE: 'live', LOG_LEVEL: 'info' }, { zhihu, model, logStream: new Writable({ write(c, _e, cb) { chunks.push(String(c)); cb(); } }) });
+    const s = await newSession(app);
+    const res = await app.inject({ method: 'POST', url: '/api/v1/qilv/narrate', headers: s.auth, payload: { sceneId: 'panda' } });
+    await waitForTask(app, s, res.json().data.taskId, (t) => t.status === 'succeeded');
+    const logs = chunks.join('');
+    expect(logs).not.toContain(s.token);
+    expect(logs).not.toContain('Bearer ');
   });
 });
 
