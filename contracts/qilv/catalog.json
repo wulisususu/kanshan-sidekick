@@ -10,8 +10,8 @@
       "status": "open",
       "geo": {"lat": 32.06, "lng": 118.79},
       "sandbox": {
-        "x": 0.42,
-        "y": 0.46,
+        "x": 0.3,
+        "y": 0.42,
         "landmark": "/sandbox/city-nanjing.png",
         "placeholderMotif": "lantern",
         "tagline": "秦淮灯火与红山的动物们",
@@ -26,8 +26,8 @@
       "status": "open",
       "geo": {"lat": 30.27, "lng": 120.16},
       "sandbox": {
-        "x": 0.52,
-        "y": 0.58,
+        "x": 0.5,
+        "y": 0.7,
         "landmark": "/sandbox/city-hangzhou.png",
         "placeholderMotif": "ripple",
         "tagline": "一湖春水，断桥残雪",
@@ -42,8 +42,8 @@
       "status": "coming-soon",
       "geo": {"lat": 31.23, "lng": 121.47},
       "sandbox": {
-        "x": 0.64,
-        "y": 0.44,
+        "x": 0.72,
+        "y": 0.46,
         "landmark": "/sandbox/city-shanghai.png",
         "placeholderMotif": "tower",
         "tagline": "即将开放",

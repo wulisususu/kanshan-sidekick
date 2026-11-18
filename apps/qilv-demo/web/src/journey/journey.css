@@ -24,6 +24,19 @@
   backdrop-filter: blur(4px);
   transition: background 160ms ease, border-color 160ms ease;
 }
+.journey-start {
+  display: grid;
+  gap: 0.15em;
+  text-align: left;
+  border-radius: 1cqw;
+}
+.journey-start strong {
+  font-size: 1.25cqw;
+}
+.journey-start-sub {
+  font-size: 0.9cqw;
+  color: rgba(255, 234, 200, 0.72);
+}
 .journey-start:hover,
 .journey-start:focus-visible {
   background: rgba(70, 54, 30, 0.85);

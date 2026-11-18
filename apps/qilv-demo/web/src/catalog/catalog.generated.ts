@@ -13,8 +13,8 @@ export const CATALOG_DATA: CatalogData = {
         "金陵"
       ],
       "status": "open",
-      "x": 0.42,
-      "y": 0.46,
+      "x": 0.3,
+      "y": 0.42,
       "landmark": "/sandbox/city-nanjing.png",
       "placeholderMotif": "lantern",
       "tagline": "秦淮灯火与红山的动物们",
@@ -31,8 +31,8 @@ export const CATALOG_DATA: CatalogData = {
         "hz"
       ],
       "status": "open",
-      "x": 0.52,
-      "y": 0.58,
+      "x": 0.5,
+      "y": 0.7,
       "landmark": "/sandbox/city-hangzhou.png",
       "placeholderMotif": "ripple",
       "tagline": "一湖春水，断桥残雪",
@@ -49,8 +49,8 @@ export const CATALOG_DATA: CatalogData = {
         "魔都"
       ],
       "status": "coming-soon",
-      "x": 0.64,
-      "y": 0.44,
+      "x": 0.72,
+      "y": 0.46,
       "landmark": "/sandbox/city-shanghai.png",
       "placeholderMotif": "tower",
       "tagline": "即将开放",

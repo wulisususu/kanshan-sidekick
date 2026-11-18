@@ -45,25 +45,6 @@
     radial-gradient(120% 70% at 50% 100%, rgba(32, 58, 72, 0.95), rgba(13, 20, 32, 0) 70%),
     linear-gradient(180deg, #1b2b45 0%, #2d4360 38%, #6a7f7c 62%, #a8906a 100%);
 }
-.sandbox-base-placeholder::before,
-.sandbox-base-placeholder::after {
-  content: '';
-  position: absolute;
-  left: -10%;
-  right: -10%;
-  bottom: 18%;
-  height: 34%;
-  background: radial-gradient(60% 100% at 20% 100%, rgba(22, 40, 48, 0.9), transparent 70%),
-    radial-gradient(70% 100% at 55% 100%, rgba(18, 34, 42, 0.95), transparent 72%),
-    radial-gradient(60% 100% at 88% 100%, rgba(26, 46, 54, 0.88), transparent 70%);
-  filter: blur(1px);
-}
-.sandbox-base-placeholder::after {
-  bottom: 6%;
-  height: 26%;
-  opacity: 0.75;
-  filter: blur(2px);
-}
 .sandbox-placeholder-note {
   position: absolute;
   right: 2cqw;
@@ -112,7 +93,10 @@
   position: absolute;
   /* 地标压在路线（z 2）之上：路线从地标脚下出发，而不是横穿地标 */
   z-index: 3;
-  translate: -50% -50%;
+  /* 坐标点 = 地标的“脚”：地标立在点上方，城市名与状态在点下方，路线正好接到地标脚下 */
+  --lm-size: 11cqw;
+  --anchor-y: calc(-1 * var(--lm-size) + 0.8cqw);
+  translate: -50% var(--anchor-y);
   display: grid;
   justify-items: center;
   gap: 0.4cqw;
@@ -131,9 +115,39 @@
 
 .city-landmark {
   display: block;
-  width: 9cqw;
-  height: 9cqw;
+  width: var(--lm-size);
+  height: var(--lm-size);
   position: relative;
+}
+.city-hotspot.status-coming-soon,
+.city-hotspot.status-preview {
+  --lm-size: 8cqw;
+}
+/* 地标脚下的地面：一圈柔光让它“站”在画卷上；可游玩的城市带暖光，像亮着灯 */
+.city-landmark::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: 2%;
+  width: 92%;
+  height: 22%;
+  translate: -50% 40%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, rgba(10, 18, 16, 0.55), transparent);
+  pointer-events: none;
+}
+.city-hotspot.status-open .city-landmark::before {
+  background: radial-gradient(closest-side, rgba(255, 214, 150, 0.55), rgba(255, 190, 110, 0.18) 60%, transparent);
+  animation: city-breathe 3.2s ease-in-out infinite;
+}
+@keyframes city-breathe {
+  0%,
+  100% {
+    opacity: 0.7;
+  }
+  50% {
+    opacity: 1;
+  }
 }
 .city-landmark img {
   width: 100%;
@@ -150,6 +164,11 @@
   scale: 1.24;
   filter: drop-shadow(0 0 14px rgba(255, 214, 148, 0.85)) drop-shadow(0 0 32px rgba(255, 184, 96, 0.45));
   z-index: 4;
+}
+/* 不可进入的城市悬停只给冷色轻反馈，不用“亮灯”的暖光，免得看起来能点进去 */
+.city-hotspot:not(.status-open)[data-active='true'] {
+  scale: 1.08;
+  filter: drop-shadow(0 0 10px rgba(220, 230, 245, 0.35));
 }
 .city-hotspot.status-open[data-active='true'] .city-landmark::after {
   content: '';
@@ -191,18 +210,18 @@
 @keyframes city-nope {
   0%,
   100% {
-    translate: -50% -50%;
+    translate: -50% var(--anchor-y);
   }
   25% {
-    translate: calc(-50% - 6px) -50%;
+    translate: calc(-50% - 6px) var(--anchor-y);
   }
   75% {
-    translate: calc(-50% + 6px) -50%;
+    translate: calc(-50% + 6px) var(--anchor-y);
   }
 }
 
 .city-name {
-  font-size: 1.6cqw;
+  font-size: 1.75cqw;
   font-weight: 600;
   letter-spacing: 0.08em;
   text-shadow: 0 2px 8px rgba(0, 0, 0, 0.85);
@@ -216,8 +235,16 @@
   color: rgba(255, 255, 255, 0.82);
 }
 .city-hotspot.status-open .city-badge {
-  background: rgba(58, 130, 96, 0.55);
-  border-color: rgba(136, 226, 178, 0.5);
+  background: rgba(58, 130, 96, 0.72);
+  border-color: rgba(136, 226, 178, 0.6);
+  color: #fff;
+}
+.city-hotspot.status-coming-soon .city-name {
+  font-size: 1.4cqw;
+  opacity: 0.75;
+}
+.city-hotspot.status-coming-soon .city-badge {
+  border-style: dashed;
 }
 
 /* ───────── 地标缺失时的 CSS 占位徽记 ───────── */
@@ -283,7 +310,11 @@
 /* ───────── 悬停信息卡 ───────── */
 .city-info {
   position: absolute;
-  translate: -50% calc(-100% - 9cqw);
+  /* 与热点同一套尺寸：卡片竖直居中对齐地标中部，横向贴在地标侧面 */
+  --lm-size: 11cqw;
+  --gap-x: calc(var(--lm-size) / 2 + 1.6cqw);
+  --mid-y: calc(-50% - var(--lm-size) / 2 + 0.8cqw);
+  translate: var(--gap-x) var(--mid-y);
   min-width: 13cqw;
   max-width: 18cqw;
   padding: 0.85cqw 1.1cqw;
@@ -297,25 +328,44 @@
   z-index: 5;
   animation: info-in 220ms var(--ease-out, cubic-bezier(0.2, 0.8, 0.3, 1)) both;
 }
+.city-info.status-coming-soon,
+.city-info.status-preview {
+  --lm-size: 8cqw;
+}
+.city-info[data-side='left'] {
+  translate: calc(-100% - var(--gap-x)) var(--mid-y);
+}
 /* 小箭头指回它所属的地标，避免卡片压在别的城市上时指向不明 */
 .city-info::after {
   content: '';
   position: absolute;
-  left: 50%;
-  bottom: -0.5cqw;
+  top: 50%;
+  left: -0.5cqw;
   width: 1cqw;
   height: 1cqw;
-  translate: -50% 0;
+  translate: 0 -50%;
   rotate: 45deg;
   background: rgba(16, 22, 32, 0.9);
-  border-right: 1px solid rgba(255, 255, 255, 0.16);
+  border-left: 1px solid rgba(255, 255, 255, 0.16);
   border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+}
+.city-info[data-side='left']::after {
+  left: auto;
+  right: -0.5cqw;
+  rotate: -135deg;
 }
 @keyframes info-in {
   from {
     opacity: 0;
-    translate: -50% calc(-100% - 8cqw);
   }
+}
+.city-info-cta {
+  margin: 0.7em 0 0;
+  padding-top: 0.6em;
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  font-size: 1cqw;
+  font-weight: 600;
+  color: rgba(255, 226, 170, 0.98);
 }
 .city-info-name {
   margin: 0;
@@ -428,7 +478,8 @@
 }
 .sandbox-host[data-zoom='in'] .sandbox {
   transform: scale(3.2);
-  opacity: 0;
+  /* 不再淡成黑屏：城市画面会从地标处展开盖住它（.zoom-reveal） */
+  opacity: 0.55;
 }
 /* 推进一开始就收掉信息卡，避免它被画框切成半截挂在顶上 */
 .sandbox-host[data-zoom='in'] .city-info {
@@ -504,15 +555,15 @@
 }
 .route-track {
   fill: none;
-  stroke: rgba(10, 16, 26, 0.6);
-  stroke-width: 7px;
+  stroke: rgba(40, 30, 18, 0.5);
+  stroke-width: 6px;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
 }
 .route-flow {
   fill: none;
-  stroke: rgba(255, 242, 208, 1);
-  stroke-width: 4px;
+  stroke: rgba(255, 238, 200, 0.95);
+  stroke-width: 3px;
   stroke-linecap: round;
   vector-effect: non-scaling-stroke;
   animation: route-flow 2.4s linear infinite;
@@ -542,7 +593,7 @@
 }
 .route-group:not(.active) .route-halo-outer,
 .route-group:not(.active) .route-halo-inner {
-  opacity: 0.55;
+  opacity: 0.35;
 }
 .route-group:not(.active) .route-flow {
   opacity: 0.55;
@@ -601,8 +652,106 @@
     transition: none;
   }
   .route-flow,
+  .sc-clouds,
+  .city-hotspot.status-open .city-landmark::before,
   .city-hotspot.status-open[data-active='true'] .city-landmark::after,
   .city-hotspot[data-blocked='true'] {
     animation: none;
+  }
+}
+
+/* ───────── F8：占位画卷（Scenery.tsx）───────── */
+.sandbox-scenery {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+.sc-clouds {
+  animation: sc-drift 60s ease-in-out infinite alternate;
+}
+@keyframes sc-drift {
+  to {
+    transform: translateX(6px);
+  }
+}
+/* 画框暗角，把视线收向中部的城市 */
+.sandbox-base-placeholder::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(120% 90% at 50% 52%, transparent 55%, rgba(8, 12, 10, 0.5) 100%);
+  pointer-events: none;
+}
+
+/* ───────── F8：首屏引导（左上） ───────── */
+.sandbox-legend {
+  position: absolute;
+  left: 2.2cqw;
+  top: 2cqw;
+  z-index: 6;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55), 0 2px 12px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+}
+.sandbox-title {
+  margin: 0;
+  font-size: 2.4cqw;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+}
+.sandbox-sub {
+  margin: 0.3em 0 0;
+  font-size: 1.15cqw;
+  color: rgba(255, 240, 214, 0.92);
+}
+.sandbox-keys {
+  display: flex;
+  gap: 1.2cqw;
+  margin: 0.9cqw 0 0;
+  padding: 0;
+  list-style: none;
+  font-size: 1cqw;
+  color: rgba(255, 255, 255, 0.86);
+}
+.sandbox-keys li {
+  display: flex;
+  align-items: center;
+  gap: 0.45em;
+}
+.key-dot {
+  width: 0.8cqw;
+  height: 0.8cqw;
+  border-radius: 50%;
+}
+.key-open .key-dot {
+  background: #ffd796;
+  box-shadow: 0 0 8px rgba(255, 210, 140, 0.9);
+}
+.key-soon .key-dot {
+  border: 1.5px dashed rgba(255, 255, 255, 0.7);
+}
+
+/* ───────── F8：镜头推进 → 城市画面从地标处展开 ───────── */
+.zoom-reveal {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  z-index: 8;
+  pointer-events: none;
+  clip-path: circle(0% at var(--zoom-x, 50%) var(--zoom-y, 50%));
+  animation: zoom-reveal 760ms cubic-bezier(0.55, 0, 0.3, 1) forwards;
+}
+@keyframes zoom-reveal {
+  to {
+    clip-path: circle(150% at var(--zoom-x, 50%) var(--zoom-y, 50%));
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .zoom-reveal {
+    animation: none;
+    clip-path: none;
   }
 }

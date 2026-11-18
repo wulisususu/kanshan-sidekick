@@ -3,9 +3,16 @@ import sandboxJson from './sandbox.json';
 import {RouteLayer, type RouteItem} from './RouteLayer';
 import {Traveler} from './Traveler';
 import {buildRoute} from './routes';
+import {tourProgress} from './tour';
+import {Scenery} from './Scenery';
+import contentJson from '../content.json';
 import {catalog as defaultCatalog, type Catalog, type CatalogCity, type CityStatus} from '../catalog';
 
 export type {CityStatus};
+
+const chapterTitles = new Map(
+  (contentJson as unknown as {chapters: {id: string; title: string}[]}).chapters.map((c) => [c.id, c.title]),
+);
 export type SandboxCity = CatalogCity;
 type SandboxConfig = {
   world: {base: string; layers: {far: string; near: string}};
@@ -87,11 +94,11 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, 
     }
     let raf = 0;
     const start = performance.now();
-    const CYCLE = 7200;
+    const CYCLE = 11000;
     const tick = (now: number) => {
-      const phase = ((now - start) % CYCLE) / CYCLE;
-      // 0→1→0 来回走，让画卷始终有人在动
-      setProgress(phase < 0.5 ? phase * 2 : 2 - phase * 2);
+      // 来回走、到站歇一下、起步与到站缓入缓出（节奏见 tour.ts）
+      // 只在两城之间的路段上走（0.16–0.84），到站时停在城门外，不钻进地标与城市名底下
+      setProgress(0.16 + 0.68 * tourProgress((now - start) / CYCLE));
       raf = requestAnimationFrame(tick);
     };
     raf = requestAnimationFrame(tick);
@@ -136,8 +143,7 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, 
       {/* 底图：缺失时用 CSS 渐变画卷兜底，热点照常可用 */}
       {baseFailed ? (
         <div className="sandbox-base-placeholder" data-testid="sandbox-base-placeholder" aria-hidden>
-          <span className="sandbox-sky" />
-          <span className="sandbox-foreground" />
+          <Scenery />
           <span className="sandbox-placeholder-note">示意画卷（底图待交付）</span>
         </div>
       ) : (
@@ -153,6 +159,22 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, 
       )}
 
       <RouteLayer routes={routeItems} activeId={activeRouteId} />
+
+      {/* 首屏引导：这是什么、哪些能进 */}
+      <div className="sandbox-legend" data-testid="sandbox-legend">
+        <h2 className="sandbox-title">旅行画卷</h2>
+        <p className="sandbox-sub">选一座城，跟刘看山走进去</p>
+        <ul className="sandbox-keys">
+          <li className="key-open">
+            <span className="key-dot" aria-hidden />
+            可游玩
+          </li>
+          <li className="key-soon">
+            <span className="key-dot" aria-hidden />
+            即将开放
+          </li>
+        </ul>
+      </div>
 
       <div className="sandbox-hotspots">
         {cities.map((c) => {
@@ -205,11 +227,28 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, 
       </div>
 
       {active ? (
-        <aside className="city-info" data-testid="city-info" style={{left: `${active.x * 100}%`, top: `${active.y * 100}%`}}>
+        <aside
+          className={`city-info status-${active.status}`}
+          data-testid="city-info"
+          // 卡片放在地标侧面（画卷左半边放右侧，右半边放左侧），城市靠上时也不会被画框切掉
+          data-side={active.x < 0.6 ? 'right' : 'left'}
+          style={{left: `${active.x * 100}%`, top: `${active.y * 100}%`}}
+        >
           <h3 className="city-info-name">{active.name}</h3>
           <p className="city-info-tagline">{active.tagline}</p>
           <p className="city-info-intro">{active.intro}</p>
-          <span className={`city-info-status status-${active.status}`}>{STATUS_BADGE[active.status]}</span>
+          {isPlayable(active) ? (
+            <p className="city-info-cta" data-testid="city-info-cta">
+              点击进入 ·{' '}
+              {catalog
+                .chaptersOf(active.id)
+                .map((id) => chapterTitles.get(id) ?? id)
+                .join(' / ')}
+            </p>
+          ) : active.tagline === STATUS_BADGE[active.status] ? null : (
+            // tagline 已经写了“即将开放”时不再重复一枚同样的状态签
+            <span className={`city-info-status status-${active.status}`}>{STATUS_BADGE[active.status]}</span>
+          )}
         </aside>
       ) : null}
     </div>

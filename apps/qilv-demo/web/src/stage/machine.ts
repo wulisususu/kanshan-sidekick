@@ -151,7 +151,24 @@ function reduce(cat: Catalog, state: StageState, action: StageAction): StageStat
       if (!city || !cat.isPlayable(city.id)) return state;
       // 推进途中忽略重复点击
       if (state.phase === 'zooming') return state;
-      return {...state, phase: 'zooming', cityId: city.id};
+      // 章节页的面包屑与背景跟着所选城市走：当前章节不属于该城市时，切到该城市第一章的开场。
+      // 已属于该城市（比如看到一半回画卷又进来）就保持不动。
+      // 在推进开始时就切，推进动画才能展开成这座城市的画面，与章节页背景衔接。
+      const owned = cat.chaptersOf(city.id);
+      if (!owned.length || owned.includes(state.chapterId)) return {...state, phase: 'zooming', cityId: city.id};
+      const ch = resolveChapter(owned[0]);
+      return {
+        ...state,
+        phase: 'zooming',
+        cityId: city.id,
+        chapterId: ch.id,
+        sceneId: ch.start,
+        lineIndex: 0,
+        path: [ch.start],
+        asked: [],
+        pending: null,
+        videoFailed: false,
+      };
     }
 
     case 'ZOOM_DONE': {

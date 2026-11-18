@@ -3,7 +3,17 @@
 // 覆盖：真实会话、南京→杭州 / 杭州→南京（骑行）、SSE 路上事件、来源卡、回应、关闭面板与刷新后恢复、
 //       服务端确认到达、到达后锁事件、景点实时讲解（monkey / hz-bridge）、讲解中刷新按 taskId 恢复。
 import puppeteer from 'puppeteer-core';
-import {mkdirSync} from 'node:fs';
+import {mkdirSync, readFileSync} from 'node:fs';
+
+// 路线端点取自统一城市目录（画卷坐标），不在脚本里写死；格式与 routes.ts 的 buildRoute 一致（保留 3 位小数）
+const CATALOG = JSON.parse(readFileSync(new URL('../../../contracts/qilv/catalog.json', import.meta.url), 'utf8'));
+const pt = (id) => {
+  const c = CATALOG.cities.find((x) => x.id === id).sandbox;
+  const r = (n) => Math.round(n * 1000) / 1000;
+  return `${r(c.x)} ${r(c.y)}`;
+};
+const NJ = pt('nanjing');
+const HZ = pt('hangzhou');
 
 const OUT = process.env.SHOTS_DIR ?? './shots-live';
 const BASE = process.env.WEB_BASE ?? 'http://127.0.0.1:5180';
@@ -100,7 +110,7 @@ check('规划请求打到真实后端（POST /qilv/journey/plan 200）', api.som
 const badge = await page.$eval('[data-testid="journey-source-badge"]', (e) => e.textContent);
 check('数据来源标注为 Mock 后端（不冒充实时检索）', badge.includes('Mock'), badge);
 let d = await routeD();
-check('路线起点在南京、终点在杭州（画卷坐标，不在中央）', d.length === 1 && d[0].startsWith('M 0.42 0.46') && d[0].endsWith('0.52 0.58'), d.join(' | '));
+check('路线起点在南京、终点在杭州（画卷坐标，不在中央）', d.length === 1 && d[0].startsWith(`M ${NJ} `) && d[0].endsWith(` ${HZ}`), d.join(' | '));
 check('后端给出估算时显示里程', await page.$('[data-testid="journey-estimate"]').then(Boolean));
 await shot('nj-hz-onroad');
 
@@ -143,7 +153,7 @@ await sleep(500);
 await openJourney();
 check('刷新后重新打开：旅程恢复为 onRoad', (await phase()) === 'onRoad', `phase=${await phase()}`);
 d = await routeD();
-check('刷新后路线仍是南京→杭州', d.length === 1 && d[0].startsWith('M 0.42 0.46'));
+check('刷新后路线仍是南京→杭州', d.length === 1 && d[0].startsWith(`M ${NJ} `) && d[0].endsWith(` ${HZ}`));
 check('刷新后复用会话，没有重新申请', count('POST', /\/sessions$/) === sessionsBefore);
 await shot('nj-hz-restored-after-reload');
 
@@ -166,7 +176,7 @@ await setField('交通方式', '骑行');
 await clickText('button', '出发');
 check('杭州→南京 规划成功', await waitPhase('onRoad'));
 d = await routeD();
-check('反向路线起点在杭州、终点在南京', d.length === 1 && d[0].startsWith('M 0.52 0.58') && d[0].endsWith('0.42 0.46'), d.join(' | '));
+check('反向路线起点在杭州、终点在南京', d.length === 1 && d[0].startsWith(`M ${HZ} `) && d[0].endsWith(` ${NJ}`), d.join(' | '));
 await clickText('button', '看看路上发生了什么');
 check('杭州→南京 事件卡', await waitSel('[data-testid="event-card"]'));
 await shot('hz-nj-event');

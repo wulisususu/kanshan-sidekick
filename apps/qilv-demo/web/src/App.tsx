@@ -306,16 +306,18 @@ export function App() {
           ) : (
             <>
               <span className="brand-sep">/</span>
-              <button className="brand-back" onClick={() => dispatch({type: 'BACK_TO_SANDBOX'})} title="回到旅行画卷">
-                {chapter.city}
+              <button className="brand-back" onClick={() => dispatch({type: 'BACK_TO_SANDBOX'})} title="回到旅行画卷，换个城市">
+                <span aria-hidden>‹ </span>旅行画卷
               </button>
               <span className="brand-sep">/</span>
-              <strong>{chapter.title}</strong>
+              <span className="brand-city">{phase === 'intro' ? introCity.name : chapter.city}</span>
+              <span className="brand-sep">/</span>
+              <strong>{phase === 'intro' ? '选择章节' : chapter.title}</strong>
             </>
           )}
         </div>
         <ol className="trail" aria-label="已走过的站">
-          {inSandbox
+          {inSandbox || phase === 'intro'
             ? null
             : path.map((id, i) => (
                 <li key={`${id}-${i}`} className={i === path.length - 1 ? 'here' : ''}>
@@ -324,7 +326,7 @@ export function App() {
               ))}
         </ol>
         <div className="tools">
-          {inSandbox ? null : (
+          {inSandbox || phase === 'intro' ? null : (
             <>
               <button className={`tool ${auto ? 'on' : ''}`} onClick={() => setAuto((a) => !a)} title="一句说完自动接下一句">
                 自动播放 {auto ? '开' : '关'}
@@ -352,7 +354,17 @@ export function App() {
             }
           >
             <Sandbox onEnterCity={enterCity} zoomingCityId={phase === 'zooming' ? cityId : null} />
-            {journeyOpen ? (
+            {/* 推进时从地标处展开这座城市的开场画面，推进结束正好接上章节页的背景 */}
+            {phase === 'zooming' ? (
+              <SafeImg
+                className="zoom-reveal"
+                data-testid="zoom-reveal"
+                src={`/bg/${scene.image}`}
+                style={{objectPosition: scene.objectPosition}}
+                alt=""
+              />
+            ) : null}
+            {phase === 'zooming' ? null : journeyOpen ? (
               <JourneyPanel
                 controller={services.journey}
                 offlineNotice={OFFLINE_NOTICE}
@@ -362,9 +374,10 @@ export function App() {
             ) : (
               <>
                 <button className="journey-start" onClick={() => setJourneyOpen(true)}>
-                  规划一段旅程
+                  <strong>规划一段旅程</strong>
+                  <span className="journey-start-sub">选两座城，看刘看山在路上遇见什么</span>
                 </button>
-                <div className="sandbox-hint" aria-hidden={phase === 'zooming'}>
+                <div className="sandbox-hint">
                   点亮的地标可以走进去 · 也可以用方向键挑一个
                 </div>
               </>
