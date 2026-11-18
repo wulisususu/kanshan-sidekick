@@ -74,6 +74,19 @@ describe('何时切离线', () => {
     expect(shouldFallbackOffline(new Error('network down'))).toBe(true);
   });
 
+  it('后端未部署时的 404 也切离线（真实演示环境就是这个状态）', () => {
+    expect(shouldFallbackOffline(new QilvApiError('HTTP_404', 404))).toBe(true);
+  });
+
+  it('任何 5xx 都切离线', () => {
+    expect(shouldFallbackOffline(new QilvApiError('HTTP_502', 502))).toBe(true);
+    expect(shouldFallbackOffline(new QilvApiError('INTERNAL_ERROR', 500))).toBe(true);
+  });
+
+  it('400 参数错误不切离线——那是调用方自己的问题，应当暴露出来', () => {
+    expect(shouldFallbackOffline(new QilvApiError('BAD_REQUEST', 400))).toBe(false);
+  });
+
   it('游标过期不切离线——它应该去拉任务快照', () => {
     expect(shouldFallbackOffline(new QilvApiError('EVENT_CURSOR_EXPIRED', 409))).toBe(false);
   });

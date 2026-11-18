@@ -79,9 +79,29 @@ export function offlineNarrativeItem(line: LocalLine): QilvNarrativeItem {
   };
 }
 
-/** 判断某个错误是否应当切到离线脚本 */
+/**
+ * 判断某个错误是否应当切到离线脚本。
+ *
+ * 判据要同时看错误码和 HTTP 状态：后端未部署时拿到的是 404，
+ * 只认白名单错误码会把演示卡在规划页（真实环境里踩过这个坑）。
+ */
 export function shouldFallbackOffline(err: unknown): boolean {
   const code = (err as {code?: string})?.code;
-  if (!code) return true; // 网络层异常：直接降级，别把演示卡住
-  return ['UNAUTHORIZED', 'QUOTA_EXHAUSTED', 'FEATURE_DISABLED', 'UPSTREAM_UNAVAILABLE'].includes(code);
+  const status = (err as {status?: number})?.status;
+
+  // 网络层异常（fetch reject，没有响应）：直接降级，别把演示卡住
+  if (!code && status === undefined) return true;
+
+  // 这些是正常业务状态，各自有专门处理，不该降级
+  if (code === 'EVENT_CURSOR_EXPIRED') return false; // 应改查任务快照
+  if (code === 'QILV_JOURNEY_ARRIVED') return false; // 旅程已到达
+  if (code === 'QILV_UNKNOWN_CITY') return false; // 用户输错城市，要提示而不是假装成功
+
+  if (['UNAUTHORIZED', 'QUOTA_EXHAUSTED', 'FEATURE_DISABLED', 'UPSTREAM_UNAVAILABLE'].includes(code ?? '')) return true;
+
+  // 服务端不可用 / 接口不存在（后端未部署）→ 降级
+  if (status !== undefined && (status >= 500 || status === 404 || status === 0)) return true;
+
+  // 其余 4xx 多半是调用方参数问题，应当暴露出来而不是悄悄降级
+  return false;
 }

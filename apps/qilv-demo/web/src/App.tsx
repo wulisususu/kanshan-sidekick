@@ -3,6 +3,10 @@ import contentJson from './content.json';
 import audioJson from './audio.json';
 import {createStageState, stageReducer, type Phase} from './stage/machine';
 import {Sandbox, sandboxConfig} from './sandbox/Sandbox';
+import {JourneyPanel} from './journey/JourneyPanel';
+import {QilvApiClient} from './api/QilvApiClient';
+import {createHttpTransport} from './api/httpTransport';
+import {OFFLINE_NOTICE} from './api/offlineFallback';
 import {PetPlaceholder} from './stage/PetPlaceholder';
 import {shouldAdvanceOnClick} from './stage/advance';
 import {useNarration} from './stage/useNarration';
@@ -251,6 +255,39 @@ export function App() {
   );
   const inSandbox = phase === 'sandbox' || phase === 'zooming';
 
+  // ───────── 旅程（F6）─────────
+  const [journeyOpen, setJourneyOpen] = useState(false);
+  // 后端未部署时 fetch 会失败，客户端内部走离线降级，演示闭环不受影响
+  const apiClient = useMemo(
+    () => new QilvApiClient(createHttpTransport({token: import.meta.env.VITE_QILV_TOKEN ?? 'demo'}), {token: 'demo'}),
+    [],
+  );
+  const offlineEvents = useMemo(
+    () => [
+      {
+        eventId: 'off_1',
+        theme: 'scenery' as const,
+        narrative: [{text: '骑出城没多久，路边的水杉就黄了一整排。', kind: 'staged' as const, sourceIds: []}],
+        options: [
+          {optionId: 'stop', label: '停下来拍张照'},
+          {optionId: 'go', label: '继续赶路'},
+        ],
+        sources: [],
+      },
+      {
+        eventId: 'off_2',
+        theme: 'people' as const,
+        narrative: [{text: '路边摊主问你从哪儿来，要往哪儿去。', kind: 'staged' as const, sourceIds: []}],
+        options: [
+          {optionId: 'chat', label: '聊两句'},
+          {optionId: 'wave', label: '摆摆手继续走'},
+        ],
+        sources: [],
+      },
+    ],
+    [],
+  );
+
   // 章节选择页只列当前城市的章节：跨城要回沙盘走，不在这里混着列
   const introCity = useMemo(
     () => sandboxConfig.cities.find((c) => c.id === cityId) ?? sandboxConfig.cities[0],
@@ -320,9 +357,23 @@ export function App() {
             }
           >
             <Sandbox onEnterCity={enterCity} zoomingCityId={phase === 'zooming' ? cityId : null} />
-            <div className="sandbox-hint" aria-hidden={phase === 'zooming'}>
-              点亮的地标可以走进去 · 也可以用方向键挑一个
-            </div>
+            {journeyOpen ? (
+              <JourneyPanel
+                client={apiClient}
+                offlineEvents={offlineEvents}
+                offlineNotice={OFFLINE_NOTICE}
+                onClose={() => setJourneyOpen(false)}
+              />
+            ) : (
+              <>
+                <button className="journey-start" onClick={() => setJourneyOpen(true)}>
+                  规划一段旅程
+                </button>
+                <div className="sandbox-hint" aria-hidden={phase === 'zooming'}>
+                  点亮的地标可以走进去 · 也可以用方向键挑一个
+                </div>
+              </>
+            )}
           </div>
         ) : null}
 
