@@ -36,7 +36,33 @@ E2E 只检查了主背景占位，所以以上都没暴露。F7 会给这些 `<i
 | `sandbox/city-hangzhou.png` | 无 | 无 | 同上 |
 | `hangzhou-west-lake-final-images.zip` | 无 | — | 根目录、`zhihu-images\` 下无 |
 
-结论：**正式杭州素材当前不可得，F7 的“接入”部分阻塞，等素材位置。** 不重新生成图片。
+~~结论：正式杭州素材当前不可得~~ → 用户指明位置 `D:\kanshan-sidekick\zhihu-images\杭州西湖\deliverable\`，见下方 F7 记录。
+
+### F7 接入记录（2026-11-18）
+
+素材从 Windows 交付目录无损传到 Linux（Windows 端与仓库内 sha256 逐一核对一致），按原文件名放入，未改 `content.json` 的任何图片引用。
+
+| 文件（相对 `web/public/`） | 真实格式（按文件头） | 尺寸 | 通道 | sha256（前 12 位） |
+|---|---|---|---|---|
+| `bg/hz-broken-bridge.jpg` | JPEG baseline | 2560×1440 | RGB | `cb714c5f6e6e` |
+| `bg/hz-su-causeway.jpg` | JPEG baseline | 2560×1440 | RGB | `628def8e1550` |
+| `bg/hz-three-ponds.jpg` | JPEG baseline | 2560×1440 | RGB | `95c5cfb3b59b` |
+| `bg/hz-leifeng.jpg` | JPEG baseline | 2560×1440 | RGB | `53aaf6507321` |
+| `sandbox/city-hangzhou.png` | PNG | 1600×1600 | RGBA，透明 73.7%，主体 bbox (223,324)–(1380,1288)，无半透明边 | `c12a0b67c645` |
+
+- 未入库：`preview-five-images.jpg`（总览预览，非游戏资源）、`QA-CHECKLIST.md`（要点已并入 `bg/CREDITS.md`）。
+- 章节封面 = 断桥（`chapters[HZ-XH].start` 的背景），明信片 = 雷峰塔（`postcard.image`），配置原本就对，E2E 已断言。
+- 取景：四张图与舞台都是 16:9，`object-fit: cover` 基本不裁切；`objectPosition` 不需要改。刘看山站位（断桥右 / 苏堤左 / 三潭右 / 雷峰塔左）正好落在每张图 QA 标注的留白一侧。
+- 地标：实图主体约占画布 72%，比铺满的占位徽记小一圈。按素材契约的透明安全边距统一放大 1.32 倍（对所有城市的实图生效，不按城市写死），并让地标压在路线之上。
+- 浅色水彩天空下“第 N 站”名牌看不清 → 加贴字描边 + 柔和暗晕。
+
+F7 未解决、留给后续阶段：
+
+| 问题 | 归属 |
+|---|---|
+| 三潭印月：讲解气泡挡住中间石塔底座 | F9（气泡 / 角色避让景点主体） |
+| 杭州章节页背后仍是猴山、面包屑仍写南京（B4） | F8 |
+| 开场角色缺 GIF 时显示中性占位 + “临时占位”标签（无碎图，但不美观） | F9 |
 
 ## 2. 分阶段
 

@@ -18,6 +18,15 @@ page.setDefaultNavigationTimeout(Number(process.env.E2E_NAV_TIMEOUT ?? 30000));
 const errors = [];
 page.on('pageerror', (e) => errors.push(String(e)));
 page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
+// 本脚本验证"沙盘美术素材全部缺失"时的降级（F3 前提）。F7 起杭州地标已交付，
+// 这里拦截沙盘美术请求、按 Vite dev 对缺失静态文件的真实行为回 HTML，保持前提不变；
+// 已交付素材的真实显示由 hangzhou.mjs 的 real 模式验证。
+await page.setRequestInterception(true);
+page.on('request', (req) =>
+  /\/sandbox\/[^/?]+\.(png|jpg)(\?|$)/.test(req.url())
+    ? req.respond({status: 200, contentType: 'text/html', body: '<!doctype html>'})
+    : req.continue(),
+);
 
 const fails = [];
 const check = (name, ok, extra = '') => {

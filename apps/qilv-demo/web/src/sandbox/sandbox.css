@@ -110,6 +110,8 @@
 /* ───────── 城市地标热点 ───────── */
 .city-hotspot {
   position: absolute;
+  /* 地标压在路线（z 2）之上：路线从地标脚下出发，而不是横穿地标 */
+  z-index: 3;
   translate: -50% -50%;
   display: grid;
   justify-items: center;
@@ -137,6 +139,9 @@
   width: 100%;
   height: 100%;
   object-fit: contain;
+  /* 素材契约要求地标四周留约 10%–20% 透明安全边距（见 public/sandbox/README.md），
+     实图主体因此比铺满的占位徽记小一圈；按边距补偿放大，命中区域不变 */
+  scale: 1.32;
   filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.5));
 }
 
@@ -144,7 +149,7 @@
 .city-hotspot[data-active='true'] {
   scale: 1.24;
   filter: drop-shadow(0 0 14px rgba(255, 214, 148, 0.85)) drop-shadow(0 0 32px rgba(255, 184, 96, 0.45));
-  z-index: 3;
+  z-index: 4;
 }
 .city-hotspot.status-open[data-active='true'] .city-landmark::after {
   content: '';

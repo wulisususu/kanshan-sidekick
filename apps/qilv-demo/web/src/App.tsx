@@ -8,6 +8,7 @@ import {JourneyPanel} from './journey/JourneyPanel';
 import {createQilvServices} from './api/services';
 import {OFFLINE_NOTICE} from './api/offlineFallback';
 import {PetPlaceholder} from './stage/PetPlaceholder';
+import {SafeImg, ThumbFallback} from './stage/SafeImg';
 import {LiveNarrationPanel} from './stage/LiveNarrationPanel';
 import {shouldAdvanceOnClick} from './stage/advance';
 import {useNarration} from './stage/useNarration';
@@ -416,7 +417,7 @@ export function App() {
             />
           ))}
           {phase === 'transition' && videoFailed && transitionChoice ? (
-            <img className="bg fallback-in" src={`/bg/${content.scenes[transitionChoice.to].image}`} style={{objectPosition: content.scenes[transitionChoice.to].objectPosition}} alt="" />
+            <SafeImg className="bg fallback-in" src={`/bg/${content.scenes[transitionChoice.to].image}`} style={{objectPosition: content.scenes[transitionChoice.to].objectPosition}} alt="" />
           ) : null}
           {phase === 'transition' && !videoFailed && transitionChoice ? (
             <button className="skip" onClick={() => arrive(transitionChoice)}>
@@ -435,7 +436,7 @@ export function App() {
           {/* 细节卡（画中画） */}
           {detail ? (
             <figure className={`detail-card side-${scene.pet === 'right' ? 'left' : 'right'}`} key={currentLine!.id}>
-              <img src={`/bg/${detail.image}`} alt={detail.caption} />
+              <SafeImg src={`/bg/${detail.image}`} alt={detail.caption} fallback={<ThumbFallback />} />
               <figcaption>{detail.caption}</figcaption>
             </figure>
           ) : null}
@@ -510,7 +511,7 @@ export function App() {
               <div className="go-row">
                 {scene.choices.map((c, i) => (
                   <button key={c.to} className="go" onClick={() => go(c)}>
-                    <img src={`/bg/${content.scenes[c.to].image}`} style={{objectPosition: content.scenes[c.to].objectPosition}} alt="" />
+                    <SafeImg src={`/bg/${content.scenes[c.to].image}`} style={{objectPosition: content.scenes[c.to].objectPosition}} alt="" fallback={<ThumbFallback />} />
                     <span className="go-text">
                       <span className="go-key">{scene.choices.length > 1 ? (i === 0 ? 'A' : 'B') : '下一站'}</span>
                       {c.label}
@@ -531,7 +532,7 @@ export function App() {
                 <div className="chapter-list">
                   {introChapters.map((ch) => (
                     <button key={ch.id} className="chapter-card" onClick={() => startChapter(ch.id)}>
-                      <img src={`/bg/${content.scenes[ch.start].image}`} style={{objectPosition: content.scenes[ch.start].objectPosition}} alt="" />
+                      <SafeImg src={`/bg/${content.scenes[ch.start].image}`} style={{objectPosition: content.scenes[ch.start].objectPosition}} alt="" fallback={<ThumbFallback />} />
                       <span className="chapter-text">
                         <span className="chapter-kicker">{ch.kicker.split(' · ').pop()}</span>
                         <strong>{ch.title}</strong>
@@ -544,7 +545,7 @@ export function App() {
                   Demo 说明：场景为基于参考照片的 AI 动漫化画面；过场由 Remotion 生成；配音为 Edge 在线语音。每句讲解都标了资料类型，没核实的信息看山会直接说。
                 </p>
               </div>
-              <img className="intro-pet" src="/pet/greet.gif" alt="刘看山打招呼" />
+              <SafeImg className="intro-pet" src="/pet/greet.gif" alt="刘看山打招呼" fallback={<PetPlaceholder className="intro-pet-placeholder" />} />
             </div>
           ) : null}
 
