@@ -149,6 +149,79 @@ describe('回应失败：可重试，不悄悄当作跳过', () => {
     expect(keys[1]).toBe(keys[0]);
   });
 
+  it('服务端已处理回应但响应丢失 → 刷新重建控制器 → 用同一个 Key 重试，恢复第一次的回应（不是 409）', async () => {
+    // 模拟服务端：按 Idempotency-Key 回放；同一事件换 key 再回应 → 409 QILV_EVENT_ANSWERED
+    const base = mock('event-ok');
+    const answered = new Map<string, {key: string; data: unknown}>();
+    let dropNextResponse = true;
+    const keys: (string | undefined)[] = [];
+    const t: QilvTransport = {
+      ...base,
+      post: async (path, body, opts) => {
+        if (!path.endsWith('/journey/reply')) return base.post(path, body, opts);
+        const key = opts?.idempotencyKey;
+        keys.push(key);
+        const eventId = (body as {eventId: string}).eventId;
+        const prev = answered.get(eventId);
+        if (prev) {
+          if (prev.key === key) return prev.data as never;
+          throw new QilvApiError('QILV_EVENT_ANSWERED', 409, '这个路上事件已经回应过了', {fromServer: true});
+        }
+        const data = {reply: '第一次的回应', nextLegIndex: 1, finished: false};
+        answered.set(eventId, {key: key ?? '', data});
+        if (dropNextResponse) {
+          dropNextResponse = false;
+          throw new QilvApiError('NETWORK_ERROR', 0); // 服务端成功了，客户端没收到响应
+        }
+        return data as never;
+      },
+    };
+    const storage = memoryJourneyStorage();
+    const c1 = make(t, storage);
+    await onRoad(c1);
+    await c1.nextEvent();
+    await c1.reply({choiceId: 'opt_a'});
+    expect(c1.getState().view.replyError, '第一次：客户端只看到网络错误').toBeTruthy();
+
+    // 刷新页面：新控制器从存储恢复
+    const c2 = make(t, storage);
+    expect(c2.getState().view.current?.eventId).toBe('ev_1');
+    await c2.reply({choiceId: 'opt_a'});
+    const v = c2.getState().view;
+    expect(keys[1], '刷新后必须沿用第一次的 Idempotency-Key').toBe(keys[0]);
+    expect(v.replyError).toBeNull();
+    expect(v.completed).toEqual([{eventId: 'ev_1', reply: '第一次的回应', skipped: false}]);
+    expect(v.legIndex).toBe(1);
+  });
+
+  it('回应成功后清掉持久化的 Key；reset 也清空', async () => {
+    const storage = memoryJourneyStorage();
+    const c = make(mock('event-ok'), storage);
+    await onRoad(c);
+    await c.nextEvent();
+    await c.reply({choiceId: 'opt_a'});
+    expect(storage.load()!.replyKeys ?? {}).toEqual({});
+    await c.nextEvent();
+    c.reset();
+    expect(storage.load()).toBeNull();
+  });
+
+  it('旧版存储里没有 replyKeys 字段：照常恢复', () => {
+    const storage = memoryJourneyStorage();
+    const view = make(mock('event-ok')).getState().view;
+    storage.save({core: {...view, phase: 'onRoad', journeyId: 'jny_old'}, offline: false, pendingEventTaskId: null} as never);
+    expect(make(mock('event-ok'), storage).getState().view.journeyId).toBe('jny_old');
+  });
+
+  it('持久化的旅程状态里没有会话 token', async () => {
+    const storage = memoryJourneyStorage();
+    const c = make(mock('event-ok'), storage);
+    await onRoad(c);
+    await c.nextEvent();
+    const text = JSON.stringify(storage.load());
+    expect(text).not.toMatch(/token|Bearer|sessionToken/i);
+  });
+
   it('到达请求失败 → 回到 onRoad 并带错误', async () => {
     const c = make(failingWith(new QilvApiError('NETWORK_ERROR', 0), ['/journey/plan']));
     await onRoad(c);

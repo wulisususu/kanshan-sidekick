@@ -17,6 +17,12 @@ export type PersistedJourney = {
   offline: boolean;
   /** 已创建但还没取回结果的事件任务 */
   pendingEventTaskId: string | null;
+  /**
+   * 尚未确认成功的回应：eventId → Idempotency-Key。
+   * 服务端已处理、但响应丢失后刷新页面时，用同一个 key 重试才能拿回第一次的回应（否则是 409）。
+   * key 是客户端随机生成的请求标识，不是凭据；会话 token 不在这里。旧版存储没有此字段。
+   */
+  replyKeys?: Record<string, string>;
 };
 
 export interface JourneyStorage {
@@ -107,6 +113,9 @@ export class JourneyController {
       this.view = journeyReducer(this.view, {type: 'RESTORE', state: core});
       this.offline = saved.offline;
       this.pendingEventTaskId = saved.pendingEventTaskId;
+      for (const [eventId, key] of Object.entries(saved.replyKeys ?? {})) {
+        if (typeof key === 'string' && key) this.replyKeys.set(eventId, key);
+      }
     }
     this.snapshot = this.build();
     this.ready = this.recover();
@@ -130,7 +139,11 @@ export class JourneyController {
   }
 
   private commit(): void {
-    this.storage.save(this.view.phase === 'idle' && !this.view.journeyId ? null : {core: coreOf(this.view), offline: this.offline, pendingEventTaskId: this.pendingEventTaskId});
+    this.storage.save(
+      this.view.phase === 'idle' && !this.view.journeyId
+        ? null
+        : {core: coreOf(this.view), offline: this.offline, pendingEventTaskId: this.pendingEventTaskId, replyKeys: Object.fromEntries(this.replyKeys)},
+    );
     this.snapshot = this.build();
     for (const cb of this.listeners) cb();
   }
@@ -271,6 +284,8 @@ export class JourneyController {
       if (!key) {
         key = idemKey(`reply-${eventId}`);
         this.replyKeys.set(eventId, key);
+        // 发请求之前先落盘：请求发出后页面被关 / 刷新，也能用同一个 key 重试
+        this.commit();
       }
       try {
         const r = await this.client.replyEvent({journeyId: this.view.journeyId!, eventId, ...payload}, key);

@@ -136,6 +136,58 @@ describe('Mock 后端（真实 Fastify + SQLite + SSE）', () => {
     expect(j2.getState().view.completed).toHaveLength(1);
   });
 
+  it('回应已被服务端处理但响应丢失 → 刷新重建控制器 → 同一 Key 重试，拿回第一次的回应（不是 409）', async () => {
+    const {client} = stack(be.base);
+    const storage = memoryJourneyStorage();
+    const j1 = journeyOf(client, storage);
+    await j1.plan('南京', '杭州', '骑行');
+    await j1.nextEvent();
+    const ev = j1.getState().view.current!;
+
+    // 第一次回应：请求真实到达后端并被处理，客户端拿不到响应
+    const orig = globalThis.fetch;
+    const replyCalls: {key: string | undefined; status: number | null; replayed: string | null}[] = [];
+    let drop = true;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input);
+      if (!url.endsWith('/qilv/journey/reply')) return orig(input, init);
+      const res = await orig(input, init);
+      const key = (init.headers as Record<string, string>)['Idempotency-Key'];
+      replyCalls.push({key, status: res.status, replayed: res.headers.get('idempotent-replayed')});
+      if (drop) {
+        drop = false;
+        throw new TypeError('Failed to fetch'); // 响应在路上丢了
+      }
+      return res;
+    };
+    try {
+      await j1.reply({choiceId: ev.options[0].optionId});
+      expect(j1.getState().view.replyError).toBeTruthy();
+      expect(replyCalls[0].status, '服务端第一次就已成功处理').toBe(200);
+
+      // 刷新页面：新控制器从同一份存储恢复
+      const j2 = journeyOf(client, storage);
+      await j2.ready;
+      expect(j2.getState().view.current?.eventId).toBe(ev.eventId);
+      await j2.reply({choiceId: ev.options[0].optionId});
+      const v = j2.getState().view;
+      expect(replyCalls).toHaveLength(2);
+      expect(replyCalls[1].key, '刷新后沿用第一次的 Idempotency-Key').toBe(replyCalls[0].key);
+      expect(replyCalls[1]).toMatchObject({status: 200, replayed: 'true'});
+      expect(v.replyError).toBeNull();
+      expect(v.completed).toEqual([{eventId: ev.eventId, reply: expect.stringContaining('［示意］'), skipped: false}]);
+      expect(v.legIndex).toBe(1);
+      // 回应确认后 key 从存储里清掉
+      expect(storage.load()!.replyKeys ?? {}).toEqual({});
+      // 旅程本身照常推进：下一段事件、到达
+      await j2.nextEvent();
+      await j2.arrive();
+      expect(j2.getState().view).toMatchObject({phase: 'arrived', answeredCount: 1, skippedCount: 1});
+    } finally {
+      globalThis.fetch = orig;
+    }
+  });
+
   it('重复回应：同一 Idempotency-Key 拿回同一回应；不同 key 409', async () => {
     const {client} = stack(be.base);
     const plan = await client.planJourney({origin: '南京', destination: '杭州', transport: '骑行'});

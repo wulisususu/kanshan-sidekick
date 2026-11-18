@@ -129,3 +129,33 @@
 - **刘看山官方 GIF 不在仓库里**（IP 限制，`.gitignore` 已排除）。`walk` / `walk-qh` 会记录 `pet/*.gif` 请求失败，界面显示中性占位，这两个脚本本身照常通过。
 - **`apps/qilv-demo/_e2e/package-lock.json` 没有提交**：主工作区里它同样是未跟踪状态，维持原样。
 - **验收在服务器上跑一次约 25 分钟**，主要耗时在容器内的浏览器 E2E。
+
+## 合并前补丁：回应幂等 Key 跨刷新保留
+
+**问题**：`JourneyController.replyKeys` 只存在内存里。如果服务端已经处理了回应，但 HTTP 响应在路上丢了，用户刷新页面后再重试，会生成新的 `Idempotency-Key`，结果收到 409 `QILV_EVENT_ANSWERED`，前端和服务端的状态就对不上了。
+
+**修复**（`apps/qilv-demo/web/src/journey/controller.ts`）：
+- 尚未确认成功的回应 Key（eventId → Key）写进旅程的持久化状态 `PersistedJourney.replyKeys`。Web 端存在 sessionStorage，和旅程其他状态放在一起。
+- 新 Key **在发请求之前就落盘**：即使请求发出后页面立刻被关闭，刷新后也能用同一个 Key 重试。
+- 回应确认成功后删除对应的 Key；`reset()` 时清空。
+- 旧版存储里没有 `replyKeys` 字段，按空处理，照常恢复。
+- Key 是客户端随机生成的请求标识，不是凭据。会话 token 仍然只由 `SessionManager` 保存，不在旅程存储里（有测试断言）。会话与旅程恢复的原有逻辑不变。
+
+**TDD**：
+- 单测（`controller.test.ts`）用模拟服务端：按 Key 回放，换 Key 返回 409。修复前用例失败，失败信息是“刷新后必须沿用第一次的 Idempotency-Key”；修复后通过。
+- 真实 HTTP 用例（`qilv.live.test.ts`）：第一次回应由真实 Fastify 处理（200），客户端丢掉响应；然后从同一份存储重建控制器，再次回应。修复后第二次请求的 Key 与第一次相同，服务端返回 200 和 `Idempotent-Replayed: true`，界面拿到第一次的回应，旅程继续推进到到达。把修复前的 `controller.ts` 挂进容器跑同一用例会失败（Key 不同），换回修复后通过。
+
+**验收脚本**：
+- 新增 `deploy/qilv-it/push.ps1`：用临时索引把工作区（含未提交改动）打包上传，并构建镜像。
+- 新增 `deploy/qilv-it/quick.sh`：容器内只跑相关测试的定向验收。
+- 排查中发现 `push.ps1` 第一版有两个问题：一是 PowerShell 5.1 把不带 BOM 的 UTF-8 脚本按 ANSI 读，中文注释破坏了引号；二是 `$ErrorActionPreference='Stop'` 让 git 输出的换行符提示中断了 `git add`，导致未提交改动没打进包。现在脚本存为带 BOM 的 UTF-8，并改为逐步检查退出码。
+
+**完整回归**（服务器 afu 的 Docker 内，镜像 `qilv-it:i5`）：21/21 全部通过，容器退出码 0。
+- 后端 371 通过 / 4 跳过；
+- 前端 361（新增 4 条）、typecheck、build；
+- 真实 HTTP 联调 23（新增 1 条）；
+- 浏览器 E2E：`journey-live`（50 项）、`walk`、`walk-qh`、`sandbox`（24）、`routes`（23）、`hangzhou`（17），以及停掉后端后的 `journey`（26 项）。
+
+宿主机 `kanshan-backend` 全程 `active`。
+
+本补丁之后，集成阶段不再加新功能，进入合并验收。
