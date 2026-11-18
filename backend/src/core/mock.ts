@@ -14,6 +14,9 @@ export interface MockProfile {
   decision: 'evidence-first' | 'analysis-fail';
   stream: 'normal' | 'reconnecting' | 'result-unknown';
   service: 'available' | 'quota-exhausted';
+  /** 奇旅（V1.3）：讲解 / 路上事件的事件流脚本。 */
+  qilvNarration: 'narrate-success';
+  qilvJourneyEvent: 'event-success';
 }
 
 interface ScenarioFile {
@@ -33,6 +36,8 @@ export interface MockData {
   /** 决策脚本：注入当前问题与深度（与桌面端 Mock Adapter 同一规则）。 */
   decisionScript(question: string, depth: DecisionDepth, profile: MockProfile, reuse: boolean): ScriptedEvent[];
   askScript(profile: MockProfile): ScriptedEvent[];
+  /** 奇旅事件流脚本：kind=narration 讲解 / journeyEvent 路上事件。 */
+  qilvScript(profile: MockProfile, kind: 'narration' | 'journeyEvent'): ScriptedEvent[];
 }
 
 export function loadMockData(contractsDir: string): MockData {
@@ -91,6 +96,9 @@ export function loadMockData(contractsDir: string): MockData {
     askScript(profile) {
       const names = { success: 'ask-success', 'only-answer': 'ask-only-answer', 'only-sources': 'ask-only-sources', 'quota-fallback': 'ask-quota-fallback' } as const;
       return stream(names[profile.ask]);
+    },
+    qilvScript(profile, kind) {
+      return stream(kind === 'narration' ? `qilv-${profile.qilvNarration}` : `qilv-${profile.qilvJourneyEvent}`);
     },
     decisionScript(question, depth, profile, reuse) {
       const fail = profile.decision === 'analysis-fail';

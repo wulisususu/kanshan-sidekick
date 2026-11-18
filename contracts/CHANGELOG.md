@@ -1,5 +1,17 @@
 # API Contract Changelog
 
+## 2026-11-18 — V1.3（看山奇旅：景点讲解与游戏化旅程）
+- 新增 tag `Qilv`：`POST /api/v1/qilv/narrate`（202 异步任务）、`POST /api/v1/qilv/journey/plan`（200 同步，创建旅程）、`POST /api/v1/qilv/journey/event`（202 异步任务）、`POST /api/v1/qilv/journey/reply`（200 同步）、`POST /api/v1/qilv/journey/arrive`（200 同步，幂等）。讲解/事件复用既有任务 SSE、取消与快照接口，不新增第二套 SSE。
+- 新任务类型：`TaskKind` 增加 `qilv`；新事件 `qilv.line`（逐句台词，`QilvLineEvent`）、`qilv.sources`（来源卡覆盖推送，`QilvSourcesEvent`）、`qilv.event`（路上事件，`QilvEventOccurredEvent`），检索进度复用 `search.progress`；`TaskEventEnvelope.oneOf` 同步扩展。
+- `TaskSnapshot` 新增可选 `qilvNarration: QilvNarrationState | null` 与 `qilvEvent: QilvEventData | null`（缺失/`null` 表示非奇旅任务，向后兼容）。
+- 新组件：`QilvNarrateRequest`、`QilvJourneyPlanRequest`、`QilvJourneyEventRequest`、`QilvJourneyReplyRequest`、`QilvJourneyArriveRequest`、`QilvTaskCreated`、`QilvJourneyPlanData`（`routeForDisplay` 仅展示用，`disclaimer` 声明非实时导航）、`QilvReplyData`、`QilvJourneyArriveData`、`QilvWaypoint`、`QilvTransport`（原文 ≤20 字保留 + 语义归类）、`QilvLine`/`QilvLineKind`（fact=官方口径/story=网友经历/link=串场）、`QilvEventData`/`QilvEventTheme`（scenery/people/food/condition/incident）。
+- `ApiErrorCode` 增加 `QILV_UNKNOWN_CITY`（404）、`QILV_JOURNEY_NOT_FOUND`（404，含不属于当前会话，不泄露存在性）、`QILV_EVENT_ANSWERED`（409，事件只允许一次有效回应）。
+- `FeatureFlags.qilv`：Mock 服务为 true；live 服务在模型与知乎检索均配置时为 true。
+- 溯源规则（对齐 V1.3 §1.3）：讲解与事件的每句叙事必须能回指真实知乎来源；检索不到如实说明（"暂无可验证资料"），不编造网友、引文或赞同数，也不生成无来源的景点事实；授权演示缓存命中时 `meta.dataMode='cache'` 并带真实 `capturedAt`，不冒充实时。
+- Mock：新增场景 `qilv-narrate-success`、`qilv-event-success` 与对应事件流（`streams/qilv-narrate-success.json`、`streams/qilv-event-success.json`，示意数据带 `［示意］` 前缀）。
+- 向后兼容：全部为新增端点与可选字段，旧客户端不受影响。
+- **2026-11-18 B1 验收修订**：① `QilvEventData.narrative` 与 `QilvEventOccurredEvent.narrative` 由字符串数组改为 `QilvNarrativeItem[]`（`{text, kind, sourceIds}`），逐句可溯源；`QilvLineKind` 增加 `staged`（情境演绎）——未被来源支撑的创作内容必须标 `staged` 且不带 sourceIds。② `QilvJourneyPlanData.distanceKm/daysApprox` 改为可空：没有可信估算时返回 `null`，前端不展示任何里程/天数；`routeForDisplay` 仅示意绘制。③ `ApiErrorCode` 增加 `QILV_JOURNEY_ARRIVED`（409）：旅程快进到达后拒绝再创建事件；同旅程同路段同主题未完成事件重复创建同样 409。
+
 ## 2026-11-16 — V1.2（知乎账号绑定与收藏夹）
 - 新增 tag `Zhihu Account`：`GET/DELETE /api/v1/zhihu/account`、`POST /api/v1/zhihu/account/bind`、`POST /api/v1/zhihu/account/confirm`、公开的 `GET /api/v1/zhihu/oauth/begin`（302）与 `GET /api/v1/zhihu/oauth/callback`（HTML）、`GET /api/v1/zhihu/favlists`、`GET /api/v1/zhihu/favlists/{favlistId}/items`、`GET /api/v1/zhihu/collections/recent`。
 - 新组件：`ZhihuAccountStatus`、`ZhihuAccount`、`ZhihuAccountData`（含 `lastFailure`、`remoteRevoke`）、`ZhihuBindStart`、`ZhihuConfirmRequest`、`ZhihuFavlist(s)Data`、`ZhihuFavItem`、`ZhihuFavItemsData`；响应 `ZhihuNotBound`。

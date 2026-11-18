@@ -419,6 +419,110 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/qilv/narrate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 创建景点讲解任务（知乎检索 → 润色为刘看山台词，逐句附来源）
+         * @description 每句台词必须能回指到真实知乎来源（sourceIds 指向本任务 sources 里的来源卡）；
+         *     检索不到时如实说明，不编造网友、引文或赞同数。事件流：task.status / search.progress /
+         *     qilv.line（逐句）/ qilv.sources / task.done。快照归并进 qilvNarration.lines 与 sources。
+         */
+        post: operations["createQilvNarrationTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/qilv/journey/plan": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 旅程规划（估算距离/天数/途经点与展示路线，非实时导航）
+         * @description 创建一条归属当前会话的旅程（journeyId）。交通方式为自由文本（≤20 字原文保留，服务端语义归类）；
+         *     距离/天数是估算值，routeForDisplay 仅用于前端画线。模型不可用时按城市坐标规则降级，仍返回完整数据。
+         */
+        post: operations["createQilvJourneyPlan"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/qilv/journey/event": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 生成一段路上事件（知乎真实经历 → 刘看山叙事 + 2–3 个选项）
+         * @description 每个事件来自一次知乎检索（交通方式 + 途经地 + 主题），叙事必须可溯源；
+         *     excludeEventIds 用于同路段去重。授权演示缓存命中时如实标 dataMode=cache，不冒充实时。
+         */
+        post: operations["createQilvJourneyEventTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/qilv/journey/reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 回应一个路上事件（选项或自由文本，只允许一次有效回应）
+         * @description 事件被回应后进入 answered，重复提交返回 409 QILV_EVENT_ANSWERED；回应由刘看山口吻生成。
+         */
+        post: operations["replyQilvJourneyEvent"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/qilv/journey/arrive": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 快进到达（剩余事件跳过，旅程收尾）
+         * @description 未回应的事件批量置为 skipped、旅程标记 arrived；重复调用幂等。
+         */
+        post: operations["arriveQilvJourney"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -433,7 +537,7 @@ export interface components {
         };
         SuccessMeta: components["schemas"]["ApiMeta"] & Record<string, never>;
         /** @enum {string} */
-        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR" | "ZHIHU_NOT_BOUND" | "ZHIHU_AUTH_EXPIRED" | "ACCESS_CODE_REQUIRED";
+        ApiErrorCode: "VALIDATION_ERROR" | "AUTH_REQUIRED" | "FEATURE_DISABLED" | "TASK_NOT_FOUND" | "EVIDENCE_UNAVAILABLE" | "EVENT_CURSOR_EXPIRED" | "QUOTA_EXHAUSTED" | "RATE_LIMITED" | "UPSTREAM_UNAVAILABLE" | "BRIEF_UNAVAILABLE" | "INTERNAL_ERROR" | "ZHIHU_NOT_BOUND" | "ZHIHU_AUTH_EXPIRED" | "ACCESS_CODE_REQUIRED" | "QILV_UNKNOWN_CITY" | "QILV_JOURNEY_NOT_FOUND" | "QILV_EVENT_ANSWERED" | "QILV_JOURNEY_ARRIVED";
         ApiError: {
             code: components["schemas"]["ApiErrorCode"];
             message: string;
@@ -470,6 +574,7 @@ export interface components {
             quickAsk: boolean;
             decision: boolean;
             oauth: boolean;
+            qilv: boolean;
         };
         SessionData: {
             /** @description 服务端生成的短期不可预测 token；示例中的 token 仅为占位。 */
@@ -577,7 +682,7 @@ export interface components {
         /** @enum {string} */
         TaskStatus: "submitting" | "running" | "succeeded" | "failed" | "cancelled";
         /** @enum {string} */
-        TaskKind: "ask" | "decision";
+        TaskKind: "ask" | "decision" | "qilv";
         AskTaskCreated: {
             taskId: string;
             conversationId: string;
@@ -741,6 +846,10 @@ export interface components {
             lastEventId?: string | null;
             /** @description V1.1，只有决策任务有：每个检索角度都搜索成功（空结果也算）时为 true，有角度失败或检索中途停止为 false。 缺失表示未知（旧服务或非决策任务），不能当作 true。深入分析能否复用仍以服务端 409 为准。 */
             evidenceComplete?: boolean;
+            /** @description 奇旅 V1.3：景点讲解任务归并出的逐句台词（每句可溯源）；非讲解任务为 null。 */
+            qilvNarration?: components["schemas"]["QilvNarrationState"] | null;
+            /** @description 奇旅 V1.3：路上事件任务生成的事件（叙事 + 选项 + 来源）；非事件任务为 null。 */
+            qilvEvent?: components["schemas"]["QilvEventData"] | null;
             taskId: string;
             kind: components["schemas"]["TaskKind"];
             status: components["schemas"]["TaskStatus"];
@@ -765,7 +874,7 @@ export interface components {
             updatedAt: string;
         };
         /** @enum {string} */
-        TaskEventType: "task.status" | "decision.plan" | "search.progress" | "decision.evidence" | "analysis.stage" | "decision.report" | "ask.answer.delta" | "ask.sources" | "ask.meta" | "task.done" | "task.error";
+        TaskEventType: "task.status" | "decision.plan" | "search.progress" | "decision.evidence" | "analysis.stage" | "decision.report" | "ask.answer.delta" | "ask.sources" | "ask.meta" | "qilv.line" | "qilv.sources" | "qilv.event" | "task.done" | "task.error";
         TaskStatusEvent: {
             status: components["schemas"]["TaskStatus"];
             stage: string | null;
@@ -796,6 +905,28 @@ export interface components {
         AskMetaEvent: {
             answerProvider: components["schemas"]["AnswerProvider"];
             answerStatus: components["schemas"]["AnswerStatus"];
+        };
+        /** @description 奇旅 V1.3：讲解的一句台词。sourceIds 必须能在本任务的来源卡里找到（引擎层校验真实性）。 */
+        QilvLineEvent: {
+            index: number;
+            text: string;
+            kind: components["schemas"]["QilvLineKind"];
+            sourceIds: string[];
+        };
+        /** @description 奇旅 V1.3：讲解/事件引用的知乎来源卡（完整列表，覆盖式推送）。 */
+        QilvSourcesEvent: {
+            sources: components["schemas"]["SourceCard"][];
+        };
+        /** @description 奇旅 V1.3：一段路上事件生成完成（叙事 + 选项 + 来源）。 */
+        QilvEventOccurredEvent: {
+            eventId: string;
+            theme: components["schemas"]["QilvEventTheme"];
+            narrative: components["schemas"]["QilvNarrativeItem"][];
+            options: {
+                optionId: string;
+                label: string;
+            }[];
+            sources: components["schemas"]["SourceCard"][];
         };
         TaskDoneEvent: {
             /** @enum {string} */
@@ -864,7 +995,130 @@ export interface components {
             /** @constant */
             type: "task.error";
             data: components["schemas"]["TaskErrorEvent"];
+        } | {
+            /** @constant */
+            type: "qilv.line";
+            data: components["schemas"]["QilvLineEvent"];
+        } | {
+            /** @constant */
+            type: "qilv.sources";
+            data: components["schemas"]["QilvSourcesEvent"];
+        } | {
+            /** @constant */
+            type: "qilv.event";
+            data: components["schemas"]["QilvEventOccurredEvent"];
         });
+        /**
+         * @description 事实（官方口径，必须有来源）/ 网友经历（知乎内容，必须有来源）/ 串场（刘看山的话）/ 情境演绎（无来源支撑的创作内容，必须明示）
+         * @enum {string}
+         */
+        QilvLineKind: "fact" | "story" | "link" | "staged";
+        /**
+         * @description 路上事件主题（V1.3 §3.2）：风景 / 人情 / 美食 / 状态 / 突发
+         * @enum {string}
+         */
+        QilvEventTheme: "scenery" | "people" | "food" | "condition" | "incident";
+        QilvNarrationState: {
+            lines: components["schemas"]["QilvLine"][];
+        };
+        QilvLine: {
+            index: number;
+            text: string;
+            kind: components["schemas"]["QilvLineKind"];
+            sourceIds: string[];
+        };
+        /** @description 事件叙事的一句：有来源的用 fact/story 并给 sourceIds；没有来源支撑的创作内容必须用 staged（情境演绎），前端据此明示。 */
+        QilvNarrativeItem: {
+            text: string;
+            kind: components["schemas"]["QilvLineKind"];
+            sourceIds: string[];
+        };
+        QilvEventData: {
+            eventId: string;
+            theme: components["schemas"]["QilvEventTheme"];
+            narrative: components["schemas"]["QilvNarrativeItem"][];
+            options: {
+                optionId: string;
+                label: string;
+            }[];
+            sources: components["schemas"]["SourceCard"][];
+        };
+        QilvNarrateRequest: {
+            sceneId: string;
+        };
+        QilvJourneyPlanRequest: {
+            origin: string;
+            destination: string;
+            waypoints?: string[];
+            /** @description 交通方式自由文本，原文保留；服务端做语义归类（ride/drive/rail/bus/walk/fly/other） */
+            transport: string;
+        };
+        QilvJourneyEventRequest: {
+            journeyId: string;
+            legIndex: number;
+            /** @description 本路段已发生过的事件，用于去重 */
+            excludeEventIds?: string[];
+        };
+        QilvJourneyReplyRequest: {
+            journeyId: string;
+            eventId: string;
+            choiceId?: string;
+            text?: string;
+        };
+        QilvJourneyArriveRequest: {
+            journeyId: string;
+        };
+        QilvTaskCreated: {
+            taskId: string;
+            /** @constant */
+            status: "submitting";
+            /** @constant */
+            kind: "qilv";
+            /** Format: date-time */
+            createdAt: string;
+            /** @description 路上事件任务关联的旅程；讲解任务为 null */
+            journeyId?: string | null;
+        };
+        QilvWaypoint: {
+            name: string;
+            lat: number;
+            lng: number;
+        };
+        QilvTransport: {
+            /** @description 用户原文（≤20 字，原样保留） */
+            raw: string;
+            /** @enum {string} */
+            category: "ride" | "drive" | "rail" | "bus" | "walk" | "fly" | "other";
+        };
+        QilvJourneyPlanData: {
+            journeyId: string;
+            /** @description 近似距离（公里）估算值，非导航；没有可信估算时为 null，前端不展示任何里程 */
+            distanceKm: number | null;
+            /** @description 估算天数（按交通方式日均里程折算）；没有可信估算时为 null，前端不展示天数 */
+            daysApprox: number | null;
+            waypoints: components["schemas"]["QilvWaypoint"][];
+            transport: components["schemas"]["QilvTransport"];
+            routeForDisplay: {
+                /** @description 展示用折线（[经度, 纬度]），首尾为起终点；仅用于画线 */
+                points: number[][];
+            };
+            /** Format: date-time */
+            capturedAt: string;
+            disclaimer: string;
+        };
+        QilvReplyData: {
+            /** @description 刘看山对这次回应的答复 */
+            reply: string;
+            nextLegIndex: number;
+            /** @description 全部路段事件都已回应/跳过 */
+            finished: boolean;
+        };
+        QilvJourneyArriveData: {
+            /** Format: date-time */
+            arrivedAt: string;
+            answeredCount: number;
+            skippedCount: number;
+        };
         /**
          * @description unbound 未绑定；pending 已发起、等待浏览器授权；awaiting_confirm 授权完成、等待用户确认账号；
          *     bound 已绑定；expired token 已过期或被知乎拒绝，需要重新授权（不会改用其他身份读取）。
@@ -1782,6 +2036,242 @@ export interface operations {
             409: components["responses"]["ZhihuNotBound"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    createQilvNarrationTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description 创建任务 POST 建议提供，防止重复提交和重复消耗额度。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QilvNarrateRequest"];
+            };
+        };
+        responses: {
+            /** @description 讲解任务已创建 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["QilvTaskCreated"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    createQilvJourneyPlan: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description 创建任务 POST 建议提供，防止重复提交和重复消耗额度。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QilvJourneyPlanRequest"];
+            };
+        };
+        responses: {
+            /** @description 规划结果（同步） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["QilvJourneyPlanData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            /** @description 未知城市（QILV_UNKNOWN_CITY） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    createQilvJourneyEventTask: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+                /** @description 创建任务 POST 建议提供，防止重复提交和重复消耗额度。 */
+                "Idempotency-Key"?: components["parameters"]["IdempotencyKey"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QilvJourneyEventRequest"];
+            };
+        };
+        responses: {
+            /** @description 事件任务已创建 */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["QilvTaskCreated"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            /** @description 旅程不存在或不属于当前会话（QILV_JOURNEY_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 旅程已快进到达，不能再创建事件（QILV_JOURNEY_ARRIVED）；或该路段已存在同主题未完成事件 */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+            503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    replyQilvJourneyEvent: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QilvJourneyReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description 刘看山的回应 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["QilvReplyData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
+            /** @description 旅程或事件不存在/不属于当前会话（QILV_JOURNEY_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            /** @description 事件已被回应过（QILV_EVENT_ANSWERED） */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
+        };
+    };
+    arriveQilvJourney: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QilvJourneyArriveRequest"];
+            };
+        };
+        responses: {
+            /** @description 到达结果 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["QilvJourneyArriveData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            /** @description 旅程不存在或不属于当前会话（QILV_JOURNEY_NOT_FOUND） */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ApiErrorResponse"];
+                };
+            };
+            429: components["responses"]["RateLimited"];
+            500: components["responses"]["InternalError"];
         };
     };
 }
