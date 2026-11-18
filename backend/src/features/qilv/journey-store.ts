@@ -42,7 +42,7 @@ export class JourneyStore {
     private readonly now: () => number,
   ) {}
 
-  create(ownerKey: string, plan: QilvJourneyPlanData): string {
+  create(ownerKey: string, plan: Omit<QilvJourneyPlanData, 'journeyId'>): string {
     const id = this.newId('jny');
     const t = this.now();
     this.db
@@ -57,6 +57,7 @@ export class JourneyStore {
       | { id: string; owner_key: string; status: string; plan_json: string; created_at: number; updated_at: number }
       | undefined;
     if (!row) return undefined;
-    return { id: row.id, ownerKey: row.owner_key, status: row.status === 'arrived' ? 'arrived' : 'active', plan: JSON.parse(row.plan_json) as QilvJourneyPlanData, createdAt: row.created_at, updatedAt: row.updated_at };
+    const partial = JSON.parse(row.plan_json) as Omit<QilvJourneyPlanData, 'journeyId'>;
+    return { id: row.id, ownerKey: row.owner_key, status: row.status === 'arrived' ? 'arrived' : 'active', plan: { ...partial, journeyId: row.id }, createdAt: row.created_at, updatedAt: row.updated_at };
   }
 }
