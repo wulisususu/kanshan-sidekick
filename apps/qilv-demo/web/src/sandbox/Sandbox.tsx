@@ -106,9 +106,18 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, 
       }
       // 不可玩：绝不进入不存在的舞台，改为抖一下提示（800ms 后自动复位）
       setBlockedId(city.id);
-      window.setTimeout(() => setBlockedId((id) => (id === city.id ? null : id)), 800);
+      if (blockTimer.current) window.clearTimeout(blockTimer.current);
+      blockTimer.current = window.setTimeout(() => setBlockedId((id) => (id === city.id ? null : id)), 800);
     },
     [onEnterCity],
+  );
+  // 卸载时清掉复位定时器，避免卸载后再更新状态
+  const blockTimer = useRef<number | null>(null);
+  useEffect(
+    () => () => {
+      if (blockTimer.current) window.clearTimeout(blockTimer.current);
+    },
+    [],
   );
 
   const moveFocus = useCallback(

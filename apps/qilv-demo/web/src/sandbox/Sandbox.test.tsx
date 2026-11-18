@@ -131,6 +131,19 @@ describe('Sandbox 城市状态三态', () => {
     expect(onEnterCity).not.toHaveBeenCalled();
   });
 
+  it('点了不可进入的城市后立即卸载：复位定时器被清掉，卸载后不再更新状态', () => {
+    vi.useFakeTimers();
+    try {
+      const {unmount} = render(<Sandbox onEnterCity={vi.fn()} />);
+      fireEvent.click(hotspot('上海'));
+      expect(vi.getTimerCount()).toBeGreaterThan(0);
+      unmount();
+      expect(vi.getTimerCount(), '卸载后不应留下 800ms 复位定时器').toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('只有 open 的城市会触发进入', async () => {
     const onEnterCity = vi.fn();
     render(<Sandbox onEnterCity={onEnterCity} />);

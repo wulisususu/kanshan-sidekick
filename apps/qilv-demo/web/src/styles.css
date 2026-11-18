@@ -964,3 +964,37 @@ button {
   font-size: max(12px, 0.95cqw);
   opacity: 0.9;
 }
+
+/* I3-2 来源抽屉里的知乎实时讲解（文字，无配音） */
+.live-narration {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(23, 114, 246, 0.06);
+}
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.live-note {
+  font-size: 12px;
+  opacity: 0.75;
+  margin: 6px 0;
+}
+.live-lines {
+  margin: 8px 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.live-lines li {
+  line-height: 1.5;
+}
+.live-lines .kind {
+  margin-right: 6px;
+}
+.live-lines .src-chip {
+  margin-left: 6px;
+}

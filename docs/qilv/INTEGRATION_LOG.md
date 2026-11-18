@@ -51,3 +51,50 @@
 
 - 地标图 `public/sandbox/city-*.png` 目前都没交付，校验器给出警告，界面显示占位图案。
 - 旅程规划不限制城市 `status`：`coming-soon` 的上海可以作为旅程起终点（只用经纬度），但不能进入舞台。如果产品要求“未开放城市不可规划”，需要在规划处按 `status` 拦截，并同步修改契约。
+
+## I3 真实 HTTP 联调
+
+### 新增
+- **景点实时讲解**（I3-2）：来源抽屉里新增“知乎实时讲解”区块（`stage/LiveNarrationPanel.tsx` + `stage/liveNarration.ts`）。流程是 `/qilv/narrate` → SSE 逐句显示 → 来源卡按 url 对应。只显示文字，不配录音，不拿静态脚本的配音冒充动态台词；原有静态台词、配音和来源列表都没动。状态按场景保存，taskId 记在 sessionStorage，刷新后按 taskId 重新订阅或查快照，不重复创建任务。支持取消；失败、断线结果未知时如实显示。
+- **跨真实 HTTP 的联调测试**：`apps/qilv-demo/web/src/integration/qilv.live.test.ts`，运行 `npm run test:integration`。它以子进程启动真实 Fastify（`backend/src/index.ts`），以及 `backend/scripts/fake-upstream.mjs` 上游替身。前端的 `SessionManager → httpTransport → QilvApiClient → JourneyController` 直接用真实 fetch 调用，不经过 mockTransport 和 jsdom。
+- **上游替身**：`fake-upstream.mjs` 增加了奇旅讲解、路上事件、回应的 JSON 响应。只引用提示词里给出的来源 url，与后端校验规则一致；规划请求不给估算，用来验证规则降级。
+- **浏览器实拍**：`apps/qilv-demo/_e2e/journey-live.mjs`。链路是 Chrome → Vite 5180（`/api/v1` 代理）→ Fastify 8787（mock）。
+
+### 结果（2026-11-18）
+
+`npm run test:integration`：**22/22 通过**（约 18s）。
+
+| 场景 | 后端 | 结果 |
+|---|---|---|
+| 会话申请（dataMode=mock、features.qilv） | mock | 通过 |
+| 讲解 monkey / hz-bridge：taskId → SSE → 来源 url 对应 → 快照一致 | mock | 通过 |
+| 旅程 南京→杭州、杭州→南京（骑行）：规划 → 画卷路线 → 事件 → 回应 → 第二段 → 快进 → 服务端确认 → 到达后 409 | mock | 通过 |
+| 刷新恢复：新控制器按存储恢复旅程，并按 taskId 取回事件 | mock | 通过 |
+| 重复回应（同 key 回放、不同 key 409）、并发到达结果一致 | mock | 通过 |
+| 未知城市、无效 Bearer（续期被拒后重新领取）、会话过期续期（继承归属）、他人会话 404 | mock | 通过 |
+| SSE 中途断开续传（`task-reconnecting`）、断开且快照不可得（`task-result-unknown`）→ 报错不当成功 | mock | 通过 |
+| 游标过期（409）→ 查快照；取消 → cancelled | mock | 通过 |
+| 服务重启：生成中的事件被标为失败（可重试）、主题释放后重试成功、会话仍有效 | mock（同一 SQLite 文件） | 通过 |
+| 后端不可达：会话失败可见、旅程自动离线并标记 | 无 | 通过 |
+| FEATURE_DISABLED：只提供离线演示，不自动切换 | live，未配置密钥 | 通过 |
+| live 讲解 / 旅程（规则降级估算）/ 回应 / 到达 | live + 替身 | 通过 |
+| 上游模型不可用（UPSTREAM_UNAVAILABLE，可重试） | live + 替身 | 通过 |
+| QUOTA_EXHAUSTED：讲解失败、不产出台词 | live + 替身，`QUOTA_GENERAL_MODEL=0` | 通过 |
+
+`node _e2e/journey-live.mjs`：**51 项检查全部通过**。
+- 共 20 次 API 调用，全部 2xx：sessions 1、plan 2、event 3、reply 2、arrive 2、narrate 3、SSE 7。
+- 页面刷新后复用会话，没有重新申请。
+- 没有控制台错误。
+
+截图在 `docs/qilv/screenshots/i3-*.jpg`：
+- 南京→杭州：路上、事件卡、刷新后恢复、到达；
+- 杭州→南京：事件、到达；
+- 猕猴世界、断桥的实时讲解。
+
+### 没有覆盖到的部分
+- **没有接真实知乎和 DeepSeek**：本阶段的 live 链路走的是本机上游替身，验证的是协议和代码路径，不代表真实内容质量。用真实凭证联调需要在后端 `.env` 配置密钥后另行执行；按要求，本阶段不上线公网。
+- **浏览器里没有模拟断网**：SSE 断线续传、游标过期、服务重启这几项由上面的 node 联调覆盖；浏览器只覆盖了刷新恢复。
+
+### 测试稳定性（前端）
+- 偶发的 `Vitest caught 1 unhandled error … ReferenceError: window is not defined`（报错来自 `Sandbox.test.tsx`）：点击不可进入的城市后，Sandbox 起了一个 800ms 的复位定时器，组件卸载时没有清掉。测试环境拆除后定时器才触发，回调里还在更新 React 状态。修复：卸载时清除定时器，并补了单测。修复后在 tsc 和 vite build 并发运行的负载下连续 4 轮全量测试，都没有再出现未处理错误；修复前 2 轮里复现过 1 次。
+- 前端新增 `@types/node` 开发依赖，只给 `src/integration`（node 环境的联调测试）做类型检查。这部分有单独的 `tsconfig.integration.json`，Node 的类型不会进入浏览器代码的类型检查。

@@ -8,6 +8,7 @@ import {JourneyPanel} from './journey/JourneyPanel';
 import {createQilvServices} from './api/services';
 import {OFFLINE_NOTICE} from './api/offlineFallback';
 import {PetPlaceholder} from './stage/PetPlaceholder';
+import {LiveNarrationPanel} from './stage/LiveNarrationPanel';
 import {shouldAdvanceOnClick} from './stage/advance';
 import {useNarration} from './stage/useNarration';
 import type {RevealTimeline} from './stage/reveal';
@@ -633,10 +634,14 @@ export function App() {
           })}
           {!sceneSources.length ? <li className="empty">这一站只有看山的串场，没有事实性断言。</li> : null}
         </ul>
+        {/* I3-2：实时讲解（文字）。与上方静态脚本的来源、配音分开，互不覆盖 */}
+        {inSandbox ? null : (
+          <LiveNarrationPanel store={services.narration} sceneId={sceneId} supported={catalog.sceneSupportsLive(sceneId)} serviceLabel={serviceLabel} />
+        )}
         <div className="zhihu-card">
           <div className="zhihu-head">
             <span className="zhihu-logo">知乎</span> 网友怎么说
-            <span className="kind tone-red">待接入</span>
+            <span className="kind tone-red">编辑精选</span>
           </div>
           <p>{chapter.zhihu.note}</p>
           <ul>

@@ -2,6 +2,7 @@ import {QilvApiClient} from './QilvApiClient';
 import {createHttpTransport} from './httpTransport';
 import {SessionManager} from './session';
 import {JourneyController, webJourneyStorage} from '../journey/controller';
+import {LiveNarrationStore, webTaskIndex} from '../stage/liveNarration';
 import type {QilvEventData} from './types';
 
 /**
@@ -17,7 +18,8 @@ export function createQilvServices(opts: {offlineEvents?: QilvEventData[]} = {})
   const session = new SessionManager({baseUrl});
   const client = new QilvApiClient(createHttpTransport({baseUrl, session}));
   const journey = new JourneyController({client, offlineEvents: opts.offlineEvents, storage: webJourneyStorage()});
-  return {session, client, journey};
+  const narration = new LiveNarrationStore({client, index: webTaskIndex()});
+  return {session, client, journey, narration};
 }
 
 export type QilvServices = ReturnType<typeof createQilvServices>;

@@ -119,6 +119,30 @@ function sseChunks(res, pieces, { reasoning = false, failAt = -1 } = {}) {
 /** DeepSeek JSON 调用：检索计划返回 3 个角度；决策分析按请求里真实给出的证据 ID 生成一份合格的报告。 */
 function deepseekJson(messages) {
   const system = messages[0]?.content ?? '';
+  // 奇旅：只引用提示词里真实给出的来源 url（与后端校验同一规则），不凭空造来源
+  const promptUrls = [...(messages.find((m) => m.role === 'user')?.content ?? '').matchAll(/url：(\S+)/g)].map((m) => m[1]);
+  if (system.includes('正在带游客游览景点')) {
+    return {
+      lines: [
+        { text: '［测试替身］到了，先看看这一站。', kind: 'link', sourceIds: [] },
+        ...promptUrls.slice(0, 2).map((u, i) => ({ text: `［测试替身］有网友提到这里的第 ${i + 1} 个细节。`, kind: 'story', sourceIds: [u] })),
+      ],
+    };
+  }
+  if (system.includes('正在和用户骑行/旅行路上')) {
+    return {
+      narrative: [
+        ...(promptUrls[0] ? [{ text: '［测试替身］路上遇到一段网友写过的风景。', kind: 'story', sourceIds: [promptUrls[0]] }] : []),
+        { text: '［测试替身］（情境演绎）风从车把间吹过去。', kind: 'staged', sourceIds: [] },
+      ],
+      options: [
+        { optionId: 'a', label: '停下来看看' },
+        { optionId: 'b', label: '继续赶路' },
+      ],
+    };
+  }
+  if (system.includes('根据发生的事件与用户的选择')) return { reply: '［测试替身］好，看山记下了，我们接着走。' };
+  if (system.includes('旅行规划助手')) return {}; // 不给估算：后端走规则降级（验证降级路径）
   if (system.includes('知乎站内搜索助手')) {
     return { angles: ['［测试替身］角度 经验', '［测试替身］角度 后悔', '［测试替身］角度 代价'] };
   }

@@ -8,5 +8,7 @@ export default defineConfig({
     globals: true,
     setupFiles: ['./src/test/setup.ts'],
     include: ['src/**/*.{test,spec}.{ts,tsx}'],
+    // 跨真实 HTTP 的联调测试单独运行：npm run test:integration
+    exclude: ['src/**/*.live.test.ts', 'node_modules/**'],
   },
 });
