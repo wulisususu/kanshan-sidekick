@@ -25,8 +25,10 @@ interface Frame {
 /** 读取整个 SSE 响应（直到服务器结束或超时），返回业务帧与注释帧数量。 */
 async function readStream(path: string, s: TestSession, headers: Record<string, string> = {}, timeoutMs = 4000) {
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+  // 超时从拿到响应头之后开始计：只限制“读流”的时长。此前在 fetch 之前就开始计时，
+  // Windows 上建连稍慢时 150ms 先于响应头到期，fetch 本身被中止，测试偶发失败（并非服务端行为问题）。
   const res = await fetch(`${base}${path}`, { headers: { ...s.auth, accept: 'text/event-stream', ...headers }, signal: ctrl.signal });
+  const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const frames: Frame[] = [];
   let comments = 0;
   let ended: 'end' | 'error' | 'timeout' = 'end';
@@ -121,10 +123,12 @@ describe('SSE（API-11）', () => {
   });
 
   it('客户端断开不会取消任务；等待期间发送 keep-alive 注释帧', async () => {
-    await start({ KANSHAN_MOCK_TIME_SCALE: '0.05' });
+    // 任务约 1.4s（6850ms × 0.2），读 500ms 后断开：在全量并发跑测试时也能稳定收到 40ms 一次的心跳，
+    // 断开时任务仍在运行，断言含义不变（断开不取消任务）。
+    await start({ KANSHAN_MOCK_TIME_SCALE: '0.2' });
     const s = await newSession(app);
     const taskId = await createAsk(s);
-    const partial = await readStream(`/tasks/${taskId}/events`, s, {}, 150);
+    const partial = await readStream(`/tasks/${taskId}/events`, s, {}, 500);
     expect(partial.ended).toBe('timeout');
     expect(partial.comments).toBeGreaterThan(0);
     await sleep(50);

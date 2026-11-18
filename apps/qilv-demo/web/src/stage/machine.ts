@@ -1,5 +1,5 @@
 import contentJson from '../content.json';
-import {isPlayable, sandboxConfig} from '../sandbox/Sandbox';
+import {catalog as defaultCatalog, type Catalog} from '../catalog';
 
 // ───────── 类型（与 App.tsx 保持一致，F1 只搬状态不改语义） ─────────
 export type Phase = 'intro' | 'stage' | 'leaving' | 'transition' | 'ending' | 'sandbox' | 'zooming';
@@ -62,7 +62,12 @@ export function createStageState(): StageState {
   };
 }
 
-export function stageReducer(state: StageState, action: StageAction): StageState {
+/** 城市可否进入来自目录（不写任何城市名）；测试可注入带虚拟城市的目录 */
+export const createStageReducer = (cat: Catalog) => (state: StageState, action: StageAction): StageState => reduce(cat, state, action);
+
+export const stageReducer = createStageReducer(defaultCatalog);
+
+function reduce(cat: Catalog, state: StageState, action: StageAction): StageState {
   switch (action.type) {
     case 'START_CHAPTER': {
       const ch = resolveChapter(action.chapterId);
@@ -142,8 +147,8 @@ export function stageReducer(state: StageState, action: StageAction): StageState
     case 'ENTER_CITY': {
       // 只有 open 的城市能进。preview（章节制作中）与 coming-soon 一律拒绝，
       // 否则会把 sceneId 切到一个不存在的场景上。
-      const city = sandboxConfig.cities.find((c) => c.id === action.cityId);
-      if (!city || !isPlayable(city)) return state;
+      const city = cat.cityById(action.cityId);
+      if (!city || !cat.isPlayable(city.id)) return state;
       // 推进途中忽略重复点击
       if (state.phase === 'zooming') return state;
       return {...state, phase: 'zooming', cityId: city.id};

@@ -3,27 +3,22 @@ import sandboxJson from './sandbox.json';
 import {RouteLayer, type RouteItem} from './RouteLayer';
 import {Traveler} from './Traveler';
 import {buildRoute} from './routes';
+import {catalog as defaultCatalog, type Catalog, type CatalogCity, type CityStatus} from '../catalog';
 
-export type CityStatus = 'open' | 'preview' | 'coming-soon';
-export type SandboxCity = {
-  id: string;
-  name: string;
-  x: number;
-  y: number;
-  landmark: string;
-  placeholderMotif: string;
-  status: CityStatus;
-  tagline: string;
-  intro: string;
-  chapters: string[];
-};
+export type {CityStatus};
+export type SandboxCity = CatalogCity;
 type SandboxConfig = {
   world: {base: string; layers: {far: string; near: string}};
   cities: SandboxCity[];
   routes: {from: string; to: string; curve: number}[];
 };
 
-export const sandboxConfig = sandboxJson as unknown as SandboxConfig;
+/** 美术图层来自 sandbox.json；城市与路线来自统一城市目录 */
+export const sandboxConfig: SandboxConfig = {
+  world: (sandboxJson as unknown as Pick<SandboxConfig, 'world'>).world,
+  cities: defaultCatalog.cities,
+  routes: defaultCatalog.routes,
+};
 
 /** 只有 open 的城市能进入舞台。preview 是"可看不可玩"：章节尚未创建。 */
 export const isPlayable = (c: {status: CityStatus}) => c.status === 'open';
@@ -38,12 +33,14 @@ type Props = {
   onEnterCity: (cityId: string) => void;
   /** 镜头推进时由外部传入，用于让被选中的城市作为推进原点 */
   zoomingCityId?: string | null;
-  /** 覆盖城市列表；仅用于测试各状态态的表现，正常运行走 sandbox.json */
+  /** 覆盖城市列表；仅用于测试各状态态的表现 */
   cities?: SandboxCity[];
+  /** 城市目录（默认应用目录；测试注入虚拟城市） */
+  catalog?: Catalog;
 };
 
-export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp}: Props) {
-  const cities = citiesProp ?? sandboxConfig.cities;
+export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp, catalog = defaultCatalog}: Props) {
+  const cities = citiesProp ?? catalog.cities;
   // 按 x 排序用于方向键导航：画卷上"左右相邻"就是地理上的东西相邻
   const ordered = useMemo(() => [...cities].sort((a, b) => a.x - b.x), [cities]);
 
@@ -61,7 +58,7 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp}:
   // ───────── 冒险路线：按配置把城市两两连成弯道 ─────────
   const routeItems: RouteItem[] = useMemo(() => {
     const byId = new Map(cities.map((c) => [c.id, c]));
-    return sandboxConfig.routes.flatMap(({from, to, curve}) => {
+    return catalog.routes.flatMap(({from, to, curve}) => {
       const a = byId.get(from);
       const b = byId.get(to);
       if (!a || !b) return [];
@@ -71,7 +68,7 @@ export function Sandbox({onEnterCity, zoomingCityId = null, cities: citiesProp}:
         label: `${a.name} → ${b.name}`,
       }];
     });
-  }, [cities]);
+  }, [cities, catalog]);
 
   // 悬停某个城市时，高亮通往它的那条路线
   const activeRouteId = useMemo(() => {

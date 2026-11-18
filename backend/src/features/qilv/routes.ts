@@ -14,14 +14,15 @@ import { scriptEngine } from '../../core/tasks/script-engine.js';
 import { CachedZhihuSearch } from '../../core/zhihu/search.js';
 import { newId } from '../../core/ids.js';
 import { AppError as RouteAppError } from '../../core/errors.js';
-import { sceneOf } from './scenes.js';
+import type { QilvCatalog } from './catalog.js';
 import { JourneyStore } from './journey-store.js';
 import { mockPlan, planJourney } from './journey-plan.js';
 import { THEMES, createQilvJourneyEventEngine } from './journey-event.js';
 import { replyToEvent } from './journey-reply.js';
 import type { QilvEventData, QilvJourneyArriveData, QilvJourneyReplyRequest, QilvReplyData } from '../../core/types.js';
 
-export const qilvRoutes: FastifyPluginAsync = async (app) => {
+/** 所有城市共用这一组路由；城市 / 景点差异全部来自 catalog（统一目录），不写城市专属分支。 */
+export const qilvRoutes: FastifyPluginAsync<{ catalog: QilvCatalog }> = async (app, { catalog }) => {
   const journeys = new JourneyStore(app.db, (prefix) => newId(prefix), app.clock.now);
   const model = app.model;
   const quota = app.quota;
@@ -37,8 +38,12 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
     const session = sessionOf(req);
     const mode = dataModeOf(req);
 
-    const scene = sceneOf(req.body.sceneId);
-    if (!scene) throw new AppError('VALIDATION_ERROR', { message: '未知的景点场景' });
+    const scene = catalog.sceneOf(req.body.sceneId);
+    if (!scene) throw new AppError('VALIDATION_ERROR', { message: '未知的景点场景', details: [{ field: 'sceneId', reason: 'unknown_scene' }] });
+    // 目录里显式声明不支持实时讲解的场景：直接拒绝，不调用上游
+    if (!scene.liveNarration) {
+      throw new AppError('VALIDATION_ERROR', { message: '这个景点暂不支持实时讲解', details: [{ field: 'sceneId', reason: 'live_narration_unsupported' }] });
+    }
 
     return withIdempotency(req, reply, 'qilv.narrate', () => {
       const input: QilvNarrationInput = { sceneId: req.body.sceneId };
@@ -73,7 +78,7 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
       const session = sessionOf(req);
       const mode = dataModeOf(req);
       return withIdempotency(req, reply, 'qilv.plan', async () => {
-        const partial = mode === 'mock' ? mockPlan(app.clock, req.body) : await planJourney({ model, quota, clock: app.clock }, req.body);
+        const partial = mode === 'mock' ? mockPlan(app.clock, req.body, catalog) : await planJourney({ model, quota, clock: app.clock, catalog }, req.body);
         const journeyId = journeys.create(session.ownerKey, partial);
         const data: QilvJourneyPlanData = { ...partial, journeyId };
         return { status: 200, body: { data, meta: successMeta(req, mode, app.clock) } };
@@ -107,7 +112,8 @@ export const qilvRoutes: FastifyPluginAsync = async (app) => {
         }
 
         // 检索提示按路段取途经城市（leg 0 → 第一站…）：不同路段不同查询，也让空结果缓存不会误伤下一段路
-        const wps = journey.plan.waypoints.map((w) => w.name.replace('［示意］', ''));
+        // 途经点名称归一到目录城市名（去掉［示意］前缀；模型给出的目录外城市保留原名）
+        const wps = journey.plan.waypoints.map((w) => catalog.resolveCity(w.name)?.name ?? w.name.replace('［示意］', ''));
         const regionHint = wps.length > 2 ? wps[Math.min(req.body.legIndex + 1, wps.length - 1)]! : wps.join(' ');
         const input: QilvJourneyEventInput = {
           journeyId: req.body.journeyId,

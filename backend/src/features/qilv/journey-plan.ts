@@ -7,20 +7,10 @@ import type { QuotaManager } from '../../core/quota.js';
 import type { QilvJourneyPlanData, QilvJourneyPlanRequest, QilvWaypoint } from '../../core/types.js';
 import type { Clock } from '../../core/http.js';
 import { AppError } from '../../core/errors.js';
+import type { QilvCatalog, QilvCatalogCity } from './catalog.js';
 
-export interface QilvCity {
-  name: string;
-  lat: number;
-  lng: number;
-  aliases: string[];
-}
-
-/** 城市注册表：南京、杭州必做，上海可选（V1.3）。不在此表的城市一律 QILV_UNKNOWN_CITY，不凭空估算。 */
-export const CITIES: Record<string, QilvCity> = {
-  nanjing: { name: '南京', lat: 32.06, lng: 118.79, aliases: ['南京', 'nj'] },
-  hangzhou: { name: '杭州', lat: 30.27, lng: 120.16, aliases: ['杭州', 'hz'] },
-  shanghai: { name: '上海', lat: 31.23, lng: 121.47, aliases: ['上海', 'sh'] },
-};
+/** 城市来自统一目录（contracts/qilv/catalog.json）。不在目录里的城市一律 QILV_UNKNOWN_CITY，不凭空估算。 */
+type QilvCity = QilvCatalogCity;
 
 export type TransportCategory = 'ride' | 'drive' | 'rail' | 'bus' | 'walk' | 'fly' | 'other';
 
@@ -38,12 +28,13 @@ export function classifyTransport(raw: string): { raw: string; category: Transpo
   return { raw, category: 'other' };
 }
 
-export function resolveCity(key: string): { id: string; city: QilvCity } | undefined {
-  const k = key.trim().toLowerCase();
-  for (const [id, city] of Object.entries(CITIES)) {
-    if (id === k || city.name === key.trim() || city.aliases.includes(k)) return { id, city };
-  }
-  return undefined;
+/** 起点 / 终点 / 途经点解析为目录城市；起终点未知抛 QILV_UNKNOWN_CITY，途经点未知直接忽略 */
+function resolveChain(catalog: QilvCatalog, req: QilvJourneyPlanRequest): QilvCity[] {
+  const origin = catalog.resolveCity(req.origin);
+  const dest = catalog.resolveCity(req.destination);
+  if (!origin || !dest) throw new AppError('QILV_UNKNOWN_CITY');
+  const via = (req.waypoints ?? []).map((w) => catalog.resolveCity(w)).filter((c): c is QilvCity => !!c);
+  return [origin, ...via, dest];
 }
 
 const haversineKm = (a: QilvCity, b: QilvCity): number => {
@@ -77,6 +68,7 @@ export interface PlanDeps {
   model: ModelPort;
   quota: QuotaManager;
   clock: Clock;
+  catalog: QilvCatalog;
 }
 
 interface ModelPlan {
@@ -113,12 +105,10 @@ function parseModelPlan(raw: string): { distanceKm: number; days: number; waypoi
 }
 
 export async function planJourney(deps: PlanDeps, req: QilvJourneyPlanRequest): Promise<Omit<QilvJourneyPlanData, 'journeyId'>> {
-  const origin = resolveCity(req.origin);
-  const dest = resolveCity(req.destination);
-  if (!origin || !dest) throw new AppError('QILV_UNKNOWN_CITY');
-  const via = (req.waypoints ?? []).map((w) => resolveCity(w)).filter((c): c is { id: string; city: QilvCity } => !!c);
+  const chain = resolveChain(deps.catalog, req);
   const transport = classifyTransport(req.transport);
-  const chain = [origin.city, ...via.map((v) => v.city), dest.city];
+  const [first, last] = [chain[0]!, chain.at(-1)!];
+  const via = chain.slice(1, -1);
 
   const fallback = (): { distanceKm: number; days: number; waypoints: QilvWaypoint[]; points: [number, number][] } => {
     let direct = 0;
@@ -140,7 +130,7 @@ export async function planJourney(deps: PlanDeps, req: QilvJourneyPlanRequest): 
       {
         messages: [
           { role: 'system', content: SYSTEM_PROMPT },
-          { role: 'user', content: `起点：${origin.city.name}；终点：${dest.city.name}；途经：${via.map((v) => v.city.name).join('、') || '无'}；交通方式：${req.transport}` },
+          { role: 'user', content: `起点：${first.name}；终点：${last.name}；途经：${via.map((v) => v.name).join('、') || '无'}；交通方式：${req.transport}` },
         ],
       },
       AbortSignal.timeout(12_000),
@@ -165,13 +155,9 @@ export async function planJourney(deps: PlanDeps, req: QilvJourneyPlanRequest): 
  * mock 模式的［示意］规划（contracts/mock 规则：示意数据必须可识别）。
  * 与 live 同源规则：按请求的起终点/途经/交通方式计算，未知城市同样 404，不返回固定示例。
  */
-export function mockPlan(clock: Clock, req: QilvJourneyPlanRequest): Omit<QilvJourneyPlanData, 'journeyId'> {
-  const origin = resolveCity(req.origin);
-  const dest = resolveCity(req.destination);
-  if (!origin || !dest) throw new AppError('QILV_UNKNOWN_CITY');
-  const via = (req.waypoints ?? []).map((w) => resolveCity(w)).filter((c): c is { id: string; city: QilvCity } => !!c);
+export function mockPlan(clock: Clock, req: QilvJourneyPlanRequest, catalog: QilvCatalog): Omit<QilvJourneyPlanData, 'journeyId'> {
+  const chain = resolveChain(catalog, req);
   const transport = classifyTransport(req.transport);
-  const chain = [origin.city, ...via.map((v) => v.city), dest.city];
 
   let direct = 0;
   for (let i = 1; i < chain.length; i++) direct += haversineKm(chain[i - 1]!, chain[i]!);

@@ -17,7 +17,7 @@ import type { QilvLine, SourceCard } from '../../core/types.js';
 import type { QilvNarrationInput } from '../../core/engines.js';
 import type { TaskContext } from '../../core/tasks/types.js';
 import type { Clock } from '../../core/http.js';
-import { SCENES } from './scenes.js';
+import type { QilvCatalog } from './catalog.js';
 
 const SYSTEM_PROMPT = [
   '你是刘看山（知乎吉祥物，一只北极狐），正在带游客游览景点。',
@@ -38,6 +38,8 @@ export interface NarrationDeps {
   model: ModelPort;
   quota: QuotaManager;
   clock: Clock;
+  /** 场景与城市来自统一目录（不写死任何城市） */
+  catalog: QilvCatalog;
 }
 
 interface RawLine {
@@ -88,11 +90,13 @@ export function createQilvNarrationEngine(deps: NarrationDeps) {
   return {
     async run(ctx: TaskContext<QilvNarrationInput>): Promise<void> {
       const input = ctx.input;
-      const scene = SCENES[input.sceneId];
-      if (!scene) throw new AppError('VALIDATION_ERROR', { message: '未知的景点场景' });
+      const scene = deps.catalog.sceneOf(input.sceneId);
+      const keyword = scene?.searchKeywords[0];
+      if (!scene || !scene.liveNarration || !keyword) throw new AppError('VALIDATION_ERROR', { message: '这个景点暂不支持实时讲解' });
+      const cityName = deps.catalog.cityOfScene(scene.id)?.name ?? '';
 
       ctx.emit('task.status', { status: 'running', stage: 'searching' });
-      const searched = await deps.search.search(scene.keywords[0]!, 3, ctx.signal);
+      const searched = await deps.search.search(keyword, 3, ctx.signal);
       const capturedAt = new Date(deps.clock.now()).toISOString();
       const cards = toCards(
         searched.items.map((i) => ({ title: i.title, url: i.url, contentText: i.contentText ?? '', authorName: i.authorName, voteUpCount: i.voteUpCount })),
@@ -113,7 +117,7 @@ export function createQilvNarrationEngine(deps: NarrationDeps) {
       deps.quota.consume({ resource: 'generalModel', deviceId: ctx.deviceId });
       const allowed = new Set(cards.map((c) => c.url));
       const excerpts = cards.map((c, i) => `[${i + 1}] ${c.title}\n作者：${c.authorName ?? '匿名'}；赞同：${c.voteUpCount ?? '未知'}\n摘录：${c.excerpt ?? '（无）'}\nurl：${c.url}`).join('\n\n');
-      const userMsg = `景点：${scene.name}（南京）\n知乎来源片段：\n${excerpts}`;
+      const userMsg = `景点：${scene.name}${cityName ? `（${cityName}）` : ''}\n知乎来源片段：\n${excerpts}`;
       const signal = AbortSignal.any([ctx.signal, AbortSignal.timeout(MODEL_TIMEOUT_MS)]);
       // 模型不可用/超时一律按可重试的上游失败收口（任务 task.error retryable=true），不产出无来源内容
       const chatJson = (messages: ModelMessage[]): Promise<string> =>

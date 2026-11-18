@@ -1,17 +1,31 @@
 import {describe, expect, it, vi} from 'vitest';
 import {fireEvent, render, screen, within} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import {Sandbox, type SandboxCity} from './Sandbox';
-import sandboxJson from './sandbox.json';
+import {Sandbox} from './Sandbox';
+import {catalog, createCatalog} from '../catalog';
+import {withTestville} from '../catalog/testFixtures';
 
-const config = sandboxJson as unknown as {cities: SandboxCity[]};
-const city = (id: string) => config.cities.find((c) => c.id === id)!;
+// 城市热点数据来自统一目录（contracts/qilv/catalog.json → catalog.generated.ts）
+const city = (id: string) => catalog.cityById(id)!;
 
 const hotspot = (name: string) => screen.getByRole('button', {name: new RegExp(name)});
 /** 触发所有图片的 onError，模拟素材缺失（当前仓库就是这个状态） */
 const breakAllImages = (container: HTMLElement) => {
   container.querySelectorAll('img').forEach((img) => fireEvent.error(img));
 };
+
+describe('Sandbox 低代码扩展（I2）', () => {
+  it('虚拟城市只加在目录数据里：热点、地标降级、可进入、新路线都自动出现', async () => {
+    const tv = createCatalog(withTestville());
+    const onEnterCity = vi.fn();
+    const {container} = render(<Sandbox onEnterCity={onEnterCity} catalog={tv} />);
+    breakAllImages(container);
+    await userEvent.click(hotspot('测试城'));
+    expect(onEnterCity).toHaveBeenCalledWith('testville');
+    expect(screen.getByTestId('motif-testville').getAttribute('data-motif')).toBe('lantern');
+    expect(container.querySelectorAll('.route-layer .route-track').length).toBe(tv.routes.length);
+  });
+});
 
 describe('Sandbox 城市热点', () => {
   it('渲染南京、杭州、上海三个城市热点', () => {
@@ -120,10 +134,10 @@ describe('Sandbox 城市状态三态', () => {
   it('只有 open 的城市会触发进入', async () => {
     const onEnterCity = vi.fn();
     render(<Sandbox onEnterCity={onEnterCity} />);
-    for (const c of config.cities) {
+    for (const c of catalog.cities) {
       await userEvent.click(hotspot(c.name));
     }
-    const openIds = config.cities.filter((c) => c.status === 'open').map((c) => c.id);
+    const openIds = catalog.cities.filter((c) => c.status === 'open').map((c) => c.id);
     expect(onEnterCity.mock.calls.map((a) => a[0])).toEqual(openIds);
   });
 });

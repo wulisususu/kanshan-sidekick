@@ -1,7 +1,9 @@
 import {describe, expect, it} from 'vitest';
 import contentJson from '../content.json';
 import {sandboxConfig} from '../sandbox/Sandbox';
-import {createStageState, stageReducer, type StageState} from './machine';
+import {createStageReducer, createStageState, stageReducer, type StageAction, type StageState} from './machine';
+import {createCatalog} from '../catalog';
+import {withTestville} from '../catalog/testFixtures';
 
 const content = contentJson as unknown as {
   chapters: {id: string; start: string; next?: string}[];
@@ -306,6 +308,19 @@ describe('沙盘与镜头推进（F3）', () => {
         expect(content.chapters.some((x) => x.id === chId), `${c.id} 的章节 ${chId} 不存在`).toBe(true);
       }
     }
+  });
+
+  it('低代码扩展（I2）：虚拟城市只加在目录里，状态机不改代码就能进入', () => {
+    const reducer = createStageReducer(createCatalog(withTestville()));
+    const s = [{type: 'OPEN_SANDBOX'}, {type: 'ENTER_CITY', cityId: 'testville'}].reduce(
+      (st, a) => reducer(st, a as StageAction),
+      createStageState(),
+    );
+    expect(s.phase).toBe('zooming');
+    expect(s.cityId).toBe('testville');
+    // 默认目录里没有它：仍被拒绝
+    const base = run(createStageState(), {type: 'OPEN_SANDBOX'});
+    expect(stageReducer(base, {type: 'ENTER_CITY', cityId: 'testville'})).toEqual(base);
   });
 
   it('未知城市 id 被拒绝', () => {

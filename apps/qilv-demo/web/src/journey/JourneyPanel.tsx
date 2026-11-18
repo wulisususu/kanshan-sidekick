@@ -1,10 +1,10 @@
 import {useMemo, useState, useSyncExternalStore} from 'react';
 import {EventCard} from './EventCard';
 import type {JourneyController} from './controller';
-import {RouteLayer, type RouteItem} from '../sandbox/RouteLayer';
+import {RouteLayer} from '../sandbox/RouteLayer';
 import {Traveler} from '../sandbox/Traveler';
-import {buildRoute, type Pt} from '../sandbox/routes';
-import {sandboxConfig} from '../sandbox/Sandbox';
+import {journeyRoute} from '../sandbox/journeyRoute';
+import {catalog as defaultCatalog, type Catalog} from '../catalog';
 
 type Props = {
   /** 旅程状态的持有者：面板卸载不丢状态 */
@@ -13,37 +13,25 @@ type Props = {
   offlineNotice?: string;
   /** 在线时的数据来源说明（由会话的 dataMode 得出，如「Mock 后端（示意数据）」） */
   serviceLabel?: string;
-};
-
-const cityPt = (name: string): Pt => {
-  const c = sandboxConfig.cities.find((x) => x.name === name);
-  return c ? {x: c.x, y: c.y} : {x: 0.5, y: 0.5};
+  /** 城市目录（默认应用目录） */
+  catalog?: Catalog;
 };
 
 /**
  * 旅程面板（F6，I1 修订）。只负责渲染与派发：状态在 JourneyController 里。
  * 路线与行进动画直接复用 F3B 的 RouteLayer / Traveler。
  */
-export function JourneyPanel({controller, onClose, offlineNotice, serviceLabel}: Props) {
+export function JourneyPanel({controller, onClose, offlineNotice, serviceLabel, catalog = defaultCatalog}: Props) {
   const {view: state, busy, offline, offerOffline} = useSyncExternalStore(controller.subscribe, controller.getState);
-  // 输入框是界面草稿；已有旅程时用旅程的起终点回填
-  const [origin, setOrigin] = useState(state.origin || '南京');
-  const [destination, setDestination] = useState(state.destination || '杭州');
+  // 输入框是界面草稿；已有旅程时用旅程的起终点回填，否则取目录里的默认城市
+  const defaults = catalog.defaultJourney();
+  const [origin, setOrigin] = useState(state.origin || defaults.origin);
+  const [destination, setDestination] = useState(state.destination || defaults.destination);
   const [transport, setTransport] = useState(state.transportRaw || '骑行');
 
-  const routeItems: RouteItem[] = useMemo(() => {
-    if (!state.plan) return [];
-    const names = state.plan.waypoints.map((w) => w.name);
-    const items: RouteItem[] = [];
-    for (let i = 0; i < names.length - 1; i++) {
-      items.push({
-        id: `leg-${i}`,
-        route: buildRoute(cityPt(names[i]), cityPt(names[i + 1]), 0.3),
-        label: `${names[i]} → ${names[i + 1]}`,
-      });
-    }
-    return items;
-  }, [state.plan]);
+  // 途经点按目录解析到画卷坐标；目录外的点插值并标“位置示意”，首尾未知的不画
+  const route = useMemo(() => journeyRoute(state.plan?.waypoints.map((w) => w.name) ?? [], catalog), [state.plan, catalog]);
+  const routeItems = route.items;
 
   const activeRoute = routeItems[Math.min(state.legIndex, routeItems.length - 1)] ?? null;
   // 行进进度：按已完成事件数在当前路段上推进，确认到达后走到终点
@@ -64,12 +52,17 @@ export function JourneyPanel({controller, onClose, offlineNotice, serviceLabel}:
           <div className="journey-fields">
             <label>
               从
-              <input value={origin} aria-label="起点" onChange={(e) => setOrigin(e.target.value)} />
+              <input value={origin} aria-label="起点" list="journey-cities" onChange={(e) => setOrigin(e.target.value)} />
             </label>
             <label>
               到
-              <input value={destination} aria-label="终点" onChange={(e) => setDestination(e.target.value)} />
+              <input value={destination} aria-label="终点" list="journey-cities" onChange={(e) => setDestination(e.target.value)} />
             </label>
+            <datalist id="journey-cities">
+              {catalog.cities.map((c) => (
+                <option key={c.id} value={c.name} />
+              ))}
+            </datalist>
             <label>
               怎么去
               <input
@@ -118,6 +111,16 @@ export function JourneyPanel({controller, onClose, offlineNotice, serviceLabel}:
               <span data-testid="journey-no-estimate">示意路线（无里程估算）</span>
             )}
           </div>
+          {route.unplaced.length ? (
+            <p className="journey-note" data-testid="journey-unplaced">
+              {route.unplaced.join('、')} 不在画卷上，路线只画出已知的部分
+            </p>
+          ) : null}
+          {route.approximate.length ? (
+            <p className="journey-note" data-testid="journey-approximate">
+              {route.approximate.join('、')} 的位置为示意
+            </p>
+          ) : null}
 
           {state.phase === 'arriving' ? (
             <p className="journey-waiting" data-testid="journey-arriving">

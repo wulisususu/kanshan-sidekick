@@ -2,7 +2,8 @@ import {useCallback, useEffect, useMemo, useReducer, useRef, useState, useSyncEx
 import contentJson from './content.json';
 import audioJson from './audio.json';
 import {createStageState, stageReducer, type Phase} from './stage/machine';
-import {Sandbox, sandboxConfig} from './sandbox/Sandbox';
+import {Sandbox} from './sandbox/Sandbox';
+import {catalog} from './catalog';
 import {JourneyPanel} from './journey/JourneyPanel';
 import {createQilvServices} from './api/services';
 import {OFFLINE_NOTICE} from './api/offlineFallback';
@@ -248,10 +249,7 @@ export function App() {
     return () => window.clearTimeout(t);
   }, [phase]);
 
-  const zoomCity = useMemo(
-    () => (cityId ? sandboxConfig.cities.find((c) => c.id === cityId) ?? null : null),
-    [cityId],
-  );
+  const zoomCity = useMemo(() => catalog.cityById(cityId) ?? null, [cityId]);
   const inSandbox = phase === 'sandbox' || phase === 'zooming';
 
   // ───────── 旅程（F6，I1：真实会话 + 独立于面板的旅程控制器）─────────
@@ -286,14 +284,12 @@ export function App() {
   const serviceLabel = serviceMode === 'mock' ? 'Mock 后端（［示意］数据）' : serviceMode === 'live' ? '实时服务（知乎检索）' : undefined;
 
   // 章节选择页只列当前城市的章节：跨城要回沙盘走，不在这里混着列
-  const introCity = useMemo(
-    () => sandboxConfig.cities.find((c) => c.id === cityId) ?? sandboxConfig.cities[0],
-    [cityId],
-  );
-  const introChapters = useMemo(
-    () => content.chapters.filter((ch) => ch.city === introCity.name),
-    [introCity],
-  );
+  // 城市与章节的归属来自统一目录（按 cityId，不按中文名匹配）
+  const introCity = useMemo(() => catalog.cityById(cityId) ?? catalog.cityOfChapter(chapterId) ?? catalog.cities[0], [cityId, chapterId]);
+  const introChapters = useMemo(() => {
+    const ids = catalog.chaptersOf(introCity.id);
+    return ids.map((id) => content.chapters.find((ch) => ch.id === id)).filter((ch): ch is Chapter => !!ch);
+  }, [introCity]);
 
   return (
     <div className="app">
