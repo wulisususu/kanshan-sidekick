@@ -25,7 +25,7 @@ export type StageState = {
 
 export type StageAction =
   | {type: 'START_CHAPTER'; chapterId: string}
-  | {type: 'NEXT_LINE'}
+  | {type: 'NEXT_LINE'; from?: number}
   | {type: 'GO'; choice: StageChoice}
   | {type: 'TRANSITION'}
   | {type: 'VIDEO_FAILED'}
@@ -73,6 +73,9 @@ export function stageReducer(state: StageState, action: StageAction): StageState
     case 'NEXT_LINE': {
       // 只有舞台阶段能推进；连点不会越过本场景台词总数
       if (state.phase !== 'stage') return state;
+      // from 是点击发生时看到的行号。同一帧连点会带着同一个 from，
+      // 只有第一个与当前行号一致，其余（以及切场后迟到的点击）被丢弃。
+      if (action.from !== undefined && action.from !== state.lineIndex) return state;
       const max = sceneLineCount(state.sceneId);
       if (state.lineIndex >= max) return state;
       return {...state, lineIndex: state.lineIndex + 1};

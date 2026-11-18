@@ -1,7 +1,8 @@
-import {useCallback, useEffect, useMemo, useReducer, useRef, useState} from 'react';
+import {useCallback, useEffect, useMemo, useReducer, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent} from 'react';
 import contentJson from './content.json';
 import audioJson from './audio.json';
 import {createStageState, stageReducer, type Phase} from './stage/machine';
+import {shouldAdvanceOnClick} from './stage/advance';
 import {useNarration} from './stage/useNarration';
 import type {RevealTimeline} from './stage/reveal';
 
@@ -17,11 +18,22 @@ type Line = {
   detail?: {image: string; caption: string};
 };
 type Choice = {label: string; to: string; transition: string};
+/** 角色在该场景的落地微调：不写则走 CSS 默认值（YAGNI，只给需要的场景配） */
+type PetPlacement = {
+  bottom?: string;
+  inset?: string;
+  width?: string;
+  shadowBottom?: string;
+  shadowWidth?: string;
+  shadowHeight?: string;
+  shadowOpacity?: string;
+};
 type Scene = {
   name: string;
   image: string;
   objectPosition: string;
   pet: string;
+  petPlacement?: PetPlacement;
   lines: Line[];
   followups: {q: string; a: Line}[];
   choices: Choice[];
@@ -108,8 +120,17 @@ export function App() {
       clearTalk();
       return;
     }
-    if (!linesDone) dispatch({type: 'NEXT_LINE'});
-  }, [phase, talk, linesDone, finishLine, clearTalk]);
+    // 带上点击时看到的行号：同一帧连点只有第一下生效，不会跳句
+    if (!linesDone) dispatch({type: 'NEXT_LINE', from: lineIndex});
+  }, [phase, talk, linesDone, lineIndex, finishLine, clearTalk]);
+
+  // 点画面任意空白处推进台词；按钮 / 链接 / 抽屉 / 选项区不响应
+  const onStagePointerDown = useCallback(
+    (e: ReactPointerEvent<HTMLDivElement>) => {
+      if (shouldAdvanceOnClick(e.target as Element)) next();
+    },
+    [next],
+  );
 
   const ask = (q: string, a: Line) => {
     dispatch({type: 'ASK', question: q});
@@ -174,6 +195,20 @@ export function App() {
   const currentLine = talk?.line;
   const kind = currentLine ? content.kinds[currentLine.kind as KindId] : undefined;
   const petPose = phase === 'stage' && currentLine?.pose && talk?.state === 'speaking' ? currentLine.pose : atChoices ? 'wander' : 'idle';
+  // 场景可选微调角色落地位置；未配置的字段交给 CSS 默认值
+  const petVars = useMemo(() => {
+    const p = scene.petPlacement;
+    if (!p) return undefined;
+    const vars: Record<string, string> = {};
+    if (p.bottom) vars['--pet-bottom'] = p.bottom;
+    if (p.inset) vars['--pet-inset'] = p.inset;
+    if (p.width) vars['--pet-width'] = p.width;
+    if (p.shadowBottom) vars['--pet-shadow-bottom'] = p.shadowBottom;
+    if (p.shadowWidth) vars['--pet-shadow-width'] = p.shadowWidth;
+    if (p.shadowHeight) vars['--pet-shadow-height'] = p.shadowHeight;
+    if (p.shadowOpacity) vars['--pet-shadow-opacity'] = p.shadowOpacity;
+    return vars as CSSProperties;
+  }, [scene.petPlacement]);
   const showStageUi = phase === 'stage';
   const detail = phase === 'stage' && currentLine?.detail;
   const transitionChoice = pending;
@@ -209,7 +244,7 @@ export function App() {
       </header>
 
       <main className="viewport">
-        <div className="stage" data-phase={phase}>
+        <div className="stage" data-phase={phase} onPointerDown={onStagePointerDown}>
           {/* L0 静景：与过场视频同一取景（cover + objectPosition） */}
           <img className="bg" src={`/bg/${scene.image}`} style={{objectPosition: scene.objectPosition}} alt={`${scene.name}（动漫化场景）`} />
           {/* L2 局部动景：光斑缓慢流动，不改变取景 */}
@@ -263,7 +298,11 @@ export function App() {
 
           {/* L3 刘看山：独立角色层，不烘焙进背景和视频 */}
           {phase === 'stage' || phase === 'leaving' || phase === 'ending' ? (
-            <div className={`pet side-${scene.pet} ${talk?.state === 'speaking' ? 'talking' : ''} ${phase === 'leaving' ? 'exit' : ''}`} key={`pet-${sceneId}`}>
+            <div
+              className={`pet side-${scene.pet} ${talk?.state === 'speaking' ? 'talking' : ''} ${phase === 'leaving' ? 'exit' : ''}`}
+              key={`pet-${sceneId}`}
+              style={petVars}
+            >
               <img src={PET_GIF[petPose] ?? PET_GIF.idle} alt="刘看山" draggable={false} />
             </div>
           ) : null}

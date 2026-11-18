@@ -165,6 +165,13 @@
       "image": "hs-monkey.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "monkey-1",
@@ -623,6 +630,11 @@
       "image": "qh-bank.jpg",
       "objectPosition": "50% 50%",
       "pet": "left",
+      "petPlacement": {
+        "bottom": "2%",
+        "inset": "6%",
+        "shadowOpacity": "0.6"
+      },
       "lines": [
         {
           "id": "qh-bank-1",
@@ -694,6 +706,13 @@
       "image": "qh-boat.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "qh-boat-1",
@@ -818,6 +837,13 @@
       "image": "qh-stage.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "qh-stage-1",

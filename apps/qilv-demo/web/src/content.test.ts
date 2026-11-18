@@ -5,6 +5,7 @@ type AnyLine = {id: string; kind: string; sources?: string[]};
 type AnyScene = {
   name: string;
   image: string;
+  petPlacement?: Record<string, unknown>;
   lines: AnyLine[];
   followups: {q: string; a: AnyLine}[];
   choices: {label: string; to: string; transition: string}[];
@@ -70,6 +71,19 @@ describe('content.json 结构不变式', () => {
         else queue.push(...scene.choices.map((c) => c.to));
       }
       expect(reachedTerminal, `章节 ${ch.id} 应能走到结尾场景`).toBe(true);
+    }
+  });
+
+  it('petPlacement 只使用已支持的字段，值为合法 CSS 长度/数值', () => {
+    const allowed = new Set(['bottom', 'inset', 'width', 'shadowBottom', 'shadowWidth', 'shadowHeight', 'shadowOpacity']);
+    // 拼错字段名会静默失效（CSS 变量没人读），所以这里必须卡死白名单
+    for (const [id, scene] of Object.entries(content.scenes)) {
+      if (!scene.petPlacement) continue;
+      for (const [key, value] of Object.entries(scene.petPlacement)) {
+        expect(allowed.has(key), `场景 ${id} 的 petPlacement.${key} 不是支持的字段`).toBe(true);
+        expect(typeof value, `场景 ${id} 的 petPlacement.${key} 应为字符串`).toBe('string');
+        expect(String(value), `场景 ${id} 的 petPlacement.${key}=${value}`).toMatch(/^-?\d+(\.\d+)?(%|px|cqw|cqh|em|rem|vw|vh)?$/);
+      }
     }
   });
 });

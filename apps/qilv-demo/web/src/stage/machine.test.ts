@@ -81,6 +81,49 @@ describe('NEXT_LINE', () => {
   });
 });
 
+describe('NEXT_LINE 的 from 守卫（防连点跳句）', () => {
+  // 同一次渲染里连点两下，两个 action 都带着同一个 from；
+  // 第二个应当被丢弃，否则一次点击会跳两句。
+  it('同一个 from 连续派发两次只推进一句', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    const s = run(base, {type: 'NEXT_LINE', from: 0}, {type: 'NEXT_LINE', from: 0});
+    expect(s.lineIndex).toBe(1);
+  });
+
+  it('快点 5 下（都来自同一帧）仍只推进一句', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    const clicks = Array.from({length: 5}, () => ({type: 'NEXT_LINE', from: 0}) as const);
+    const s = run(base, ...clicks);
+    expect(s.lineIndex).toBe(1);
+  });
+
+  it('from 与当前行号一致时正常逐句前进', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    const s = run(base, {type: 'NEXT_LINE', from: 0}, {type: 'NEXT_LINE', from: 1}, {type: 'NEXT_LINE', from: 2});
+    expect(s.lineIndex).toBe(3);
+  });
+
+  it('不带 from 时保持原行为（自动播放等调用方不受影响）', () => {
+    const base = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id});
+    const s = run(base, {type: 'NEXT_LINE'}, {type: 'NEXT_LINE'});
+    expect(s.lineIndex).toBe(2);
+  });
+
+  it('过期的 from（来自上一个场景的点击）被丢弃', () => {
+    const s = run(
+      createStageState(),
+      {type: 'START_CHAPTER', chapterId: CH0.id},
+      {type: 'NEXT_LINE', from: 0},
+      {type: 'GO', choice: firstChoice},
+      {type: 'TRANSITION'},
+      {type: 'ARRIVE', choice: firstChoice},
+      // 新场景 lineIndex 已重置为 0，迟到的 from:1 不应生效
+      {type: 'NEXT_LINE', from: 1},
+    );
+    expect(s.lineIndex).toBe(0);
+  });
+});
+
 describe('GO / ARRIVE 过场', () => {
   it('GO 进入 leaving 并记下待抵达选项', () => {
     const s = run(createStageState(), {type: 'START_CHAPTER', chapterId: CH0.id}, {type: 'GO', choice: firstChoice});

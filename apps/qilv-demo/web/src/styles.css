@@ -200,8 +200,8 @@ button {
 /* 刘看山 */
 .pet {
   position: absolute;
-  bottom: -1.2cqw;
-  width: 21cqw;
+  bottom: var(--pet-bottom, -1.2cqw);
+  width: var(--pet-width, 21cqw);
   aspect-ratio: 1;
   pointer-events: none;
   animation: pet-in 0.6s var(--ease-out) both;
@@ -212,17 +212,28 @@ button {
   height: 100%;
   object-fit: contain;
 }
+/* 脚下阴影：让角色落在地面上，而不是浮在画面前 */
+.pet::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: var(--pet-shadow-bottom, 6%);
+  width: var(--pet-shadow-width, 46%);
+  height: var(--pet-shadow-height, 7%);
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0) 70%);
+  opacity: var(--pet-shadow-opacity, 0.85);
+  pointer-events: none;
+}
 .pet.side-right {
-  right: 1.5cqw;
+  right: var(--pet-inset, 1.5cqw);
 }
 .pet.side-left {
-  left: 1.5cqw;
+  left: var(--pet-inset, 1.5cqw);
 }
 .pet.side-left img {
   transform: scaleX(-1);
-}
-.pet.talking img {
-  animation: talk-bob 0.9s ease-in-out infinite;
 }
 .pet.exit {
   animation: pet-out 0.36s ease-in both;
@@ -241,15 +252,6 @@ button {
   to {
     opacity: 0;
     translate: 0 25%;
-  }
-}
-@keyframes talk-bob {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -2.5%;
   }
 }
 
@@ -813,7 +815,6 @@ button {
 
 @media (prefers-reduced-motion: reduce) {
   .ambient,
-  .pet.talking img,
   .caret {
     animation: none;
   }
