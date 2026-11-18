@@ -44,6 +44,9 @@ const skipToChoices = async () => {
 await page.goto('http://127.0.0.1:5180/', {waitUntil: 'networkidle0'});
 await sleep(700);
 await shot('chapter-picker');
+// F3 起入口是旅行沙盘：先走进南京
+await page.evaluate(() => document.querySelector('[data-city="nanjing"]')?.click());
+await sleep(1400);
 await click('.chapter-card', '秦淮');
 await sleep(2500);
 await shot('gate-line1');
