@@ -157,6 +157,70 @@
       "date": "公布时间 2006（第一批）",
       "url": "https://www.ihchina.cn/project_details/15014/",
       "quote": "秦淮灯会 · 公布时间：2006(第一批)"
+    },
+    "westlake-duanqiao": {
+      "type": "official",
+      "title": "湖山佳处，跟着诗词游西湖",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2024-08-07",
+      "url": "https://westlake.hangzhou.gov.cn/art/2024/8/7/art_1639430_59048378.html",
+      "quote": "桥为单孔石拱桥，条石砌筑，拱跨6.1米，宽8.6米。始建于唐代之前（公元7世纪前），桥历经整修，拱顶石上有“段家桥”字样"
+    },
+    "westlake-duanqiao-name": {
+      "type": "official",
+      "title": "也说断桥残雪",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2022-02-08",
+      "url": "https://westlake.hangzhou.gov.cn/art/2022/2/8/art_1639430_59036319.html",
+      "quote": "明代田汝成在《西湖游览志》中说：断桥是因为由孤山延伸来的白堤逢这桥而断得名。元代，传说曾有一对段姓夫妇在桥边做生意……“断”和“段”同音，后来又被叫成“断桥”"
+    },
+    "wgly-duanqiao": {
+      "type": "official",
+      "title": "西湖十景之断桥残雪",
+      "publisher": "杭州市文化广电旅游局",
+      "date": "2022-04-12",
+      "url": "https://wgly.hangzhou.gov.cn/art/2022/4/12/art_1229505585_58940274.html",
+      "quote": "白堤现状全长987米，宽33米……夹道相间种植桃树和柳树"
+    },
+    "westlake-sudi": {
+      "type": "official",
+      "title": "[西湖十景]苏堤春晓",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2024-03-04",
+      "url": "https://westlake.hangzhou.gov.cn/art/2024/3/4/art_1643935_59046176.html",
+      "quote": "苏堤南起南屏山麓，北到栖霞岭下，全长近三公里，是北宋大诗人苏东坡任杭州知州时，疏浚西湖，利用挖出的葑泥构筑而成……南宋时，苏堤春晓被列为西湖十景之首"
+    },
+    "westlake-sudi-liuqiao": {
+      "type": "official",
+      "title": "桃红柳绿，一堤烟雨醉春风",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2026-04-07",
+      "url": "https://westlake.hangzhou.gov.cn/col/col1639430/art/2026/art_6e0e482f79544ed08cd0465e266aa832.html",
+      "quote": "行至映波、锁澜、望山、压堤、东浦、跨虹六桥，桥桥有花，步步成景"
+    },
+    "westlake-santan": {
+      "type": "official",
+      "title": "[西湖十景]三潭印月",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2020-06-19",
+      "url": "https://westlake.hangzhou.gov.cn/art/2020/6/19/art_1628787_34395413.html",
+      "quote": "岛南湖中建成有三座石塔，相传为苏东坡在杭疏浚西湖时所创设（现有石塔为明代重建）……塔腹中空，球面体上排列着五个等距离圆洞"
+    },
+    "westlake-leifeng": {
+      "type": "official",
+      "title": "[西湖十景]雷峰夕照",
+      "publisher": "杭州西湖风景名胜区管委会",
+      "date": "2024-03-04",
+      "url": "https://westlake.hangzhou.gov.cn/art/2024/3/4/art_1643935_59046174.html",
+      "quote": "塔基砖被迷信者盗窃，致使一九二四年九月二十五倾圮……新塔通高71米，五面八层……对古塔遗址实行玻璃天棚覆盖，创下了中国古塔遗址原地保护的全国第一"
+    },
+    "wgly-leifeng-dig": {
+      "type": "media",
+      "title": "来西湖，一定避不开！25年前，这里曾是轰动全国的考古现场",
+      "publisher": "杭州市文化广电旅游局（转载杭州发布）",
+      "date": "2026-02-26",
+      "url": "https://wgly.hangzhou.gov.cn/cn/xwdt/art/2026/art_b1c81251f15e45d991a37faa6f7ea5a9.html",
+      "quote": "1924年9月25日下午1时40分许，在西湖边矗立了947年的雷峰塔轰然倒塌……2002年，雷峰塔重建竣工并对外开放"
     }
   },
   "scenes": {
@@ -165,6 +229,13 @@
       "image": "hs-monkey.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "monkey-1",
@@ -623,6 +694,11 @@
       "image": "qh-bank.jpg",
       "objectPosition": "50% 50%",
       "pet": "left",
+      "petPlacement": {
+        "bottom": "2%",
+        "inset": "6%",
+        "shadowOpacity": "0.6"
+      },
       "lines": [
         {
           "id": "qh-bank-1",
@@ -694,6 +770,13 @@
       "image": "qh-boat.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "qh-boat-1",
@@ -818,6 +901,13 @@
       "image": "qh-stage.jpg",
       "objectPosition": "50% 55%",
       "pet": "right",
+      "petPlacement": {
+        "bottom": "6%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.45"
+      },
       "lines": [
         {
           "id": "qh-stage-1",
@@ -855,6 +945,269 @@
             "sources": [
               "njfzm-scenic"
             ]
+          }
+        }
+      ],
+      "choices": []
+    },
+    "hz-bridge": {
+      "chapter": "HZ-XH",
+      "name": "断桥",
+      "image": "hz-broken-bridge.jpg",
+      "objectPosition": "50% 45%",
+      "pet": "right",
+      "lines": [
+        {
+          "id": "hz-bridge-1",
+          "kind": "story",
+          "text": "到杭州了。我们从白堤东头这座桥开始走——它叫断桥。",
+          "pose": "greet"
+        },
+        {
+          "id": "hz-bridge-2",
+          "kind": "official",
+          "text": "景区官方介绍说，它是单孔石拱桥，条石砌筑，拱跨 6.1 米，宽 8.6 米。",
+          "sources": [
+            "westlake-duanqiao"
+          ],
+          "say": "景区官方介绍说，它是单孔石拱桥，条石砌筑，拱跨六点一米，宽八点六米。"
+        },
+        {
+          "id": "hz-bridge-3",
+          "kind": "official",
+          "text": "桥没断。名字的由来有两种记载：一说白堤从孤山延伸过来，到这里断了；一说元代有对段姓夫妇在桥边做生意，“段桥”同音传成了“断桥”。",
+          "sources": [
+            "westlake-duanqiao-name"
+          ]
+        },
+        {
+          "id": "hz-bridge-4",
+          "kind": "official",
+          "text": "官方还提到，今天在断桥的拱顶石上，仍能找到“段家桥”三个字。",
+          "sources": [
+            "westlake-duanqiao-name"
+          ]
+        },
+        {
+          "id": "hz-bridge-5",
+          "kind": "story",
+          "text": "白堤往西走到底，就能上苏堤。要不要走一趟？",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "那“断桥残雪”到底指什么？",
+          "a": {
+            "id": "hz-bridge-q1",
+            "kind": "official",
+            "text": "管委会的说法是：雪后初晴，向阳那半边桥面积雪先化，露出褐色桥面一痕，远看像白链到这儿断了。所以得从宝石山上往南看才看得出来。",
+            "sources": [
+              "westlake-duanqiao-name"
+            ]
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "沿白堤去苏堤",
+          "to": "hz-causeway",
+          "transition": "T-HZ-bridge-causeway"
+        },
+        {
+          "label": "先坐船去湖心小岛",
+          "to": "hz-ponds",
+          "transition": "T-HZ-bridge-ponds"
+        }
+      ]
+    },
+    "hz-causeway": {
+      "chapter": "HZ-XH",
+      "name": "苏堤",
+      "image": "hz-su-causeway.jpg",
+      "objectPosition": "50% 50%",
+      "pet": "left",
+      "petPlacement": {
+        "bottom": "3%",
+        "inset": "7%",
+        "shadowOpacity": "0.55"
+      },
+      "lines": [
+        {
+          "id": "hz-causeway-1",
+          "kind": "story",
+          "text": "这条长堤两边都是水，走在上面像走在湖中间。",
+          "pose": "greet"
+        },
+        {
+          "id": "hz-causeway-2",
+          "kind": "official",
+          "text": "官方介绍：苏堤南起南屏山麓，北到栖霞岭下，全长近三公里，是苏东坡任杭州知州疏浚西湖时，用挖出的葑泥堆筑的。",
+          "sources": [
+            "westlake-sudi"
+          ]
+        },
+        {
+          "id": "hz-causeway-3",
+          "kind": "official",
+          "text": "所以它本来是治水工程。后人为纪念苏东坡治理西湖的功绩，才把它叫苏堤。",
+          "sources": [
+            "westlake-sudi"
+          ]
+        },
+        {
+          "id": "hz-causeway-4",
+          "kind": "official",
+          "text": "堤上有六座桥：映波、锁澜、望山、压堤、东浦、跨虹。南宋时“苏堤春晓”被列为西湖十景之首。",
+          "sources": [
+            "westlake-sudi-liuqiao",
+            "westlake-sudi"
+          ]
+        },
+        {
+          "id": "hz-causeway-5",
+          "kind": "story",
+          "text": "从压堤桥那边望出去，湖心有个小岛。去看看？",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "白堤也是白居易修的吗？",
+          "a": {
+            "id": "hz-causeway-q1",
+            "kind": "unknown",
+            "text": "这个得说清楚：官方资料写的是白堤旧名白沙堤，清代起为纪念做过杭州刺史的白居易才改叫白堤——不是说堤由他所筑。我手里的材料没写它最初谁修的，查到可靠说法再告诉你。",
+            "sources": [
+              "wgly-duanqiao"
+            ]
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "上船去三潭印月",
+          "to": "hz-ponds",
+          "transition": "T-HZ-causeway-ponds"
+        }
+      ]
+    },
+    "hz-ponds": {
+      "chapter": "HZ-XH",
+      "name": "三潭印月",
+      "image": "hz-three-ponds.jpg",
+      "objectPosition": "50% 55%",
+      "pet": "right",
+      "petPlacement": {
+        "bottom": "5%",
+        "inset": "6%",
+        "width": "19cqw",
+        "shadowWidth": "40%",
+        "shadowOpacity": "0.5"
+      },
+      "lines": [
+        {
+          "id": "hz-ponds-1",
+          "kind": "story",
+          "text": "到了。这岛叫小瀛洲，岛里还有湖。",
+          "pose": "greet"
+        },
+        {
+          "id": "hz-ponds-2",
+          "kind": "official",
+          "text": "岛南的湖面上立着三座石塔。官方介绍说，相传是苏东坡疏浚西湖时所创设，现在这三座是明代重建的。",
+          "sources": [
+            "westlake-santan"
+          ]
+        },
+        {
+          "id": "hz-ponds-3",
+          "kind": "official",
+          "text": "塔腹是空的，球面上均匀排着五个圆洞。月明之夜在洞口糊上薄纸、塔中点灯，洞形印到湖面上，就有了很多个“月亮”。",
+          "sources": [
+            "westlake-santan"
+          ]
+        },
+        {
+          "id": "hz-ponds-4",
+          "kind": "story",
+          "text": "天色要晚了。南岸那座塔，趁夕照去看最好。",
+          "pose": "wander"
+        }
+      ],
+      "followups": [
+        {
+          "q": "苏东坡当年立塔是为了好看吗？",
+          "a": {
+            "id": "hz-ponds-q1",
+            "kind": "unknown",
+            "text": "景区介绍只说“相传为苏东坡疏浚西湖时创设”，没写当时的用途。我看到过“立塔为界、禁止种植”的说法，但没在官方口径里找到，就先不当成事实讲给你。"
+          }
+        }
+      ],
+      "choices": [
+        {
+          "label": "去南岸看雷峰塔",
+          "to": "hz-leifeng",
+          "transition": "T-HZ-ponds-leifeng"
+        }
+      ]
+    },
+    "hz-leifeng": {
+      "chapter": "HZ-XH",
+      "name": "雷峰塔",
+      "image": "hz-leifeng.jpg",
+      "objectPosition": "50% 42%",
+      "pet": "left",
+      "lines": [
+        {
+          "id": "hz-leifeng-1",
+          "kind": "story",
+          "text": "夕阳正好。这座塔，很多人是先从《白蛇传》里认识的。",
+          "pose": "greet"
+        },
+        {
+          "id": "hz-leifeng-2",
+          "kind": "official",
+          "text": "但它是真塌过的。1924 年 9 月 25 日，塔基砖被人盗挖，塔身倾圮。",
+          "sources": [
+            "westlake-leifeng"
+          ],
+          "say": "但它是真塌过的。一九二四年九月二十五日，塔基砖被人盗挖，塔身倾圮。"
+        },
+        {
+          "id": "hz-leifeng-3",
+          "kind": "media",
+          "text": "报道里写，它在西湖边立了 947 年。倒下去以后，这里荒了将近一个世纪。",
+          "sources": [
+            "wgly-leifeng-dig"
+          ],
+          "say": "报道里写，它在西湖边立了九百四十七年。倒下去以后，这里荒了将近一个世纪。"
+        },
+        {
+          "id": "hz-leifeng-4",
+          "kind": "official",
+          "text": "现在这座是 2000 年底奠基重建的新塔，通高 71 米，五面八层。古塔遗址用玻璃天棚罩着保护，这是中国古塔遗址原地保护的头一回。",
+          "sources": [
+            "westlake-leifeng"
+          ],
+          "say": "现在这座是两千年底奠基重建的新塔，通高七十一米，五面八层。古塔遗址用玻璃天棚罩着保护，这是中国古塔遗址原地保护的头一回。"
+        },
+        {
+          "id": "hz-leifeng-5",
+          "kind": "story",
+          "text": "所以你登的是新塔，脚底下护着的是旧塔。西湖这一天，就走到这儿。",
+          "pose": "idle"
+        }
+      ],
+      "followups": [
+        {
+          "q": "这塔最早是哪年建的？",
+          "a": {
+            "id": "hz-leifeng-q1",
+            "kind": "unknown",
+            "text": "我查到的几家官方口径不一致：有写 972 年、有写 975 年、也有写北宋太平兴国二年即 977 年。差了几年，我没法替它们定论，就先如实告诉你有分歧。",
+            "say": "我查到的几家官方口径不一致：有写九百七十二年、有写九百七十五年、也有写北宋太平兴国二年即九百七十七年。差了几年，我没法替它们定论，就先如实告诉你有分歧。"
           }
         }
       ],
@@ -919,6 +1272,32 @@
           {
             "title": "李香君故居实地游记",
             "url": "https://zhuanlan.zhihu.com/p/624595992"
+          }
+        ]
+      }
+    },
+    {
+      "id": "HZ-XH",
+      "city": "杭州",
+      "title": "西湖",
+      "question": "一个湖，为什么能被写一千年？",
+      "kicker": "看山奇旅 · 杭州篇 · 第一章",
+      "start": "hz-bridge",
+      "postcard": {
+        "image": "hz-leifeng.jpg",
+        "msg": "堤是治水留下的，塔是塌过又立起来的。西湖好看，是因为有人一直在修它。"
+      },
+      "zhihu": {
+        "status": "pending",
+        "note": "本章事实性台词全部取自杭州西湖风景名胜区管委会与杭州市文化广电旅游局的公开介绍，已逐条核对并附在来源里。正式版会在这里调用知乎搜索，展示带作者、时间和赞同数的真实回答；本 demo 尚未接入实时检索。",
+        "links": [
+          {
+            "title": "杭州西湖风景名胜区管委会 · 西湖十景",
+            "url": "https://westlake.hangzhou.gov.cn/art/2024/3/4/art_1643935_59046176.html"
+          },
+          {
+            "title": "杭州市文化广电旅游局 · 断桥残雪",
+            "url": "https://wgly.hangzhou.gov.cn/art/2022/4/12/art_1229505585_58940274.html"
           }
         ]
       }

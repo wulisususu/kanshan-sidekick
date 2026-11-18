@@ -36,6 +36,11 @@ import { createLiveBriefService, dailyBriefRoutes } from './features/daily-brief
 import { buildQuestionPack, highVoteRoutes, highVoteMigrations, PackStore } from './features/high-vote-game/index.js';
 import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.js';
 import { decisionRoutes } from './features/decision/index.js';
+import { qilvRoutes } from './features/qilv/routes.js';
+import { createQilvNarrationEngine } from './features/qilv/narration.js';
+import { createQilvCatalog, type QilvCatalogData } from './features/qilv/catalog.js';
+import { QILV_CATALOG_DATA } from './features/qilv/catalog.generated.js';
+import { qilvMigrations, releaseStaleGeneratingEvents } from './features/qilv/journey-store.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
@@ -64,6 +69,8 @@ export interface BuildOptions {
   logStream?: NodeJS.WritableStream;
   /** 知乎 OAuth / 用户数据接口的 fetch（测试替身）。 */
   zhihuAccountFetch?: FetchLike;
+  /** 奇旅城市目录（测试注入虚拟城市用）；默认取 contracts/qilv/catalog.json 生成的注册表。 */
+  qilvCatalog?: QilvCatalogData;
 }
 
 /** live 模式且配置了 Access Secret 时接入真实知乎；mock 模式绝不构造真实适配器（避免演示数据混入真实调用）。 */
@@ -85,7 +92,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   mock.profile(config.mockScenario); // 启动时校验默认场景名
 
   const db = openDatabase(config.databasePath);
-  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...(opts.migrations ?? [])]);
+  runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...qilvMigrations, ...(opts.migrations ?? [])]);
 
   const app = Fastify({
     logger: {
@@ -108,6 +115,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   const model = opts.model ?? defaultModel(config);
   const quota = new QuotaManager(db, clock, config.quota);
   // 真实随手问引擎依赖知乎（直答 + 来源搜索）；DeepSeek 只是降级路径，未配置时没有降级。
+  const qilvCatalog = createQilvCatalog(opts.qilvCatalog ?? QILV_CATALOG_DATA);
   const liveEngines: LiveEngines = {
     ask:
       opts.liveEngines?.ask ??
@@ -124,6 +132,12 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
             log: app.log.child({ module: 'decision' }),
             verifyTimeoutMs: config.decision.verifyTimeoutMs,
           })
+        : undefined),
+    // 奇旅讲解引擎（B2）：知乎检索 + 模型改写，缺一即关闭（features.qilv 随之 false）。
+    qilvNarration:
+      opts.liveEngines?.qilvNarration ??
+      (zhihuConfigured(zhihu) && modelConfigured(model)
+        ? createQilvNarrationEngine({ search: new CachedZhihuSearch({ zhihu, quota, clock }), model, quota, clock, catalog: qilvCatalog })
         : undefined),
   };
   const tasks = new TaskRuntime({
@@ -163,8 +177,16 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     liveEngines,
     features: (mode) =>
       mode === 'mock'
-        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true }
-        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
+        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true, qilv: true }
+        : {
+            dailyBrief: true,
+            highVote: true,
+            quickAsk: Boolean(liveEngines.ask),
+            decision: Boolean(liveEngines.decision),
+            oauth: oauthReady(config),
+            // 奇旅（V1.3）：讲解与事件都要知乎检索 + 模型，两者可用才开放
+            qilv: Boolean(liveEngines.qilvNarration),
+          },
   };
   for (const [k, v] of Object.entries(services)) app.decorate(k, v);
   app.decorateRequest('appSession', null);
@@ -234,6 +256,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       await api.register(highVoteRoutes);
       await api.register(quickAskRoutes);
       await api.register(decisionRoutes);
+      await api.register(qilvRoutes, { catalog: qilvCatalog });
       await api.register(zhihuAccountRoutes, { service: zhihuAccount });
     },
     { prefix: '/api/v1' },
@@ -241,6 +264,9 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
 
   const recovered = tasks.recoverInterrupted();
   if (recovered) app.log.warn({ recovered }, 'marked interrupted tasks as failed');
+  // 中断任务对应的奇旅事件不可能再生成：释放 generating 占用的路段主题（否则重启后一直 409）。
+  const releasedQilvEvents = releaseStaleGeneratingEvents(db);
+  if (releasedQilvEvents) app.log.warn({ released: releasedQilvEvents }, 'released interrupted qilv events');
 
   const maintenance = setInterval(() => {
     try {

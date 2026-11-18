@@ -1,0 +1,10 @@
+{
+  "_note": "旅行画卷的美术图层。城市热点、坐标、地标与路线已迁到统一城市目录 contracts/qilv/catalog.json（运行 node scripts/qilv/sync-catalog.mjs 生成 src/catalog/catalog.generated.ts），这里只保留底图与视差层。",
+  "world": {
+    "base": "/sandbox/world.jpg",
+    "layers": {
+      "far": "/sandbox/world-far.png",
+      "near": "/sandbox/world-near.png"
+    }
+  }
+}

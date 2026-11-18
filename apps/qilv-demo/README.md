@@ -39,6 +39,30 @@ Remotion 在 Windows 上用本机 Chrome 渲染（它自带的 Chrome Headless S
 
 操作：空格 / → 下一句（说话中则跳过这句）；右上角开关自动播放、配音，打开「来源」抽屉；过场可跳过。
 
+## 连接后端（联调）
+
+前端只通过 `/api/v1` 访问后端，会话由后端签发（`POST /api/v1/sessions`），前端不内置 token，也不打包任何密钥。
+
+| 模式 | 后端 | 前端 | 界面标识 |
+|---|---|---|---|
+| Mock 后端 | `cd backend && npm run dev`（默认 `KANSHAN_MODE=mock`，127.0.0.1:8787） | `npm run dev`，Vite 把 `/api/v1` 代理到 8787 | 「Mock 后端（［示意］数据）」 |
+| 受控 Live 测试 | 后端 `.env` 配 `KANSHAN_MODE=live` 与知乎 / DeepSeek 密钥（只放后端），或接本机替身 `backend/scripts/fake-upstream.mjs` | 同上；后端不在 8787 时设 `QILV_PROXY_TARGET=http://127.0.0.1:<端口>` | 「实时服务（知乎检索）」 |
+| 正式部署 | nginx 同源转发 `/api/`（见 `deploy/china/`） | `npm run build`，`dist/` 与 API 同源；分域部署时构建前设 `VITE_QILV_API_BASE=<后端公开地址>` | 同 live |
+| 后端不可达 | — | 旅程自动走离线示意脚本 | 「离线演示脚本（来源已人工核对，非实时检索）」 |
+
+后端返回的业务错误（额度、功能关闭、模型不可用等）会如实显示，不会自动切成离线；只在用户点「用离线演示继续」时才进入离线演示。
+
+测试：
+
+```bash
+npm test                    # 单元 / 组件测试（jsdom）
+npm run typecheck           # 含 src/integration 的 node 类型检查
+npm run test:integration    # 跨真实 HTTP：启动真实 Fastify 子进程（需先在 backend/ npm ci）
+# 浏览器 E2E（_e2e/）：journey-live.mjs 需后端 mock + npm run dev；journey.mjs 在后端停止时验证离线降级
+```
+
+整套验收（单测、联调、全部浏览器 E2E）也可以在 Docker 里隔离运行，见 `deploy/qilv-it/`。城市扩展流程见 `docs/qilv/ADD_CITY.md`。
+
 ## 结构
 
 | 路径 | 作用 |

@@ -128,6 +128,64 @@ button {
   box-shadow: 0 30px 80px rgba(0, 0, 0, 0.55);
   container-type: inline-size;
 }
+.stage[data-hidden='true'] {
+  display: none;
+}
+
+/* F4-3：背景图缺失时的占位层。不白屏、说明是哪一站、标明素材未交付。 */
+.bg-placeholder {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  background: linear-gradient(
+    180deg,
+    hsl(calc(var(--bg-seed, 200) * 1deg) 32% 22%) 0%,
+    hsl(calc(var(--bg-seed, 200) * 1deg + 18deg) 26% 34%) 46%,
+    hsl(calc(var(--bg-seed, 200) * 1deg + 36deg) 22% 46%) 100%
+  );
+}
+.bg-ph-sky {
+  position: absolute;
+  inset: 0 0 42% 0;
+  background:
+    radial-gradient(40% 60% at 22% 26%, rgba(255, 236, 206, 0.2), transparent 70%),
+    radial-gradient(32% 46% at 74% 18%, rgba(214, 232, 248, 0.14), transparent 72%);
+  filter: blur(2px);
+}
+.bg-ph-ground {
+  position: absolute;
+  inset: auto 0 0 0;
+  height: 46%;
+  background:
+    radial-gradient(70% 110% at 16% 100%, rgba(22, 28, 24, 0.6), transparent 72%),
+    radial-gradient(64% 104% at 84% 100%, rgba(18, 24, 22, 0.55), transparent 74%),
+    linear-gradient(180deg, transparent, rgba(12, 16, 14, 0.62));
+}
+.bg-ph-label {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  translate: -50% -50%;
+  display: grid;
+  justify-items: center;
+  gap: 0.5em;
+  padding: 1.4cqw 2.2cqw;
+  border-radius: 0.9cqw;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.92);
+  background: rgba(0, 0, 0, 0.34);
+  border: 1px dashed rgba(255, 255, 255, 0.34);
+  backdrop-filter: blur(3px);
+}
+.bg-ph-label strong {
+  font-size: 2.4cqw;
+  letter-spacing: 0.1em;
+}
+.bg-ph-label span {
+  font-size: 1.2cqw;
+  color: rgba(255, 255, 255, 0.72);
+}
+
 .bg,
 .transition-video {
   position: absolute;
@@ -200,8 +258,8 @@ button {
 /* 刘看山 */
 .pet {
   position: absolute;
-  bottom: -1.2cqw;
-  width: 21cqw;
+  bottom: var(--pet-bottom, -1.2cqw);
+  width: var(--pet-width, 21cqw);
   aspect-ratio: 1;
   pointer-events: none;
   animation: pet-in 0.6s var(--ease-out) both;
@@ -212,17 +270,28 @@ button {
   height: 100%;
   object-fit: contain;
 }
+/* 脚下阴影：让角色落在地面上，而不是浮在画面前 */
+.pet::after {
+  content: '';
+  position: absolute;
+  left: 50%;
+  bottom: var(--pet-shadow-bottom, 6%);
+  width: var(--pet-shadow-width, 46%);
+  height: var(--pet-shadow-height, 7%);
+  translate: -50% 0;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(0, 0, 0, 0.42), rgba(0, 0, 0, 0) 70%);
+  opacity: var(--pet-shadow-opacity, 0.85);
+  pointer-events: none;
+}
 .pet.side-right {
-  right: 1.5cqw;
+  right: var(--pet-inset, 1.5cqw);
 }
 .pet.side-left {
-  left: 1.5cqw;
+  left: var(--pet-inset, 1.5cqw);
 }
 .pet.side-left img {
   transform: scaleX(-1);
-}
-.pet.talking img {
-  animation: talk-bob 0.9s ease-in-out infinite;
 }
 .pet.exit {
   animation: pet-out 0.36s ease-in both;
@@ -241,15 +310,6 @@ button {
   to {
     opacity: 0;
     translate: 0 25%;
-  }
-}
-@keyframes talk-bob {
-  0%,
-  100% {
-    translate: 0 0;
-  }
-  50% {
-    translate: 0 -2.5%;
   }
 }
 
@@ -618,6 +678,30 @@ button {
   object-fit: cover;
   border-radius: 6px;
 }
+/* 明信片配图缺失：填满同样的位置，不让右侧文字失衡 */
+.postcard-img-placeholder {
+  width: 100%;
+  height: 100%;
+  min-height: 22cqw;
+  border-radius: 6px;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  gap: 0.5em;
+  text-align: center;
+  padding: 1cqw;
+  background: linear-gradient(160deg, #3a4a5c 0%, #55687a 52%, #7d8b7a 100%);
+  border: 1px dashed rgba(255, 255, 255, 0.34);
+}
+.postcard-img-placeholder strong {
+  font-size: 2cqw;
+  color: rgba(255, 255, 255, 0.94);
+  letter-spacing: 0.08em;
+}
+.postcard-img-placeholder span {
+  font-size: 1.05cqw;
+  color: rgba(255, 255, 255, 0.7);
+}
 .postcard-body {
   padding: 1cqw 1cqw 1cqw 0;
   display: flex;
@@ -811,9 +895,17 @@ button {
   }
 }
 
+/* D7：舞台上的中性占位角色（沙盘样式见 sandbox.css，二者共用 PetPlaceholder 组件） */
+.pet .pet-placeholder {
+  position: absolute;
+  inset: 0;
+}
+.pet .pet-placeholder .pet-ph-label {
+  font-size: 1.1cqw;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .ambient,
-  .pet.talking img,
   .caret {
     animation: none;
   }
@@ -871,4 +963,38 @@ button {
 .chapter-q {
   font-size: max(12px, 0.95cqw);
   opacity: 0.9;
+}
+
+/* I3-2 来源抽屉里的知乎实时讲解（文字，无配音） */
+.live-narration {
+  margin: 12px 0;
+  padding: 12px;
+  border-radius: 10px;
+  background: rgba(23, 114, 246, 0.06);
+}
+.live-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.live-note {
+  font-size: 12px;
+  opacity: 0.75;
+  margin: 6px 0;
+}
+.live-lines {
+  margin: 8px 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+}
+.live-lines li {
+  line-height: 1.5;
+}
+.live-lines .kind {
+  margin-right: 6px;
+}
+.live-lines .src-chip {
+  margin-left: 6px;
 }

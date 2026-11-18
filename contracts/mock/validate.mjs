@@ -11,7 +11,7 @@ const requiredScenarios = [
   'brief-live', 'brief-stale', 'brief-empty', 'game-valid', 'game-empty',
   'ask-stream-success', 'ask-only-answer', 'ask-only-sources', 'ask-quota-fallback',
   'decision-evidence-first', 'decision-analysis-fail', 'task-reconnecting',
-  'task-result-unknown',
+  'task-result-unknown', 'qilv-narrate-success', 'qilv-event-success',
 ];
 for (const name of requiredScenarios) assert.ok(name in scenarios.scenarios, `missing scenario: ${name}`);
 
@@ -48,11 +48,13 @@ assert.ok(unavailable.meta.requestId && unavailable.meta.servedAt);
 const knownEvents = new Set([
   'task.status', 'decision.plan', 'search.progress', 'decision.evidence', 'analysis.stage',
   'decision.report', 'ask.answer.delta', 'ask.sources', 'ask.meta', 'task.done', 'task.error',
+  'qilv.line', 'qilv.sources', 'qilv.event',
 ]);
 for (const path of [
   'streams/ask-success.json', 'streams/ask-only-answer.json', 'streams/ask-only-sources.json',
   'streams/ask-quota-fallback.json', 'streams/decision-evidence-first.json',
   'streams/decision-analysis-fail.json', 'streams/decision-deepen.json', 'streams/decision-deepen-fail.json',
+  'streams/qilv-narrate-success.json', 'streams/qilv-event-success.json',
 ]) {
   const events = await readJson(path);
   assert.ok(Array.isArray(events), `${path} must be an event array`);
@@ -63,6 +65,23 @@ for (const path of [
     assert.ok(event.data && typeof event.data === 'object', `${path}: event data must be an object`);
   }
 }
+// 奇旅逐句溯源：sourceIds 引用的是本任务来源卡的 url；fact/story 必须有来源，link/staged 不带来源。
+const checkQilvItems = (path, items, sources) => {
+  const urls = new Set(sources.map((s) => s.url));
+  for (const item of items) {
+    for (const id of item.sourceIds) assert.ok(urls.has(id), `${path}: sourceId ${id} is not a source card url`);
+    if (item.kind === 'fact' || item.kind === 'story') assert.ok(item.sourceIds.length > 0, `${path}: ${item.kind} line without source`);
+    if (item.kind === 'link' || item.kind === 'staged') assert.equal(item.sourceIds.length, 0, `${path}: ${item.kind} line must not cite sources`);
+  }
+};
+{
+  const events = await readJson('streams/qilv-narrate-success.json');
+  const lines = events.filter((e) => e.type === 'qilv.line').map((e) => e.data);
+  const sources = events.filter((e) => e.type === 'qilv.sources').flatMap((e) => e.data.sources);
+  checkQilvItems('qilv-narrate-success', lines, sources);
+  const occurred = (await readJson('streams/qilv-event-success.json')).filter((e) => e.type === 'qilv.event');
+  for (const e of occurred) checkQilvItems('qilv-event-success', e.data.narrative, e.data.sources);
+}
 const reconnect = await readJson('streams/transport.json');
 assert.ok(Number.isInteger(reconnect.disconnectAfterEvents) && reconnect.disconnectAfterEvents > 0);
 
@@ -72,6 +91,8 @@ for (const route of [
   '/api/v1/game/high-vote/pack', '/api/v1/ask', '/api/v1/decision/plan',
   '/api/v1/decision:', '/api/v1/decision/{taskId}/deepen',
   '/api/v1/tasks/{taskId}', '/api/v1/tasks/{taskId}/events', '/api/v1/tasks/{taskId}/cancel',
+  '/api/v1/qilv/narrate', '/api/v1/qilv/journey/plan', '/api/v1/qilv/journey/event',
+  '/api/v1/qilv/journey/reply', '/api/v1/qilv/journey/arrive',
 ]) assert.ok(openapi.includes(route), `OpenAPI route missing: ${route}`);
 
 console.log('Shared Mock contract checks passed.');

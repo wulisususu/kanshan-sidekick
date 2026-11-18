@@ -76,7 +76,7 @@ export class TaskRuntime {
 
   create<I>(o: CreateTaskOptions<I>): TaskSnapshot {
     const now = this.clock.now();
-    const taskId = newId(o.kind === 'ask' ? 'tsk_ask' : 'tsk_dec');
+    const taskId = newId(o.kind === 'ask' ? 'tsk_ask' : o.kind === 'qilv' ? 'tsk_qilv' : 'tsk_dec');
     const snapshot = initialSnapshot(taskId, o.kind, iso(now));
     this.db
       .prepare(

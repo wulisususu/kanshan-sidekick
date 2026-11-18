@@ -32,6 +32,8 @@ tags:
     description: 帮我拿主意
   - name: Tasks
     description: 随手问与决策台共用的任务、SSE 和取消接口
+  - name: Qilv
+    description: 看山奇旅（V1.3）——景点讲解、旅程规划、路上事件与回应；讲解/事件走 qilv 任务与既有任务 SSE
   - name: Zhihu Account
     description: 知乎账号绑定（OAuth，服务端保存 token）与收藏夹
 security:
@@ -822,6 +824,245 @@ paths:
           $ref: '#/components/responses/RateLimited'
         '503':
           $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/qilv/narrate:
+    post:
+      tags: [Qilv]
+      operationId: createQilvNarrationTask
+      summary: 创建景点讲解任务（知乎检索 → 润色为刘看山台词，逐句附来源）
+      description: |-
+        每句台词必须能回指到真实知乎来源（sourceIds 指向本任务 sources 里的来源卡）；
+        检索不到时如实说明，不编造网友、引文或赞同数。事件流：task.status / search.progress /
+        qilv.line（逐句）/ qilv.sources / task.done。快照归并进 qilvNarration.lines 与 sources。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QilvNarrateRequest'
+      responses:
+        '202':
+          description: 讲解任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QilvTaskCreated'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/qilv/journey/plan:
+    post:
+      tags: [Qilv]
+      operationId: createQilvJourneyPlan
+      summary: 旅程规划（估算距离/天数/途经点与展示路线，非实时导航）
+      description: |-
+        创建一条归属当前会话的旅程（journeyId）。交通方式为自由文本（≤20 字原文保留，服务端语义归类）；
+        距离/天数是估算值，routeForDisplay 仅用于前端画线。模型不可用时按城市坐标规则降级，仍返回完整数据。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QilvJourneyPlanRequest'
+      responses:
+        '200':
+          description: 规划结果（同步）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QilvJourneyPlanData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '404':
+          description: 未知城市（QILV_UNKNOWN_CITY）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/qilv/journey/event:
+    post:
+      tags: [Qilv]
+      operationId: createQilvJourneyEventTask
+      summary: 生成一段路上事件（知乎真实经历 → 刘看山叙事 + 2–3 个选项）
+      description: |-
+        每个事件来自一次知乎检索（交通方式 + 途经地 + 主题），叙事必须可溯源；
+        excludeEventIds 用于同路段去重。授权演示缓存命中时如实标 dataMode=cache，不冒充实时。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QilvJourneyEventRequest'
+      responses:
+        '202':
+          description: 事件任务已创建
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QilvTaskCreated'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '404':
+          description: 旅程不存在或不属于当前会话（QILV_JOURNEY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: 旅程已快进到达，不能再创建事件（QILV_JOURNEY_ARRIVED）；或该路段已存在同主题未完成事件
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/qilv/journey/reply:
+    post:
+      tags: [Qilv]
+      operationId: replyQilvJourneyEvent
+      summary: 回应一个路上事件（选项或自由文本，只允许一次有效回应）
+      description: |-
+        事件被回应后进入 answered，重复提交返回 409 QILV_EVENT_ANSWERED；回应由刘看山口吻生成。
+        V1.3.1：建议携带 Idempotency-Key。响应丢失后用同一个 key 重试，返回第一次的回应（响应头 Idempotent-Replayed: true），
+        而不是 409；不同 key 或不带 key 的重复回应仍是 409。幂等记录按会话归属隔离。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QilvJourneyReplyRequest'
+      responses:
+        '200':
+          description: 刘看山的回应
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QilvReplyData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
+        '404':
+          description: 旅程或事件不存在/不属于当前会话（QILV_JOURNEY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '409':
+          description: 事件已被回应过（QILV_EVENT_ANSWERED）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
+  /api/v1/qilv/journey/arrive:
+    post:
+      tags: [Qilv]
+      operationId: arriveQilvJourney
+      summary: 快进到达（剩余事件跳过，旅程收尾）
+      description: |-
+        未回应的事件批量置为 skipped、旅程标记 arrived；重复调用幂等。
+        V1.3.1：重复或并发调用返回同一份结果（arrivedAt 为首次到达时间，answeredCount / skippedCount 为旅程的累计数）。
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/QilvJourneyArriveRequest'
+      responses:
+        '200':
+          description: 到达结果
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/QilvJourneyArriveData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '404':
+          description: 旅程不存在或不属于当前会话（QILV_JOURNEY_NOT_FOUND）
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiErrorResponse'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '500':
+          $ref: '#/components/responses/InternalError'
 components:
   securitySchemes:
     bearerAuth:
@@ -941,6 +1182,10 @@ components:
         - ZHIHU_NOT_BOUND
         - ZHIHU_AUTH_EXPIRED
         - ACCESS_CODE_REQUIRED
+        - QILV_UNKNOWN_CITY
+        - QILV_JOURNEY_NOT_FOUND
+        - QILV_EVENT_ANSWERED
+        - QILV_JOURNEY_ARRIVED
     ApiError:
       type: object
       required: [code, message, retryable]
@@ -996,7 +1241,7 @@ components:
             每个体验码单独计算设备级每日额度，更换 deviceId 不会得到新额度。服务端只保存体验码的摘要。
     FeatureFlags:
       type: object
-      required: [dailyBrief, highVote, quickAsk, decision, oauth]
+      required: [dailyBrief, highVote, quickAsk, decision, oauth, qilv]
       properties:
         dailyBrief:
           type: boolean
@@ -1007,6 +1252,8 @@ components:
         decision:
           type: boolean
         oauth:
+          type: boolean
+        qilv:
           type: boolean
     SessionData:
       type: object
@@ -1198,7 +1445,7 @@ components:
       enum: [submitting, running, succeeded, failed, cancelled]
     TaskKind:
       type: string
-      enum: [ask, decision]
+      enum: [ask, decision, qilv]
     AskTaskCreated:
       type: object
       required: [taskId, conversationId, status, createdAt]
@@ -1542,6 +1789,16 @@ components:
           description: >-
             V1.1，只有决策任务有：每个检索角度都搜索成功（空结果也算）时为 true，有角度失败或检索中途停止为 false。
             缺失表示未知（旧服务或非决策任务），不能当作 true。深入分析能否复用仍以服务端 409 为准。
+        qilvNarration:
+          oneOf:
+            - $ref: '#/components/schemas/QilvNarrationState'
+            - type: 'null'
+          description: 奇旅 V1.3：景点讲解任务归并出的逐句台词（每句可溯源）；非讲解任务为 null。
+        qilvEvent:
+          oneOf:
+            - $ref: '#/components/schemas/QilvEventData'
+            - type: 'null'
+          description: 奇旅 V1.3：路上事件任务生成的事件（叙事 + 选项 + 来源）；非事件任务为 null。
         taskId:
           type: string
         kind:
@@ -1603,6 +1860,9 @@ components:
         - ask.answer.delta
         - ask.sources
         - ask.meta
+        - qilv.line
+        - qilv.sources
+        - qilv.event
         - task.done
         - task.error
     TaskStatusEvent:
@@ -1675,6 +1935,73 @@ components:
           $ref: '#/components/schemas/AnswerProvider'
         answerStatus:
           $ref: '#/components/schemas/AnswerStatus'
+    QilvLineEvent:
+      type: object
+      description: 奇旅 V1.3：讲解的一句台词。sourceIds 必须能在本任务的来源卡里找到（引擎层校验真实性）。
+      required: [index, text, kind, sourceIds]
+      additionalProperties: false
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+        kind:
+          $ref: '#/components/schemas/QilvLineKind'
+        sourceIds:
+          type: array
+          items:
+            type: string
+          maxItems: 4
+    QilvSourcesEvent:
+      type: object
+      description: 奇旅 V1.3：讲解/事件引用的知乎来源卡（完整列表，覆盖式推送）。
+      required: [sources]
+      additionalProperties: false
+      properties:
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceCard'
+    QilvEventOccurredEvent:
+      type: object
+      description: 奇旅 V1.3：一段路上事件生成完成（叙事 + 选项 + 来源）。
+      required: [eventId, theme, narrative, options, sources]
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+        theme:
+          $ref: '#/components/schemas/QilvEventTheme'
+        narrative:
+          type: array
+          items:
+            $ref: '#/components/schemas/QilvNarrativeItem'
+          minItems: 1
+          maxItems: 3
+        options:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            type: object
+            required: [optionId, label]
+            additionalProperties: false
+            properties:
+              optionId:
+                type: string
+                minLength: 1
+                maxLength: 40
+              label:
+                type: string
+                minLength: 1
+                maxLength: 40
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceCard'
     TaskDoneEvent:
       type: object
       required: [status, finishedAt]
@@ -1784,6 +2111,299 @@ components:
               const: task.error
             data:
               $ref: '#/components/schemas/TaskErrorEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: qilv.line
+            data:
+              $ref: '#/components/schemas/QilvLineEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: qilv.sources
+            data:
+              $ref: '#/components/schemas/QilvSourcesEvent'
+        - required: [type, data]
+          properties:
+            type:
+              const: qilv.event
+            data:
+              $ref: '#/components/schemas/QilvEventOccurredEvent'
+    QilvLineKind:
+      type: string
+      description: 事实（官方口径，必须有来源）/ 网友经历（知乎内容，必须有来源）/ 串场（刘看山的话）/ 情境演绎（无来源支撑的创作内容，必须明示）
+      enum: [fact, story, link, staged]
+    QilvEventTheme:
+      type: string
+      description: 路上事件主题（V1.3 §3.2）：风景 / 人情 / 美食 / 状态 / 突发
+      enum: [scenery, people, food, condition, incident]
+    QilvNarrationState:
+      type: object
+      required: [lines]
+      additionalProperties: false
+      properties:
+        lines:
+          type: array
+          items:
+            $ref: '#/components/schemas/QilvLine'
+    QilvLine:
+      type: object
+      required: [index, text, kind, sourceIds]
+      additionalProperties: false
+      properties:
+        index:
+          type: integer
+          minimum: 0
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+        kind:
+          $ref: '#/components/schemas/QilvLineKind'
+        sourceIds:
+          type: array
+          items:
+            type: string
+    QilvNarrativeItem:
+      type: object
+      description: 事件叙事的一句：有来源的用 fact/story 并给 sourceIds；没有来源支撑的创作内容必须用 staged（情境演绎），前端据此明示。
+      required: [text, kind, sourceIds]
+      additionalProperties: false
+      properties:
+        text:
+          type: string
+          minLength: 1
+          maxLength: 200
+        kind:
+          $ref: '#/components/schemas/QilvLineKind'
+        sourceIds:
+          type: array
+          items:
+            type: string
+          maxItems: 4
+    QilvEventData:
+      type: object
+      required: [eventId, theme, narrative, options, sources]
+      additionalProperties: false
+      properties:
+        eventId:
+          type: string
+        theme:
+          $ref: '#/components/schemas/QilvEventTheme'
+        narrative:
+          type: array
+          items:
+            $ref: '#/components/schemas/QilvNarrativeItem'
+          minItems: 1
+          maxItems: 3
+        options:
+          type: array
+          minItems: 2
+          maxItems: 3
+          items:
+            type: object
+            required: [optionId, label]
+            additionalProperties: false
+            properties:
+              optionId:
+                type: string
+                minLength: 1
+                maxLength: 40
+              label:
+                type: string
+                minLength: 1
+                maxLength: 40
+        sources:
+          type: array
+          items:
+            $ref: '#/components/schemas/SourceCard'
+    QilvNarrateRequest:
+      type: object
+      additionalProperties: false
+      required: [sceneId]
+      properties:
+        sceneId:
+          type: string
+          minLength: 1
+          maxLength: 64
+    QilvJourneyPlanRequest:
+      type: object
+      additionalProperties: false
+      required: [origin, destination, transport]
+      properties:
+        origin:
+          type: string
+          minLength: 1
+          maxLength: 40
+        destination:
+          type: string
+          minLength: 1
+          maxLength: 40
+        waypoints:
+          type: array
+          items:
+            type: string
+            minLength: 1
+            maxLength: 40
+          maxItems: 5
+        transport:
+          type: string
+          description: 交通方式自由文本，原文保留；服务端做语义归类（ride/drive/rail/bus/walk/fly/other）
+          minLength: 1
+          maxLength: 20
+    QilvJourneyEventRequest:
+      type: object
+      additionalProperties: false
+      required: [journeyId, legIndex]
+      properties:
+        journeyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        legIndex:
+          type: integer
+          minimum: 0
+        excludeEventIds:
+          type: array
+          description: 本路段已发生过的事件，用于去重
+          items:
+            type: string
+          maxItems: 50
+    QilvJourneyReplyRequest:
+      type: object
+      additionalProperties: false
+      required: [journeyId, eventId]
+      properties:
+        journeyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        eventId:
+          type: string
+          minLength: 1
+          maxLength: 64
+        choiceId:
+          type: string
+          minLength: 1
+          maxLength: 40
+        text:
+          type: string
+          minLength: 1
+          maxLength: 500
+    QilvJourneyArriveRequest:
+      type: object
+      additionalProperties: false
+      required: [journeyId]
+      properties:
+        journeyId:
+          type: string
+          minLength: 1
+          maxLength: 64
+    QilvTaskCreated:
+      type: object
+      required: [taskId, status, kind, createdAt]
+      properties:
+        taskId:
+          type: string
+        status:
+          type: string
+          const: submitting
+        kind:
+          type: string
+          const: qilv
+        createdAt:
+          type: string
+          format: date-time
+        journeyId:
+          type: [string, 'null']
+          description: 路上事件任务关联的旅程；讲解任务为 null
+    QilvWaypoint:
+      type: object
+      required: [name, lat, lng]
+      additionalProperties: false
+      properties:
+        name:
+          type: string
+        lat:
+          type: number
+        lng:
+          type: number
+    QilvTransport:
+      type: object
+      required: [raw, category]
+      additionalProperties: false
+      properties:
+        raw:
+          type: string
+          description: 用户原文（≤20 字，原样保留）
+        category:
+          type: string
+          enum: [ride, drive, rail, bus, walk, fly, other]
+    QilvJourneyPlanData:
+      type: object
+      required: [journeyId, distanceKm, daysApprox, waypoints, transport, routeForDisplay, capturedAt, disclaimer]
+      additionalProperties: false
+      properties:
+        journeyId:
+          type: string
+        distanceKm:
+          type: [number, 'null']
+          description: 近似距离（公里）估算值，非导航；没有可信估算时为 null，前端不展示任何里程
+        daysApprox:
+          type: [number, 'null']
+          description: 估算天数（按交通方式日均里程折算）；没有可信估算时为 null，前端不展示天数
+        waypoints:
+          type: array
+          items:
+            $ref: '#/components/schemas/QilvWaypoint'
+        transport:
+          $ref: '#/components/schemas/QilvTransport'
+        routeForDisplay:
+          type: object
+          required: [points]
+          additionalProperties: false
+          properties:
+            points:
+              type: array
+              description: 展示用折线（[经度, 纬度]），首尾为起终点；仅用于画线
+              minItems: 2
+              items:
+                type: array
+                minItems: 2
+                maxItems: 2
+                items:
+                  type: number
+        capturedAt:
+          type: string
+          format: date-time
+        disclaimer:
+          type: string
+    QilvReplyData:
+      type: object
+      required: [reply, nextLegIndex, finished]
+      additionalProperties: false
+      properties:
+        reply:
+          type: string
+          description: 刘看山对这次回应的答复
+        nextLegIndex:
+          type: integer
+          minimum: 0
+        finished:
+          type: boolean
+          description: 全部路段事件都已回应/跳过
+    QilvJourneyArriveData:
+      type: object
+      required: [arrivedAt, answeredCount, skippedCount]
+      additionalProperties: false
+      properties:
+        arrivedAt:
+          type: string
+          format: date-time
+        answeredCount:
+          type: integer
+        skippedCount:
+          type: integer
     ZhihuAccountStatus:
       type: string
       description: |

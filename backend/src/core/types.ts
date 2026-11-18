@@ -45,6 +45,22 @@ export type TaskError = S['TaskError'];
 export type TaskSnapshot = S['TaskSnapshot'];
 export type CancelResult = S['CancelResult'];
 export type TaskEventType = S['TaskEventType'];
+export type QilvLineKind = S['QilvLineKind'];
+export type QilvEventTheme = S['QilvEventTheme'];
+export type QilvNarrationState = S['QilvNarrationState'];
+export type QilvLine = S['QilvLine'];
+export type QilvEventData = S['QilvEventData'];
+export type QilvNarrateRequest = S['QilvNarrateRequest'];
+export type QilvJourneyPlanRequest = S['QilvJourneyPlanRequest'];
+export type QilvJourneyEventRequest = S['QilvJourneyEventRequest'];
+export type QilvJourneyReplyRequest = S['QilvJourneyReplyRequest'];
+export type QilvJourneyArriveRequest = S['QilvJourneyArriveRequest'];
+export type QilvTaskCreated = S['QilvTaskCreated'];
+export type QilvWaypoint = S['QilvWaypoint'];
+export type QilvTransport = S['QilvTransport'];
+export type QilvJourneyPlanData = S['QilvJourneyPlanData'];
+export type QilvReplyData = S['QilvReplyData'];
+export type QilvJourneyArriveData = S['QilvJourneyArriveData'];
 
 /** SSE 事件类型 → data 结构（与 OpenAPI TaskEventEnvelope.oneOf 一一对应）。 */
 export interface TaskEventPayloads {
@@ -57,6 +73,9 @@ export interface TaskEventPayloads {
   'ask.answer.delta': S['AskAnswerDeltaEvent'];
   'ask.sources': S['AskSourcesEvent'];
   'ask.meta': S['AskMetaEvent'];
+  'qilv.line': S['QilvLineEvent'];
+  'qilv.sources': S['QilvSourcesEvent'];
+  'qilv.event': S['QilvEventOccurredEvent'];
   'task.done': S['TaskDoneEvent'];
   'task.error': S['TaskErrorEvent'];
 }

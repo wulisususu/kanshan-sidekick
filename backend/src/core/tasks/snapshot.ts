@@ -20,6 +20,8 @@ export function initialSnapshot(taskId: string, kind: TaskKind, createdAt: strin
     answerProvider: null,
     answerStatus: null,
     sourceStatus: null,
+    qilvNarration: null,
+    qilvEvent: null,
     error: null,
   };
 }
@@ -48,6 +50,14 @@ export function applyEvent(s: TaskSnapshot, e: StoredEvent): TaskSnapshot {
   } else if (is(e, 'ask.meta')) {
     next.answerProvider = e.data.answerProvider;
     next.answerStatus = e.data.answerStatus;
+  } else if (is(e, 'qilv.line')) {
+    // 奇旅讲解：逐句追加，按 index 去重（SSE 重放/重复帧不重复入快照）
+    const lines = s.qilvNarration?.lines ?? [];
+    if (!lines.some((l) => l.index === e.data.index)) next.qilvNarration = { lines: [...lines, e.data] };
+  } else if (is(e, 'qilv.sources')) {
+    next.sources = e.data.sources;
+  } else if (is(e, 'qilv.event')) {
+    next.qilvEvent = e.data;
   } else if (is(e, 'task.done')) {
     next.status = e.data.status;
     if (e.data.status === 'cancelled' && s.answerStatus === 'running') next.answerStatus = 'cancelled';

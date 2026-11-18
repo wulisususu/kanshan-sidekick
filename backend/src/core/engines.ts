@@ -48,6 +48,30 @@ export interface QuickAskEnginePort {
   run(ctx: TaskContext<AskTaskInput>, hooks: QuickAskHooks): Promise<void>;
 }
 
+/** 奇旅 V1.3：景点讲解任务输入（B2 实现；知乎检索 → 润色 → qilv.line/qilv.sources）。 */
+export interface QilvNarrationInput {
+  sceneId: string;
+}
+
+export interface QilvNarrationEnginePort {
+  run(ctx: TaskContext<QilvNarrationInput>): Promise<void>;
+}
+
+/** 奇旅 V1.3：路上事件任务输入（B4）。eventRowId 是路由层先建好的事件行（占住主题），引擎回写数据。 */
+export interface QilvJourneyEventInput {
+  journeyId: string;
+  legIndex: number;
+  eventRowId: string;
+  theme: 'scenery' | 'people' | 'food' | 'condition' | 'incident';
+  excludeEventIds: string[];
+  transportRaw: string;
+  regionHint: string;
+}
+
+export interface QilvJourneyEventEnginePort {
+  run(ctx: TaskContext<QilvJourneyEventInput>): Promise<void>;
+}
+
 export interface DecisionTaskInput {
   question: string;
   planId: string | null;
