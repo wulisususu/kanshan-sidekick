@@ -5,7 +5,9 @@
     "ask": "success",
     "decision": "evidence-first",
     "stream": "normal",
-    "service": "available"
+    "service": "available",
+    "qilvNarration": "narrate-success",
+    "qilvJourneyEvent": "event-success"
   },
   "scenarios": {
     "brief-live": {

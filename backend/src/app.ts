@@ -36,6 +36,8 @@ import { createLiveBriefService, dailyBriefRoutes } from './features/daily-brief
 import { buildQuestionPack, highVoteRoutes, highVoteMigrations, PackStore } from './features/high-vote-game/index.js';
 import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.js';
 import { decisionRoutes } from './features/decision/index.js';
+import { qilvRoutes } from './features/qilv/routes.js';
+import { createQilvNarrationEngine } from './features/qilv/narration.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
@@ -124,6 +126,12 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
             log: app.log.child({ module: 'decision' }),
             verifyTimeoutMs: config.decision.verifyTimeoutMs,
           })
+        : undefined),
+    // 奇旅讲解引擎（B2）：知乎检索 + 模型改写，缺一即关闭（features.qilv 随之 false）。
+    qilvNarration:
+      opts.liveEngines?.qilvNarration ??
+      (zhihuConfigured(zhihu) && modelConfigured(model)
+        ? createQilvNarrationEngine({ search: new CachedZhihuSearch({ zhihu, quota, clock }), model, quota, clock })
         : undefined),
   };
   const tasks = new TaskRuntime({
@@ -242,6 +250,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       await api.register(highVoteRoutes);
       await api.register(quickAskRoutes);
       await api.register(decisionRoutes);
+      await api.register(qilvRoutes);
       await api.register(zhihuAccountRoutes, { service: zhihuAccount });
     },
     { prefix: '/api/v1' },
