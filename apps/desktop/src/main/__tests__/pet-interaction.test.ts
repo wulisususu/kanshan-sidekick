@@ -362,18 +362,37 @@ describe('菜单到面板的衔接', () => {
   });
 
   it('Windows 桌宠、面板和游戏窗口都由隐藏窗口持有', () => {
-    const { wm, pet } = setup();
-    wm.openPanel({ route: 'settings' });
-    const panel = wm.panel as unknown as FakeWindow;
-    wm.startGame();
-    const game = wm.game as unknown as FakeWindow;
-    expect(pet.options.parent).toBeDefined();
-    expect(pet.options.parent!.isVisible()).toBe(false);
-    expect(panel.options.parent).toBe(pet.options.parent);
-    expect(game.options.parent).toBe(pet.options.parent);
-    game.destroy();
-    panel.destroy();
-    pet.destroy();
+    // 隐藏 owner 只在 win32 创建；在 Linux / macOS 跑测试时模拟平台，否则这条永远失败。
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'win32' });
+    try {
+      const { wm, pet } = setup();
+      wm.openPanel({ route: 'settings' });
+      const panel = wm.panel as unknown as FakeWindow;
+      wm.startGame();
+      const game = wm.game as unknown as FakeWindow;
+      expect(pet.options.parent).toBeDefined();
+      expect(pet.options.parent!.isVisible()).toBe(false);
+      expect(panel.options.parent).toBe(pet.options.parent);
+      expect(game.options.parent).toBe(pet.options.parent);
+      game.destroy();
+      panel.destroy();
+      pet.destroy();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
+  });
+
+  it('非 Windows 平台不创建隐藏 owner', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!;
+    Object.defineProperty(process, 'platform', { ...platform, value: 'linux' });
+    try {
+      const { pet } = setup();
+      expect(pet.options.parent).toBeUndefined();
+      pet.destroy();
+    } finally {
+      Object.defineProperty(process, 'platform', platform);
+    }
   });
 
   it('菜单打开时预热：后台创建面板但不显示；选中菜单项后立即显示，并带上桌宠所在一侧', () => {

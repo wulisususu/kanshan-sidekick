@@ -6,6 +6,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PanelRoute } from '../../src/shared/pet/animation';
+import { SECURE_STORAGE_SKIP_REASON, secureStorageReady } from './secure-storage';
 
 function launchEnv(userData: string): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
@@ -73,6 +74,7 @@ test('随手问历史跨重启找回、继续追问、切换和删除', async ()
 
   let app = await launch(userData);
   try {
+    test.skip(!(await secureStorageReady(app)), SECURE_STORAGE_SKIP_REASON);
     let panel = await openPanel(app, 'quick-ask');
     await ask(panel, q1, true);
     await expect(panel.getByText(/知乎来源 · [1-9]\d* 条/)).toBeVisible();

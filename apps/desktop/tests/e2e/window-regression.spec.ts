@@ -63,6 +63,10 @@ test('任务栏探针：所有_owned_窗口都没有 WS_EX_APPWINDOW，高频开
   try {
     await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
     await expect.poll(() => app.windows().some((p) => p.url().includes('panel.html'))).toBe(true);
+    // 面板页面出现 ≠ 面板已显示（加载完才 show）：等主进程确认可见，否则清单里 panel.visible 偶尔是 false
+    await expect
+      .poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().some((w) => w.webContents.getURL().endsWith('panel.html') && w.isVisible())))
+      .toBe(true);
     // 面板可见后再取窗口清单（预热/隐藏的 owner 也一并探测）
     const wins = await app.evaluate(({ BrowserWindow }) =>
       BrowserWindow.getAllWindows().map((w) => ({

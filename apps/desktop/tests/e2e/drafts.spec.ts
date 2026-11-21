@@ -7,6 +7,7 @@ import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { PanelRoute } from '../../src/shared/pet/animation';
+import { SECURE_STORAGE_SKIP_REASON, secureStorageReady } from './secure-storage';
 
 function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
@@ -82,6 +83,7 @@ test('随手问与帮我拿主意：关面板重开草稿恢复，发送后清�
 test('记忆表单：草稿恢复，记下后清空', async () => {
   const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
   try {
+    test.skip(!(await secureStorageReady(app)), SECURE_STORAGE_SKIP_REASON);
     let panel = await openPanel(app, 'memory');
     await panel.getByRole('button', { name: '记一条' }).click();
     await panel.getByLabel('主题').fill('当时纠结要不要接那个外派');
@@ -102,6 +104,18 @@ test('记忆表单：草稿恢复，记下后清空', async () => {
     panel = await openPanel(app, 'memory');
     await panel.getByRole('button', { name: '记一条' }).click();
     await expect(panel.getByLabel('主题')).toHaveValue('');
+  } finally {
+    await app.close();
+  }
+});
+
+test('系统安全存储不可用时：看山记得只读并说明原因，不写明文', async () => {
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
+  try {
+    test.skip(await secureStorageReady(app), '本机安全存储可用，降级路径不适用');
+    const panel = await openPanel(app, 'memory');
+    await expect(panel.getByText('这台电脑的系统安全存储不可用，看山不会用明文保存你的记录。', { exact: false })).toBeVisible();
+    await expect(panel.getByRole('button', { name: '记一条' })).toBeDisabled();
   } finally {
     await app.close();
   }
