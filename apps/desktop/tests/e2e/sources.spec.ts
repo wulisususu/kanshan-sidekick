@@ -41,7 +41,7 @@ test('来源超过三条时可展开全部与收起，并标注作者概况', as
     await expect(panel.getByRole('button', { name: '发送' })).toBeVisible({ timeout: 30_000 });
 
     await expect(panel.getByText('知乎来源 · 5 条', { exact: true })).toBeVisible();
-    await expect(panel.getByText('3 位不同作者，另有 1 条匿名来源', { exact: true })).toBeVisible();
+    await expect(panel.getByText('参考了 3 位知友的回答，另有 1 条匿名回答', { exact: true })).toBeVisible();
     await expect(panel.getByText('观点可能不同', { exact: true })).toBeVisible();
     const cards = panel.locator('article.card');
     await expect(cards).toHaveCount(3);

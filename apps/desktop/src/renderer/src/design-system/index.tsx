@@ -1,7 +1,7 @@
 /** 通用组件（F4）。业务请求不进入基础组件。 */
 import { createContext, useContext, useEffect, useRef, useState, type ButtonHTMLAttributes, type ReactNode } from 'react';
 import type { DataMode, SourceCard as SourceCardData, ZhihuEvidence } from '../../../shared/api/types';
-import { author, count, dataModeLabel, hhmm } from '../lib/format';
+import { author, count, dataModeLabel, dateLabel, hhmm } from '../lib/format';
 import { IconBack, IconCheck, IconClose, IconExternal } from './icons';
 import { PetStill } from './PetStill';
 import { HeaderSnow } from './winter';
@@ -181,6 +181,26 @@ export function EvidenceRef({ id, valid, onOpen }: { id: string; valid: boolean;
   );
 }
 
+/** 「谁说的」：观点下的答主名字 + 证据编号，点开看那条回答（A2）。 */
+export function PersonRef({ id, name, onOpen }: { id: string; name: string; onOpen?: (id: string) => void }) {
+  return (
+    <button type="button" className="ev-ref ev-ref--person" onClick={() => onOpen?.(id)} aria-label={`查看来源 ${id}（${name}）`} title={`${name} 的回答（${id}）`}>
+      <span className="ev-ref__name">{name}</span>
+      <span className="ev-ref__id">{id}</span>
+    </button>
+  );
+}
+
+/** 知友标记：接口没有头像地址，用名字首字代替；匿名显示「匿」。 */
+export function PersonMark({ name, size = 28 }: { name: string | null | undefined; size?: number }) {
+  const n = name?.trim();
+  return (
+    <span className={`person-mark${n ? '' : ' person-mark--anon'}`} style={{ width: size, height: size, fontSize: Math.round(size * 0.46) }} aria-hidden="true">
+      {n ? Array.from(n)[0] : '匿'}
+    </span>
+  );
+}
+
 export function ExternalLink({ url, children, onOpen }: { url: string; children: ReactNode; onOpen: (url: string) => void }) {
   return (
     <button type="button" className="btn btn--link btn--sm" onClick={() => onOpen(url)}>
@@ -190,28 +210,35 @@ export function ExternalLink({ url, children, onOpen }: { url: string; children:
   );
 }
 
+/** 人物卡（A3）：先是谁、什么身份，再是 TA 的原话；数字放最后。 */
 export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[] }) {
+  const role = e.authorBadgeText ?? e.authorHeadline;
+  const comment = e.featuredComments[0];
   return (
-    <article className="card" id={`ev-${e.evidenceId}`} style={highlighted ? { borderColor: 'var(--accent)' } : undefined}>
-      <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+    <article className="card person-card" id={`ev-${e.evidenceId}`} style={highlighted ? { borderColor: 'var(--accent)' } : undefined}>
+      <div className="person-card__head">
+        <PersonMark name={e.authorName} />
+        <div className="person-card__who">
+          <span className="person-card__name" style={e.authorName?.trim() ? undefined : { color: 'var(--ink-2)' }}>{author(e.authorName)}</span>
+          {role && <span className="t-meta clamp-1">{role}</span>}
+        </div>
         <span className="ev-ref" style={{ cursor: 'default' }}>{e.evidenceId}</span>
-        <span style={{ fontSize: 13, fontWeight: 700, color: e.authorName ? 'var(--ink)' : 'var(--ink-2)' }}>{author(e.authorName)}</span>
-        {e.authorBadgeText || e.authorHeadline ? <span className="t-meta clamp-2" style={{ flex: 1, minWidth: 0 }}>{e.authorBadgeText ?? e.authorHeadline}</span> : null}
       </div>
-      {!compact && e.questionTitle && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>回答 · {e.questionTitle}</p>}
-      <p className={compact ? 'clamp-2' : 'clamp-3'} style={{ margin: 0, fontSize: 13, lineHeight: '21px' }}>{e.excerpt}</p>
+      {!compact && e.questionTitle && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>在「{e.questionTitle}」下回答</p>}
+      <blockquote className={`quote ${compact ? 'clamp-2' : 'clamp-3'}`}>{e.excerpt}</blockquote>
       {similarTo && similarTo.length > 0 && <p className="t-meta">与 {similarTo.join('、')} 内容几乎相同（转载或搬运），只算一条来源</p>}
-      {!compact && e.featuredComments.length > 0 && (
+      {!compact && comment && (
         <p className="t-meta clamp-2" style={{ background: 'var(--paper-sub)', borderRadius: 8, padding: '6px 8px', color: 'var(--ink-2)' }}>
-          精选评论 · {author(e.featuredComments[0].authorName)}：{e.featuredComments[0].content}
+          评论区有人回应 · {author(comment.authorName)}：{comment.content}
         </p>
       )}
       <div className="t-meta" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span className="num">赞同 {count(e.voteUpCount)}</span>
         <span className="num">评论 {count(e.commentCount)}</span>
+        {e.createTime && <span className="num">{dateLabel(e.createTime)} 发布</span>}
         <span>抓取 {hhmm(e.capturedAt)}</span>
         <span style={{ marginLeft: 'auto' }}>
-          <ExternalLink url={e.url} onOpen={onOpenUrl}>原文</ExternalLink>
+          <ExternalLink url={e.url} onOpen={onOpenUrl}>看原回答</ExternalLink>
         </span>
       </div>
     </article>
@@ -223,8 +250,9 @@ export function SourceCardView({ s, onOpenUrl }: { s: SourceCardData; onOpenUrl:
     <article className="card" style={{ gap: 4 }}>
       <p className="clamp-2" style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: '20px' }}>{s.title}</p>
       {s.excerpt && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>{s.excerpt}</p>}
-      <div className="t-meta" style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
-        <span>{author(s.authorName)}</span>
+      <div className="t-meta" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+        <PersonMark name={s.authorName} size={20} />
+        <span style={{ color: s.authorName?.trim() ? 'var(--ink)' : undefined, fontWeight: 700 }}>{author(s.authorName)}</span>
         <span className="num">赞同 {count(s.voteUpCount)}</span>
         <span style={{ marginLeft: 'auto' }}>
           <ExternalLink url={s.url} onOpen={onOpenUrl}>原文</ExternalLink>

@@ -3,15 +3,16 @@
  * 证据先行；关闭面板、隐藏窗口、断线都不取消任务；只有“取消分析”会。
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef } from '../../../../shared/api/types';
+import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef, ZhihuEvidence } from '../../../../shared/api/types';
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
 import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
+import { decisionPeopleLine, evidencePeople } from '../../../../shared/people';
 import { bridge } from '../../lib/bridge';
 import { clearDraft, loadDraft, saveDraft, saveDraftNow } from '../../lib/drafts';
-import { errorText, hhmm } from '../../lib/format';
+import { author, errorText, hhmm } from '../../lib/format';
 import {
   Banner,
   Button,
@@ -19,6 +20,7 @@ import {
   EvidenceCard,
   EvidenceRef,
   PanelPage,
+  PersonRef,
   ProgressTimeline,
   StateView,
   Tag,
@@ -432,10 +434,10 @@ function steps(t: TaskView, now: number): TimelineStep[] {
     { key: 'plan', label: `拆成 ${t.angles.length || 3} 个检索角度`, state: t.angles.length || searching ? 'done' : 'active' },
     {
       key: 'search',
-      label: searching ? `正在知乎搜索（${searching.completed}/${searching.total}）` : '知乎搜索',
+      label: searching ? `正在知乎找有经验的人（${searching.completed}/${searching.total}）` : '去知乎找有经验的人',
       state: searching && searching.completed >= searching.total ? 'done' : searching || t.angles.length ? 'active' : 'todo',
     },
-    { key: 'compare', label: '正在比较观点', state: done || riskStage ? 'done' : analyzingStarted ? 'active' : 'todo', note: !riskStage && !done ? elapsed : undefined },
+    { key: 'compare', label: '正在比较大家的说法', state: done || riskStage ? 'done' : analyzingStarted ? 'active' : 'todo', note: !riskStage && !done ? elapsed : undefined },
     { key: 'risk', label: '正在整理风险与适用条件', state: done || verifyStage ? 'done' : riskStage ? 'active' : 'todo', note: riskStage && !verifyStage && !done ? elapsed : undefined },
     { key: 'verify', label: '逐条核对观点和引用的回答', state: done ? 'done' : verifyStage ? 'active' : 'todo', note: verifyStage && !done ? elapsed : undefined },
   ];
@@ -470,14 +472,42 @@ function VerificationNote({ v }: { v: DecisionReport['verification'] }) {
   return <p className="t-meta">{parts.join('；')}。</p>;
 }
 
-function ClaimRow({ c, valid, onOpen }: { c: Claim; valid: (id: string) => boolean; onOpen: (id: string) => void }) {
+/** 观点下默认露出几位知友，其余点“+N”展开。 */
+const PEOPLE_PREVIEW = 3;
+
+/** 观点卡下的「谁这么说」：每条引用显示答主名字，点开看那条回答（A2）。 */
+function claimPeopleLabel(list: ZhihuEvidence[], groups?: string[][]): string {
+  const c = evidencePeople(list, groups);
+  if (c.named > 0) return `${c.named} 位知友这么说`;
+  return c.anonymous > 0 ? `${c.anonymous} 条匿名回答这么说` : '';
+}
+
+interface ClaimProps {
+  c: Claim;
+  who: (id: string) => ZhihuEvidence | undefined;
+  groups?: string[][];
+  onOpen: (id: string) => void;
+}
+
+function ClaimRow({ c, who, groups, onOpen }: ClaimProps) {
+  const [all, setAll] = useState(false);
+  const shown = all ? c.evidenceIds : c.evidenceIds.slice(0, PEOPLE_PREVIEW);
+  const hidden = c.evidenceIds.length - shown.length;
+  const label = claimPeopleLabel(c.evidenceIds.map(who).filter((e): e is ZhihuEvidence => !!e), groups);
   return (
     <div className="card" style={{ gap: 6 }}>
       <p style={{ margin: 0, fontSize: 13.5, lineHeight: '22px' }}>{c.text}</p>
       <div className="row row--wrap">
-        {c.evidenceIds.map((id) => (
-          <EvidenceRef key={id} id={id} valid={valid(id)} onOpen={onOpen} />
-        ))}
+        {label && <span className="t-meta">{label}</span>}
+        {shown.map((id) => {
+          const e = who(id);
+          return e ? <PersonRef key={id} id={id} name={author(e.authorName)} onOpen={onOpen} /> : <EvidenceRef key={id} id={id} valid={false} />;
+        })}
+        {hidden > 0 && (
+          <button type="button" className="ev-ref ev-ref--more" onClick={() => setAll(true)} aria-label={`再显示 ${hidden} 条来源`}>
+            +{hidden}
+          </button>
+        )}
         {c.confidence && <span className="t-meta">把握：{c.confidence === 'high' ? '较高' : c.confidence === 'medium' ? '中等' : '较低'}</span>}
         {c.verification === 'supported' && <span className="verify verify--ok" title="核对模型确认所引用的回答支持这条观点">已核对</span>}
         {c.verification === 'uncertain' && <span className="verify verify--warn" title="核对时没能确认引用的回答支持这条观点">未能确认</span>}
@@ -486,13 +516,13 @@ function ClaimRow({ c, valid, onOpen }: { c: Claim; valid: (id: string) => boole
   );
 }
 
-function Section({ title, items, valid, onOpen }: { title: string; items: Claim[]; valid: (id: string) => boolean; onOpen: (id: string) => void }) {
+function Section({ title, items, ...rest }: { title: string; items: Claim[] } & Omit<ClaimProps, 'c'>) {
   if (items.length === 0) return null;
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
       <p className="section-title">{title}</p>
       {items.map((c, i) => (
-        <ClaimRow key={i} c={c} valid={valid} onOpen={onOpen} />
+        <ClaimRow key={i} c={c} {...rest} />
       ))}
     </div>
   );
@@ -527,6 +557,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   }, [taskId]);
 
   const evidenceIds = useMemo(() => new Set(t?.evidence.map((e) => e.evidenceId) ?? []), [t?.evidence]);
+  const evidenceById = useMemo(() => new Map(t?.evidence.map((e) => [e.evidenceId, e]) ?? []), [t?.evidence]);
   const invalidCount = useMemo(() => {
     if (!t?.report) return 0;
     const r = t.report;
@@ -561,7 +592,9 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   // 内容几乎相同的证据组（报告给出）：每张卡注明与哪几张相同，只算一条来源。
   const similarOf = (id: string) => t.report?.evidenceGroups?.find((g) => g.includes(id))?.filter((x) => x !== id);
   const cancel = () => void bridge.tasks.cancel(t.taskId).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
-  const valid = (id: string) => evidenceIds.has(id);
+  const who = (id: string) => evidenceById.get(id);
+  const groups = t.report?.evidenceGroups;
+  const peopleLine = decisionPeopleLine(t.evidence, groups);
   const chooseLean = (key: string, label: string) => {
     const next = { ...leans, [key]: label };
     setLeans(next);
@@ -632,6 +665,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
       {notice && <Banner tone="warn" actions={<Button size="sm" variant="text" onClick={onDismissNotice}>知道了</Button>}>{notice}</Banner>}
       {pendingBanner}
       <p className="t-heading">{t.question}</p>
+      {peopleLine && <p className="people-line">{peopleLine}</p>}
       <p className="t-meta">
         {t.angles.length || '—'} 个角度 · {t.evidence.length} 条回答{dataTag?.at ? ` · 抓取 ${hhmm(dataTag.at)}` : ''}
         {t.depth === 'full' ? ' · 深入分析' : ''}
@@ -675,7 +709,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
           </div>
           <SummaryCard report={t.report} />
           <VerificationNote v={t.report.verification} />
-          <Section title="大家基本同意" items={t.report.consensus} valid={valid} onOpen={setDrawer} />
+          <Section title="大家基本同意" items={t.report.consensus} who={who} groups={groups} onOpen={setDrawer} />
           {t.report.disagreements.map((d, i) => {
             const key = `${i}:${d.topic}`;
             return (
@@ -685,7 +719,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
                   <div key={j} className="row" style={{ alignItems: 'flex-start' }}>
                     <span className={`letter ${j === 0 ? 'letter--a' : 'letter--b'}`}>{s.label}</span>
                     <div className="grow">
-                      <ClaimRow c={s.claim} valid={valid} onOpen={setDrawer} />
+                      <ClaimRow c={s.claim} who={who} groups={groups} onOpen={setDrawer} />
                     </div>
                   </div>
                 ))}
@@ -701,9 +735,9 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
               </div>
             );
           })}
-          <Section title="少数派意见" items={t.report.minorityViews} valid={valid} onOpen={setDrawer} />
-          <Section title="风险与踩坑" items={t.report.risks} valid={valid} onOpen={setDrawer} />
-          <Section title="适用条件" items={t.report.applicability} valid={valid} onOpen={setDrawer} />
+          <Section title="少数派意见" items={t.report.minorityViews} who={who} groups={groups} onOpen={setDrawer} />
+          <Section title="风险与踩坑" items={t.report.risks} who={who} groups={groups} onOpen={setDrawer} />
+          <Section title="适用条件" items={t.report.applicability} who={who} groups={groups} onOpen={setDrawer} />
           {t.report.limitations.length > 0 && (
             <div className="banner banner--neutral">
               <strong style={{ fontSize: 13 }}>局限</strong>
@@ -722,7 +756,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
       {t.evidence.length > 0 && (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           <div className="row">
-            <p className="section-title" style={{ margin: 0 }}>知乎用户观点 · {t.evidence.length} 条</p>
+            <p className="section-title" style={{ margin: 0 }}>知友们的原话 · {t.evidence.length} 条</p>
             <span className="t-meta">摘录不是全文</span>
           </div>
           {t.evidence.map((e) => (

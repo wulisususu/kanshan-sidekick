@@ -10,7 +10,8 @@ import { bridge } from '../../lib/bridge';
 import { loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel, errorText, hhmm } from '../../lib/format';
 import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
-import { distinctAuthorCount, previewSources, sourceAuthorSummary } from '../../lib/sources';
+import { distinctAuthorCount, previewSources } from '../../lib/sources';
+import { sourcePeopleLine } from '../../../../shared/people';
 import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
 import { IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
@@ -98,7 +99,7 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
             <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
               <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
                 <p className="section-title" style={{ margin: 0 }}>知乎来源 · {task.sources.length} 条</p>
-                {task.sources.length > 1 && <span className="t-meta">{sourceAuthorSummary(task.sources)}</span>}
+                {sourcePeopleLine(task.sources) && <span className="t-meta">{sourcePeopleLine(task.sources)}</span>}
                 {authors > 1 && <Tag tone="accent">观点可能不同</Tag>}
               </div>
               {shownSources.map((s) => (

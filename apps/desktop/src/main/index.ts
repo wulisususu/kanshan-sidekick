@@ -10,6 +10,7 @@ import { effectiveApiMode, probeService } from './api/service-mode';
 import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
+import { doneBubbleText } from '../shared/people';
 import type { TaskView } from '../shared/task/model';
 import { scenarioNames } from '../shared/mock/scenarios';
 import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
@@ -217,7 +218,7 @@ function onTaskFinished(view: TaskView): void {
       bubble: {
         id: `done-${view.taskId}`,
         kind: 'info',
-        text: view.kind === 'decision' ? '分析好了，点我查看' : '回答好了，点我查看',
+        text: doneBubbleText(view),
         target: view.kind === 'decision' ? 'decision' : 'quick-ask',
         createdAt: Date.now(),
         expiresAt: Date.now() + 60_000,

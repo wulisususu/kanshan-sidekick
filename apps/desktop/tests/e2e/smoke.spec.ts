@@ -93,10 +93,14 @@ test('帮我拿主意：检索计划 → 证据先行 → 报告', async () => {
   await expect(panel.getByLabel('检索角度 1')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '04-decision-plan.png') });
   await panel.getByRole('button', { name: '开始分析' }).click();
-  await expect(panel.getByText(/知乎用户观点 · \d+ 条/)).toBeVisible({ timeout: 10_000 });
+  await expect(panel.getByText(/知友们的原话 · \d+ 条/)).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText('取消分析')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '05-decision-evidence.png') });
   await expect(panel.getByText('看山的整理')).toBeVisible({ timeout: 25_000 });
+  // 「人」的叙事（A1–A3）：头部按知友计数，观点下列出答主名字，证据卡以答主开头
+  await expect(panel.getByText(/^看山替你翻了 \d+ 位知友的回答/)).toBeVisible();
+  await expect(panel.getByText(/^\d+ 位知友这么说$/).first()).toBeVisible();
+  await panel.screenshot({ path: join(SHOTS, '06a-decision-people.png'), fullPage: true });
   await panel.getByRole('button', { name: '查看来源 E1' }).first().click();
   await expect(panel.getByRole('dialog', { name: '来源 E1' })).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '06-decision-report.png') });
