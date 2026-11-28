@@ -1,0 +1,5 @@
+node_modules/
+dist/
+# 刘看山官方素材转出的序列帧：知乎 IP，仅本地使用，不提交
+public/kanshan/
+shots/

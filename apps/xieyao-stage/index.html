@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>谢邀·入戏 · 风格原型</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Cellipse cx=%2716%27 cy=%2720%27 rx=%2712%27 ry=%277%27 fill=%27%238DB070%27 stroke=%27%232B2233%27 stroke-width=%272%27/%3E%3Cpath d=%27M9 15l7-7 7 7z%27 fill=%27%23D97757%27 stroke=%27%232B2233%27 stroke-width=%272%27/%3E%3C/svg%3E" />
+    <link rel="stylesheet" href="./src/style.css" />
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <header class="brand"><span class="brand__mark">谢邀</span>·入戏 <small>手绘水彩 3D 风格原型</small></header>
+    <nav class="weather" aria-label="天气">
+      <button data-w="drizzle">细雨</button>
+      <button data-w="storm">暴雨</button>
+      <button data-w="dusk">雨停 · 晚霞</button>
+      <button data-w="night">星星出来了</button>
+    </nav>
+    <div class="tip" role="tooltip" hidden><b></b><span></span></div>
+    <section class="room" hidden aria-live="polite">
+      <h2></h2>
+      <p class="room__tag"></p>
+      <p class="room__body">（这里接同路人剧情：旁白 + 知友人物卡 + "你更像哪一位？"）</p>
+      <button class="room__back">回到岛上</button>
+    </section>
+    <p class="hint">拖动转视角 · 滚轮远近 · 点亮着灯的屋子进去 · 数字键 1–4 换天气</p>
+    <script type="module" src="./src/main.ts"></script>
+  </body>
+</html>

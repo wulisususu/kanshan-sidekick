@@ -1,0 +1,43 @@
+:root {
+  --paper: #f3ebdc;
+  --ink: #2b2233;
+  --cream: #fff5e2;
+  --clay: #d97757;
+  --zhihu: #1772f6;
+  --serif: 'Songti SC', 'Noto Serif SC', 'Source Han Serif SC', 'STSong', serif;
+}
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper); color: var(--ink); font-family: var(--serif); }
+#stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.brand { position: fixed; top: 18px; left: 22px; font-size: 20px; letter-spacing: 0.08em; pointer-events: none; }
+.brand__mark { font-weight: 700; }
+.brand small { display: block; font-size: 12px; opacity: 0.6; letter-spacing: 0.04em; margin-top: 2px; }
+.weather { position: fixed; top: 16px; right: 18px; display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: calc(100% - 36px); }
+.weather button, .room__back {
+  font: inherit; font-size: 14px; color: var(--ink); background: rgba(255, 245, 226, 0.82);
+  border: 1.5px solid var(--ink); border-radius: 14px 11px 15px 10px / 10px 15px 11px 14px;
+  padding: 6px 14px; cursor: pointer; transition: transform 0.15s, background 0.2s;
+}
+.weather button:hover, .room__back:hover { transform: translateY(-1px) rotate(-0.6deg); }
+.weather button[aria-pressed='true'] { background: var(--ink); color: var(--cream); }
+.tip {
+  position: fixed; pointer-events: none; max-width: 240px; padding: 8px 12px; background: var(--cream);
+  border: 1.5px solid var(--ink); border-radius: 12px 9px 13px 8px; font-size: 13px; line-height: 1.5;
+  box-shadow: 3px 4px 0 rgba(43, 34, 51, 0.12);
+}
+.tip b { display: block; font-size: 15px; }
+.room {
+  position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 32px));
+  padding: 26px 28px 22px; background: var(--cream); border: 2px solid var(--ink);
+  border-radius: 22px 16px 24px 15px / 15px 24px 16px 22px; box-shadow: 5px 7px 0 rgba(43, 34, 51, 0.14);
+}
+.room h2 { margin: 0 0 6px; font-size: 24px; }
+.room__tag { margin: 0 0 14px; opacity: 0.75; }
+.room__body { margin: 0 0 18px; line-height: 1.7; font-size: 14px; }
+.hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); margin: 0; font-size: 12px; opacity: 0.55; pointer-events: none; white-space: nowrap; }
+@media (max-width: 640px) {
+  .brand { font-size: 17px; left: 16px; }
+  .weather { top: auto; bottom: 40px; right: 16px; left: 16px; justify-content: center; }
+  .hint { white-space: normal; width: calc(100% - 32px); text-align: center; }
+}

@@ -1,0 +1,22 @@
+{
+  "name": "xieyao-stage",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "谢邀·入戏：手绘水彩风格的可交互 3D 小岛（风格原型）",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1 --port 5190",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit",
+    "kanshan": "node tools/extract-kanshan.mjs",
+    "shots": "node tools/shots.mjs"
+  },
+  "dependencies": {
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.187.0",
+    "typescript": "5.9.3",
+    "vite": "8.3.8"
+  }
+}
