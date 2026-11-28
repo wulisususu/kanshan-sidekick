@@ -212,7 +212,7 @@ function showTip(e: PointerEvent, name: string, tagline: string, hint: string) {
 }
 
 // ---------- 镜头补间 ----------
-interface Tween { t0: number; dur: number; step(k: number): void; done?(): void }
+interface Tween { t0: number; dur: number; step(k: number): void; done?(): void; id?: string }
 let tween: Tween | null = null;
 let tweenHold: number | null = null;
 const ease = (x: number) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
@@ -302,6 +302,14 @@ function glanceShot(l: Landmark) {
   return { pos: t.clone().addScaledVector(dir, dist), target: t };
 }
 
+/**
+ * 返回 / 退出类操作（收起浮层、出剧场、离开陪坐、退出球局、回到主岛）可以**打断正在进行的入场补间**：
+ * 新补间从当前机位出发，平滑飞回。只拦"同一个返回补间已经在飞"的重复点击。
+ */
+function leaving(id: string): boolean {
+  return tween?.id === id;
+}
+
 function glide(to: { pos: THREE.Vector3; target: THREE.Vector3 }, dur: number, done?: () => void, onStep?: (k: number) => void) {
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
   tween = { t0: performance.now(), dur, step(k) { flyStep(fromPos, fromT, to.pos, to.target, ease(k)); onStep?.(k); }, done };
@@ -319,10 +327,11 @@ function openOverlay(l: Landmark) {
   glide(glanceShot(l), 750);
 }
 function closeOverlay() {
-  if (mode !== 'overlay') return;
+  if (mode !== 'overlay' || leaving('overlay')) return;
   paper.hide();
   document.body.classList.remove('paper-open');
   glide(home, 650, () => { mode = 'home'; focusL = null; controls.enabled = true; });
+  tween!.id = 'overlay';
 }
 paper.onClose = closeOverlay;
 
@@ -355,7 +364,7 @@ function enterRoom(r: Landmark) {
         // 桌面端：剧场里直接是真实页面（帮我拿主意 / 看山记得），纸卡放大成整张剧场纸
         roomCard.classList.add('room--live');
         body.textContent = '';
-        unmountRoom = host.mountRoom(r.id, body, () => { if (!tween) leaveRoom(); });
+        unmountRoom = host.mountRoom(r.id, body, () => leaveRoom());
       } else body.textContent = ROOM_BODY[r.id] ?? '';
       roomCard.hidden = false;
     },
@@ -363,15 +372,19 @@ function enterRoom(r: Landmark) {
 }
 let unmountRoom: (() => void) | null = null;
 function leaveRoom() {
+  if (mode !== 'room' || leaving('room')) return;
   roomCard.hidden = true;
   roomCard.classList.remove('room--live');
   unmountRoom?.();
   unmountRoom = null;
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
+  // 推门转场还没合上就退出：毛边圆从当前开合程度收回去，不先跳到全闭
+  const wipe0 = pipeline.composite.uniforms.uWipe.value;
   tween = {
+    id: 'room',
     t0: performance.now(), dur: 1400,
     step(k) {
-      pipeline.composite.uniforms.uWipe.value = 1 - ease(k / 0.5);
+      pipeline.composite.uniforms.uWipe.value = wipe0 * (1 - ease(k / 0.5));
       flyStep(fromPos, fromT, home.pos, home.target, ease((k - 0.2) / 0.8));
     },
     done() { mode = 'home'; focusL = null; controls.enabled = true; },
@@ -410,12 +423,13 @@ function enterSit() {
   glide(sitShot(), 2000, () => { sitBack.hidden = false; }, (k) => { if (!moved && k > 0.45) { moved = true; moveKanshan(true); } });
 }
 function leaveSit() {
-  if (mode !== 'sit' || tween) return;
+  if (mode !== 'sit' || leaving('sit')) return;
   sitBack.hidden = true;
   let moved = false;
   glide(home, 1800, () => { mode = 'home'; controls.enabled = true; document.body.classList.remove('sitting'); }, (k) => {
     if (!moved && k > 0.5) { moved = true; moveKanshan(false); }
   });
+  tween!.id = 'sit';
 }
 sitBack.addEventListener('click', leaveSit);
 
@@ -502,7 +516,8 @@ function enterIslet() {
 
 /** 离岛：从漫游或球局里直接飞回主岛 */
 function leaveIslet() {
-  if ((mode !== 'islet' && mode !== 'play') || tween) return;
+  // 可以打断上岛 / 进球场 / 退出球局的补间：从当前机位直接飞回主岛
+  if ((mode !== 'islet' && mode !== 'play') || leaving('home')) return;
   const fromPlay = mode === 'play';
   if (fromPlay) game.stop();
   tip.hidden = true;
@@ -512,6 +527,7 @@ function leaveIslet() {
   const fly = bridgeFlight(home, false);
   let swapped = false;
   tween = {
+    id: 'home',
     t0: performance.now(), dur: 2500,
     step(k) {
       fly(ease(k));
@@ -625,7 +641,8 @@ function enterPlay() {
 }
 /** 退出球局：回到副岛漫游（刚才的视角），看山和球留在原地 */
 function leavePlay() {
-  if (mode !== 'play' || tween) return;
+  // 进场补间还没停稳（游戏可能已就绪）时点「退出球局」：打断它，从当前机位飞回漫游视角
+  if (mode !== 'play' || leaving('play')) return;
   game.stop();
   glide(isletView, 1300, () => {
     mode = 'islet';
@@ -634,6 +651,7 @@ function leavePlay() {
     controls.update();
     document.body.classList.remove('playing');
   });
+  tween!.id = 'play';
 }
 
 /** 比赛中镜头：机位方向不变，距离和中心跟着"该看的东西"慢慢推拉（拉远比推近快，球飞出去不丢） */
@@ -680,7 +698,7 @@ window.addEventListener('keydown', (e) => {
   if (map[e.key] && !typing) setWeather(map[e.key]);
   if (e.key === 'Escape') {
     // 真实页面里的确认框 / 抽屉自己处理 Esc（preventDefault）时，小岛不跟着退
-    if (tween || e.defaultPrevented) return;
+    if (e.defaultPrevented) return; // 各个返回函数自己处理"打断入场补间 / 拦重复"
     if (mode === 'overlay') closeOverlay();
     else if (mode === 'room') leaveRoom();
     else if (mode === 'sit') leaveSit();

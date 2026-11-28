@@ -16,6 +16,7 @@ type StageDebug = {
   open(id: string): void;
   back(): void;
   facility(id: string): void;
+  holdTween(k: number | null): void;
   game: Record<string, unknown> & { state(): { state: string; combo: number; best: number }; step(dt: number, n: number): unknown[] };
 };
 
@@ -38,6 +39,27 @@ async function windowByPath(name: string): Promise<Page> {
     await new Promise((r) => setTimeout(r, 100));
   }
   throw new Error(`window ${name} not found`);
+}
+
+/**
+ * 每条用例自己保证小岛窗口在、且回到主岛首页：前一条用例中途失败也不会连带后面"找不到窗口"。
+ */
+async function readyStage(): Promise<Page> {
+  if (!app.windows().some((p) => p.url().includes('stage.html') && !p.isClosed())) {
+    const pet = await windowByPath('pet');
+    await pet.evaluate(() => window.kanshan.stage.open());
+  }
+  const stage = await windowByPath('stage');
+  await stage.waitForFunction(() => (window.__stage?.frames ?? 0) > 3, null, { timeout: 60_000 });
+  await stage.evaluate(() => window.__stage.holdTween(null));
+  for (let i = 0; i < 4; i++) {
+    const mode = await stage.evaluate(() => window.__stage.mode());
+    if (mode === 'home') break;
+    await stage.evaluate(() => window.__stage.back());
+    await stage.waitForFunction(() => window.__stage.mode() === 'home' || window.__stage.mode() === 'islet', null, { timeout: 30_000 }).catch(() => undefined);
+  }
+  await stage.waitForFunction(() => window.__stage.mode() === 'home' && !(window.__stage as unknown as { busy(): boolean }).busy(), null, { timeout: 30_000 });
+  return stage;
 }
 
 const stageBounds = () => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stage.html'))!.getBounds());
@@ -96,7 +118,7 @@ test('小岛是独立的不透明无边框窗口：安全边界、默认与最�
 });
 
 test('第一档：广场看山 / 热榜码头 / 旧书店 → 宣纸浮层里是真实的随手问 / 看山报 / 高赞猜猜猜', async () => {
-  const stage = await windowByPath('stage');
+  const stage = await readyStage();
   const cases: [string, string, string][] = [
     ['kanshan', '随手问', 'paper-ask'],
     ['matou', '今日看山报', 'paper-brief'],
@@ -122,7 +144,7 @@ test('第一档：广场看山 / 热榜码头 / 旧书店 → 宣纸浮层里是
 });
 
 test('第二档：分岔剧场 → 帮我拿主意；同路人小屋 → 说说心事 / 看山记得', async () => {
-  const stage = await windowByPath('stage');
+  const stage = await readyStage();
   await stage.evaluate(() => window.__stage.open('fencha'));
   const room = stage.locator('.room--live');
   await expect(room).toBeVisible({ timeout: 30_000 });
@@ -145,7 +167,7 @@ test('第二档：分岔剧场 → 帮我拿主意；同路人小屋 → 说说�
 });
 
 test('听雨亭陪坐不弹任何功能窗', async () => {
-  const stage = await windowByPath('stage');
+  const stage = await readyStage();
   await stage.evaluate(() => window.__stage.open('rain'));
   await stage.waitForFunction(() => !document.querySelector<HTMLElement>('.sit-back')!.hidden, null, { timeout: 30_000 });
   await expect(stage.locator('.paper--open, .room--live')).toHaveCount(0);
@@ -154,7 +176,7 @@ test('听雨亭陪坐不弹任何功能窗', async () => {
 });
 
 test('运动副岛：颠球最高分写进 prefs.juggleBest', async () => {
-  const stage = await windowByPath('stage');
+  const stage = await readyStage();
   const before = await stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.juggleBest));
   expect(before).toBe(0);
   await stage.evaluate(() => window.__stage.open('sports'));
@@ -180,8 +202,26 @@ test('运动副岛：颠球最高分写进 prefs.juggleBest', async () => {
   await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
 });
 
+test('进场镜头补间还没停稳时点「← 回到主岛」/「退出球局」：立即打断并飞回（不吞点击）', async () => {
+  const stage = await readyStage();
+  await stage.evaluate(() => window.__stage.open('sports'));
+  await stage.waitForFunction(() => window.__stage.mode() === 'islet' && !document.querySelector<HTMLElement>('.islet-back')!.hidden, null, { timeout: 30_000 });
+  // 把进球场的补间冻在半路（模拟快机器上游戏已就绪、镜头还在飞）
+  await stage.evaluate(() => { window.__stage.facility('soccer'); window.__stage.holdTween(0.5); });
+  await stage.waitForFunction(() => window.__stage.game.state().state === 'ready', null, { timeout: 30_000 });
+  await stage.locator('.hud__back').click();
+  await stage.evaluate(() => window.__stage.holdTween(null));
+  await stage.waitForFunction(() => window.__stage.mode() === 'islet', null, { timeout: 30_000 });
+  // 再来一次：半路直接点左上角回主岛
+  await stage.evaluate(() => { window.__stage.facility('soccer'); window.__stage.holdTween(0.4); });
+  await stage.waitForFunction(() => window.__stage.mode() === 'play', null, { timeout: 30_000 });
+  await stage.locator('.islet-back').click();
+  await stage.evaluate(() => window.__stage.holdTween(null));
+  await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
+});
+
 test('展开大窗 / 缩回小窗；拖小后界面紧凑、无横向滚动；几何被记住', async () => {
-  const stage = await windowByPath('stage');
+  const stage = await readyStage();
   const small = await stageBounds();
   await stage.locator('.win-btn[data-act="size"]').click();
   await expect(stage.locator('.win-btn[data-act="size"]')).toHaveText('缩回小窗');

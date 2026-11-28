@@ -31,6 +31,8 @@ function candidateDirs(outfit: Outfit): string[] {
     if (process.env.KANSHAN_ASSETS_DIR) dirs.push(resolve(process.env.KANSHAN_ASSETS_DIR));
     if (app.isPackaged) dirs.push(join(process.resourcesPath, 'kanshan-assets'));
     dirs.push(join(root, '刘看山素材', '刘看山动态'));
+    // 与 xieyao-stage 的 tools/extract-kanshan.mjs 对齐：素材包解压在 release/materials/ 下时也能直接找到
+    dirs.push(join(root, 'release', 'materials', '刘看山素材', '刘看山动态'));
   } else {
     if (process.env.KANSHAN_AURORA_DIR) dirs.push(resolve(process.env.KANSHAN_AURORA_DIR));
     if (app.isPackaged) dirs.push(join(process.resourcesPath, 'kanshan-aurora'));
