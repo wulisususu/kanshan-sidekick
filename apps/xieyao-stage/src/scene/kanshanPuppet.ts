@@ -98,7 +98,7 @@ export interface PuppetPose {
   lean: number;
   hop: number;
   /** 1 = 面朝屏幕右（素材原向），-1 = 镜像朝左 */
-  facing: 1 | -1;
+  facing: number; // ±1 = 朝右 / 朝左；转身时连续过渡（纸片翻面），击球那一刻一定是 ±1
 }
 
 export class KanshanPuppet {

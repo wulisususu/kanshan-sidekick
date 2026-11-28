@@ -4,7 +4,9 @@
  * 一切动作都由物理状态驱动，不循环播放任何"自带球"的动画：
  *   1. 球：240 Hz 定步长积分（重力 + 旋转马格努斯 + 风偏 + 空气阻力），落地弹两下、滚开、停住。
  *   2. 预判：每次出脚后用同一个积分器把球"快进"到可击球高度，得到确切落点 → 看山按需要的速度跑过去
- *      （晃悠里的迈步帧 + 前倾 + 颠步，脚下碎草），提前站定、微蹲、把脚往后收（蓄力）。落点圈同时泛起提示环。
+ *      （纸偶两条腿反相正弦迈步，步频跟着跑速走 + 轻微前倾 + 落脚小颠，起跑急停平滑过渡，不切序列帧），
+ *      提前站定、微蹲、把脚往后收（蓄力）。落点圈同时泛起提示环。
+ *   2b. 开球前：看山先跑到球边，一脚一脚把球拨回中圈开球点，站定后才提示"挑球开颠"——人和球永远在画面中央。
  *   3. 触球：玩家按下那一刻（按事件时间戳落到对应的子步，不受帧率影响），解出前腿该转的角度，
  *      让"脚背 + 球半径"正好落在球心上——球心严格从脚尖的世界坐标起飞。随后 35 ms 顿帧、球压扁回弹、
  *      看山微微拉伸、星芒 + 碎草（雨天水花）+ 合成踢球声。
@@ -31,6 +33,18 @@ const HITSTOP = 0.035;
 const BUFFER = 0.1;     // 早按缓冲：球 0.1 秒内就进可踢区时，先记下这一下
 const BEST_KEY = 'xieyao.juggleBest';
 const JUMP_H = 0.42, JUMP_T = 0.3;
+const ROLL_K = 1.25;    // 草上滚动：和速度成正比的阻力（v' = -k·v - c）
+const ROLL_C = 0.8;     //          + 恒定的滚动摩擦，球在有限时间里停稳（纯指数衰减尾巴太长）
+const ROLL_STOP = 0.03; // 低于这个速度球就停了
+/** 以 v0 在草上滚，能滚多远（上面那条阻力方程的解析解） */
+const rollDist = (v0: number) => v0 / ROLL_K - (ROLL_C / (ROLL_K * ROLL_K)) * Math.log(1 + (v0 * ROLL_K) / ROLL_C);
+/** 想让球正好滚 d 米停住，该给多大初速度（二分反解） */
+function rollSpeedFor(d: number) {
+  let lo = 0, hi = 8;
+  for (let i = 0; i < 30; i++) { const m = (lo + hi) / 2; if (rollDist(m) < d) lo = m; else hi = m; }
+  return (lo + hi) / 2;
+}
+const KICKOFF_R = 0.3;  // 球停在开球点这么近就算"带回中圈"了
 
 type Tier = 'perfect' | 'good' | 'save';
 type State = 'idle' | 'fetch' | 'ready' | 'play' | 'miss' | 'result';
@@ -114,7 +128,7 @@ function ringMaterial() {
 
 interface Ball { p: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; q: THREE.Quaternion; ground: boolean }
 
-export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3 } {
+export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3; bounds(): THREE.Vector2; present(on: boolean): void } {
   const group = new THREE.Group();
   const puppet = new KanshanPuppet(S);
   void puppet.load();
@@ -149,6 +163,10 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   const gy = venue.groundY;
   const X = venue.axisX.clone(), Z = venue.axisZ.clone();
   const rest = C.clone().setY(gy + R);
+  /** 球的活动边界（相对场心）：球门口里能滚进网兜，其余边线外只留半米 */
+  function ballLimit(lz: number) {
+    return new THREE.Vector2(venue.half.x + (Math.abs(lz) < 1.45 ? 0.62 : 0.45), venue.half.y + 0.45);
+  }
 
   const ball: Ball = { p: rest.clone(), v: new THREE.Vector3(), w: new THREE.Vector3(), q: new THREE.Quaternion(), ground: true };
 
@@ -172,7 +190,10 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   let lastWall = performance.now();
 
   // 看山（立牌根部，地面）
-  const ks = { p: C.clone().setY(gy), v: new THREE.Vector3(), facing: 1 as 1 | -1, phase: 0, hop: 0, vy: 0, air: false, stepAcc: 0 };
+  // runK：跑动权重（0 站 → 1 跑，平滑起跑 / 急停）；turn：立牌朝向的连续值（转身像纸片翻个面）
+  const ks = { p: C.clone().setY(gy), v: new THREE.Vector3(), facing: 1 as 1 | -1, phase: 0, hop: 0, vy: 0, air: false, stepAcc: 0, runK: 0, turn: 1 };
+  let presented = false;           // 看山在不在运动岛上（漫游时就站在中圈等你）
+  let pushCd = 0;                  // 带球：两次拨球之间的间隔
   let target = ks.p.clone();
   let plan: { t: number; p: THREE.Vector3; header: boolean } | null = null; // 预判：多久后、球在哪儿到达可击高度
   let planAge = 0;
@@ -199,17 +220,18 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     } else {
       // 草上滚：摩擦减速，转速跟上滚动
       const vh = new THREE.Vector3(b.v.x, 0, b.v.z);
-      vh.multiplyScalar(Math.exp(-1.25 * dt));
-      if (vh.length() < 0.03) vh.set(0, 0, 0);
+      const sp0 = vh.length();
+      const sp1 = sp0 * Math.exp(-ROLL_K * dt) - ROLL_C * dt;
+      if (sp1 < ROLL_STOP || sp0 < 1e-6) vh.set(0, 0, 0); else vh.multiplyScalar(sp1 / sp0);
       b.v.set(vh.x, 0, vh.z);
       b.p.addScaledVector(b.v, dt);
       b.w.copy(new THREE.Vector3(0, 1, 0).cross(vh).multiplyScalar(-1 / R));
     }
-    // 不滚出副岛：球门里停在网上，边线外几米是岛沿
+    // 不滚出观赛画面：球门里停在网上，边线外半米就像撞上场边的软挡板（观赛机位按这个范围取景）
     const lx = b.p.clone().sub(C).dot(X), lz = b.p.clone().sub(C).dot(Z);
-    const lim = venue.half.clone().add(new THREE.Vector2(Math.abs(lz) < 1.5 ? 0.75 : 1.6, 1.25));
-    if (Math.abs(lx) > lim.x) { b.p.addScaledVector(X, (Math.sign(lx) * lim.x - lx)); b.v.addScaledVector(X, -1.6 * b.v.dot(X)); }
-    if (Math.abs(lz) > lim.y) { b.p.addScaledVector(Z, (Math.sign(lz) * lim.y - lz)); b.v.addScaledVector(Z, -1.6 * b.v.dot(Z)); }
+    const lim = ballLimit(lz);
+    if (Math.abs(lx) > lim.x) { b.p.addScaledVector(X, (Math.sign(lx) * lim.x - lx)); b.v.addScaledVector(X, -1.45 * b.v.dot(X)); }
+    if (Math.abs(lz) > lim.y) { b.p.addScaledVector(Z, (Math.sign(lz) * lim.y - lz)); b.v.addScaledVector(Z, -1.45 * b.v.dot(Z)); }
     // 自转
     const wl = b.w.length();
     if (wl > 1e-4) b.q.premultiply(new THREE.Quaternion().setFromAxisAngle(b.w.clone().divideScalar(wl), wl * dt));
@@ -227,7 +249,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       const lx = b.p.clone().sub(C).dot(X), lz = b.p.clone().sub(C).dot(Z);
       const toGoal = (venue.half.x - Math.abs(lx)) < (venue.half.y - Math.abs(lz)) * 1.6;
       const dir = toGoal ? X.clone().multiplyScalar(Math.sign(lx) || 1) : Z.clone().multiplyScalar(Math.sign(lz) || 1);
-      const vh = new THREE.Vector3(b.v.x, 0, b.v.z).multiplyScalar(0.5).addScaledVector(dir, 2.3);
+      const vh = new THREE.Vector3(b.v.x, 0, b.v.z).multiplyScalar(0.4).addScaledVector(dir, 1.6);
       b.v.set(vh.x, sp, vh.z);
     }
     if (sp > 0.9) {
@@ -369,7 +391,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     puppet.pose.lean = 0;
     puppet.pose.sx = 1;
     puppet.pose.sy = 1;
-    puppet.pose.facing = ks.facing;
+    puppet.pose.facing = ks.turn = ks.facing; // 击球那一刻立牌一定是正面（不在翻面途中）
     puppet.face(sv.camera);
     puppet.apply();
     const foot = puppet.footContact(theta);
@@ -390,6 +412,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     puppet.pose.hop = ks.hop;
     puppet.pose.sx = puppet.pose.sy = 1;
     puppet.pose.lean = 0;
+    puppet.pose.facing = ks.turn = ks.facing;
     puppet.apply();
     const h2 = puppet.headContact().addScaledVector(axes().n, OFF);
     ball.p.copy(h2).add(new THREE.Vector3(0, R, 0));
@@ -420,7 +443,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       const s = screenOf(puppet.headContact().add(new THREE.Vector3(0, 0.35, 0)));
       sv.hud.pop(kind === 'header' ? TIER_TEXT.header : TIER_TEXT[tier], kind === 'header' ? 'perfect' : tier, s.x, s.y);
     }
-    if (milestone) { sv.sfx.milestone(); venue.flash(1); cheerT = 0.75; }
+    if (milestone) { sv.sfx.milestone(); venue.flash(1); cheerT = ks.p.distanceTo(target) < 0.2 ? 0.75 : 0; } // 要跑位就不挥手，免得跑起来切帧
     if (kind === 'header') venue.flash(0.8);
     sv.hud.set(combo, Math.max(best, combo));
     const sc = screenOf(at), sb = screenOf(ball.p);
@@ -453,69 +476,84 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   function animate(dt: number, t: number) {
     const p = puppet.pose;
     // 顿帧：整只看山停在触球那一帧（脚背贴着球）
-    if (hitstop > 0) { p.facing = ks.facing; return; }
+    if (hitstop > 0) { p.facing = ks.turn = ks.facing; return; }
     const speed = Math.hypot(ks.v.x, ks.v.z);
     const { x } = axes();
+    // 朝向：横向速度够大才转身（纵深方向跑时 x 分量很小，不能来回翻）
+    const vx = ks.v.dot(x);
+    if (!ks.air && Math.abs(vx) > 0.3) ks.facing = vx > 0 ? 1 : -1;
+    // 跑动权重：平滑起跑 / 急停，全程都是纸偶模式，不切序列帧
+    const runWant = speed > 0.25 && !ks.air ? 1 : 0;
+    ks.runK += (runWant - ks.runK) * Math.min(1, dt * (runWant ? 10 : 7));
+    const running = ks.runK > 0.5;
+
+    // ---- 站姿（不跑时的样子） ----
+    p.mode = 'puppet';
+    p.frame = t * 10; // 身子用官方待机帧慢慢呼吸
     p.sx = 1; p.sy = 1; p.lean = 0; p.legBack = 0;
-    if (!legAnim) p.legFront = 0;
+    p.legFront = 0;
     p.hop = ks.hop;
-    const running = speed > 0.35 && !ks.air;
-    if (running) {
-      ks.facing = ks.v.dot(x) >= 0 ? 1 : -1;
-      ks.phase += speed * dt * 4.6;
-      p.lean = 0.12 * Math.min(1, speed / 3);
-      p.hop = ks.hop + Math.abs(Math.sin(ks.phase * Math.PI)) * 0.05 * Math.min(1, speed / 2);
-      if (puppet.has('sway')) {
-        p.mode = 'frame'; p.sheet = 'sway';
-        p.frame = 4 + (Math.floor(ks.phase * 6) % 12);
-      } else {
-        p.mode = 'puppet';
-        p.legBack = Math.sin(ks.phase * Math.PI) * 0.5;
-        p.legFront = -Math.sin(ks.phase * Math.PI) * 0.5;
-      }
-      // 脚下碎草 / 水花
-      ks.stepAcc += speed * dt;
-      if (ks.stepAcc > 0.45) {
+    if (speed < 0.25) {
+      if (state === 'play') ks.facing = plannedFacing;
+      if (state === 'fetch') ks.facing = fetchFacing;
+    }
+    // 球快到了：微蹲、前腿往后收（蓄力）
+    const tc = plan ? plan.t : 9;
+    if (state === 'play' && !plan?.header && tc < 0.5 && !legAnim) {
+      const k = 1 - tc / 0.5;
+      p.sy = 1 - 0.045 * k;
+      p.sx = 1 + 0.025 * k;
+      p.legFront = -0.22 * k;
+      p.legBack = 0.06 * k;
+      p.lean = 0.03 * k;
+    }
+    if (state === 'ready') { p.sy = 0.985 + 0.01 * Math.sin(t * 3); p.legFront = -0.1; }
+    if (state === 'idle') p.sy = 1 + 0.008 * Math.sin(t * 2.2);
+    if (ks.air) { p.legBack = 0.35; p.legFront = Math.max(p.legFront, 0.55); }
+    if (state === 'miss' || state === 'result') {
+      // 漏接：停住、身子一塌、轻轻摇两下头（纸偶自己做，不切帧）
+      oopsT += dt;
+      p.sy = 0.955; p.sx = 1.02;
+      p.lean = -0.04 + Math.sin(oopsT * 11) * 0.025 * Math.max(0, 1 - oopsT / 0.9);
+    }
+
+    // ---- 跑：两条腿反相正弦交替迈步，步频跟跑速，落脚时身子轻轻一沉 ----
+    if (ks.runK > 0.002) {
+      const cadence = THREE.MathUtils.clamp(2.6 + speed * 1.1, 3.2, 7.0); // 每秒迈几步
+      ks.phase += cadence * 0.5 * dt;                                      // 一个周期 = 左右各一步
+      const ph = ks.phase * Math.PI * 2;
+      const amp = THREE.MathUtils.clamp(0.34 + speed * 0.09, 0.4, 0.62);
+      const sw = Math.sin(ph);
+      const k = ks.runK;
+      const sp = Math.min(1, speed / 2.2);
+      p.legFront = THREE.MathUtils.lerp(p.legFront, sw * amp, k);
+      p.legBack = THREE.MathUtils.lerp(p.legBack, -sw * amp, k);
+      p.lean = THREE.MathUtils.lerp(p.lean, 0.05 + 0.07 * sp, k);
+      const mid = 0.5 + 0.5 * Math.cos(ph * 2); // 1 = 两腿并拢（腾起最高），0 = 迈开落脚
+      p.hop = ks.hop + 0.03 * k * (0.4 + 0.6 * sp) * mid;
+      p.sy *= 1 - 0.018 * k * (1 - mid);
+      p.sx *= 1 + 0.01 * k * (1 - mid);
+      // 脚下碎草 / 水花：每落一脚溅一点
+      ks.stepAcc += cadence * dt * k;
+      if (ks.stepAcc > 2) {
         ks.stepAcc = 0;
         const wet = WORLD.uRain.value > 0.3;
         sv.fx.burst({ at: ks.p.clone().setY(gy + 0.03), kind: wet ? 'water' : 'grass', count: 3, dir: new THREE.Vector3(-ks.v.x, 1.2, -ks.v.z), spread: 0.7, speed: [0.5, 1.1], size: [0.018, 0.035], ground: gy + 0.02, life: [0.25, 0.45] });
       }
-    } else {
-      p.mode = 'puppet';
-      p.frame = t * 10;
-      if (state === 'play' || state === 'ready') ks.facing = state === 'ready' ? ks.facing : plannedFacing;
-      // 球快到了：微蹲、前腿往后收（蓄力）
-      const tc = plan ? plan.t : 9;
-      if (state === 'play' && !plan?.header && tc < 0.5 && !legAnim) {
-        const k = 1 - tc / 0.5;
-        p.sy = 1 - 0.045 * k;
-        p.sx = 1 + 0.025 * k;
-        p.legFront = -0.22 * k;
-        p.legBack = 0.06 * k;
-        p.lean = 0.03 * k;
-      }
-      if (state === 'ready') { p.sy = 0.985 + 0.01 * Math.sin(t * 3); p.legFront = -0.1; }
-      if (ks.air) { p.legBack = 0.35; p.legFront = Math.max(p.legFront, 0.55); }
     }
-    if (cheerT > 0 && !running && !ks.air && puppet.has('greet')) {
+    // 欢呼：只在站定时挥挥手（起跑前就收住，不在跑动里切帧）
+    if (cheerT > 0 && ks.runK < 0.05 && !ks.air && !legAnim && puppet.has('greet')) {
       p.mode = 'frame'; p.sheet = 'greet';
       p.frame = 14 + (0.75 - cheerT) * 22;
-    }
-    if (state === 'miss' || state === 'result') {
-      // 漏接：停住、身子一塌、轻轻摇头（晃悠第 0 帧是闭眼的那一下）
-      oopsT += dt;
-      if (!running) {
-        if (puppet.has('sway') && oopsT < 2.2) { p.mode = 'frame'; p.sheet = 'sway'; p.frame = 0; }
-        p.sy = 0.955; p.sx = 1.02;
-        p.lean = -0.04 + Math.sin(oopsT * 11) * 0.025 * Math.max(0, 1 - oopsT / 0.9);
-      }
-    }
+    } else if (running) cheerT = 0;
     // 出脚：从接触角继续抽上去，再收回
+    // 收腿时回到"这一帧本来的腿位"（站姿或跑步摆腿），不跳回 0 再接跑步
     if (legAnim) {
       const a = legAnim;
+      const base = p.legFront;
       a.t += dt;
       if (a.t < a.dur) p.legFront = THREE.MathUtils.lerp(a.from, a.to, a.t / a.dur);
-      else if (a.t < a.dur + a.back) p.legFront = THREE.MathUtils.lerp(a.to, 0, THREE.MathUtils.smoothstep(a.t - a.dur, 0, a.back));
+      else if (a.t < a.dur + a.back) p.legFront = THREE.MathUtils.lerp(a.to, base, THREE.MathUtils.smoothstep(a.t - a.dur, 0, a.back));
       else legAnim = null;
       p.mode = 'puppet';
     }
@@ -525,7 +563,10 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       p.sy *= 1 + 0.065 * k;
       p.sx *= 1 - 0.04 * k;
     }
-    p.facing = ks.facing;
+    // 转身：立牌像纸片一样翻个面（约 0.12 秒），不瞬间镜像
+    ks.turn += (ks.facing - ks.turn) * Math.min(1, dt * 22);
+    if (Math.abs(ks.turn - ks.facing) < 0.02) ks.turn = ks.facing;
+    p.facing = Math.abs(ks.turn) < 0.08 ? Math.sign(ks.turn || ks.facing) * 0.08 : ks.turn;
   }
 
   function moveKanshan(dt: number) {
@@ -535,7 +576,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     if (state === 'play' || state === 'fetch') {
       const tLeft = plan ? Math.max(0.12, plan.t - 0.18) : 0.6;
       const need = dist / tLeft;
-      const sp = state === 'fetch' ? Math.min(2.4, Math.max(dist / 0.6, 1.2)) : Math.min(5.8, Math.max(need, dist > 0.08 ? 1.5 : 0));
+      const sp = state === 'fetch' ? Math.min(2.6, Math.max(dist / 0.4, 1.7)) : Math.min(5.8, Math.max(need, dist > 0.08 ? 1.5 : 0));
       if (dist > 0.03) want = to.clone().normalize().multiplyScalar(Math.min(sp, dist / Math.max(dt, 1e-3)));
     }
     if (state === 'miss' || state === 'result' || ks.air) want.set(0, 0, 0);
@@ -579,28 +620,63 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       if (plan?.header ? ks.air && Math.abs(ball.p.y - puppet.headContact().y - R) < 0.04 : L.ly <= (debug.autoH as number) && !ks.air) onTap();
     }
     if (debug.auto && state === 'ready' && stateT > 0.6) onTap();
+    if (state === 'fetch') fetchStep(dt);
     moveKanshan(dt);
-    if (state === 'fetch' && ks.p.distanceTo(target) < 0.06 && Math.hypot(ks.v.x, ks.v.z) < 0.3) {
-      ks.facing = fetchFacing;
-      state = 'ready';
-      stateT = 0;
-      sv.hud.hint(matchMedia('(pointer: coarse)').matches ? '轻点屏幕：挑球开颠' : '点击 / 空格：挑球开颠');
-    }
     if (state === 'miss' && ball.ground && ball.v.length() < 0.05 && stateT > 1.4) finish();
     void t;
   }
 
+  // ---- 开球前：捡球 → 一脚一脚拨回中圈 → 站定 ----
   let fetchFacing: 1 | -1 = 1;
   function fetch() {
-    // 走到球边，摆好挑球的位置
-    const { x, n } = axes();
-    const fx: 1 | -1 = ball.p.clone().sub(C).dot(X) > 0 ? -1 : 1; // 面朝场心挑球
-    fetchFacing = fx;
-    target = ball.p.clone().addScaledVector(x, -fx * REACH_SERVE).addScaledVector(n, -OFF).setY(gy);
     plan = null;
     state = 'fetch';
     stateT = 0;
+    pushCd = 0;
     sv.hud.hint('');
+    fetchStep(0);
+  }
+  /** 球离开球点多远、往哪拨；看山站到球的"后侧"（面朝开球点），球在他脚前 */
+  function fetchStep(dt: number) {
+    pushCd = Math.max(0, pushCd - dt);
+    const { x, n } = axes();
+    const toSpot = rest.clone().sub(ball.p).setY(0);
+    const d = toSpot.length();
+    const home = d < KICKOFF_R;
+    if (home) fetchFacing = 1; // 开球：面朝右挑球
+    else {
+      const sx = toSpot.dot(x);
+      if (Math.abs(sx) > 0.25 * d || stateT < 1e-6) fetchFacing = sx >= 0 ? 1 : -1; // 拨球方向基本是纵深时别来回翻身
+    }
+    target = ball.p.clone().addScaledVector(x, -fetchFacing * REACH_SERVE).addScaledVector(n, -OFF).setY(gy);
+    const ballSpeed = Math.hypot(ball.v.x, ball.v.z);
+    const still = ball.ground && ballSpeed < 0.2;
+    const ksSpeed = Math.hypot(ks.v.x, ks.v.z);
+    // 远处：边跑边趁球还在慢慢滚时再补一脚（像带球）；最后一脚要等球停稳，才拨得准
+    const last = d < 1.0;
+    const canPush = ball.ground && (last ? still : ballSpeed < 0.6);
+    const atBall = ks.p.distanceTo(target) < (last ? 0.14 : 0.2) && ksSpeed < (last ? 0.9 : 2.0);
+    if (!home && canPush && atBall && pushCd <= 0) {
+      // 拨一脚：初速度按草地阻力反解成"正好滚到开球点停住"，一脚最多滚 1.6 米，远了就边跑边多拨几脚
+      const roll = Math.min(d, 1.6);
+      const v0 = rollSpeedFor(roll);
+      ball.v.copy(toSpot.normalize().multiplyScalar(v0));
+      ball.ground = true;
+      pushCd = 0.3;
+      ks.facing = fetchFacing;
+      legAnim = { t: 0, from: puppet.pose.legFront, to: 0.62, dur: 0.09, back: 0.22 };
+      sv.sfx.bounce(1.0);
+      const wet = WORLD.uRain.value > 0.3;
+      sv.fx.burst({ at: ball.p.clone().setY(gy + 0.03), kind: wet ? 'water' : 'grass', count: 4, dir: new THREE.Vector3(0, 1, 0), spread: 0.8, speed: [0.5, 1.2], size: [0.018, 0.035], ground: gy + 0.02, life: [0.25, 0.45] });
+      debug.pushes = (debug.pushes as number) + 1;
+    }
+    if (home && still && ks.p.distanceTo(target) < 0.06 && ksSpeed < 0.3) {
+      ball.v.set(0, 0, 0);
+      ks.facing = fetchFacing;
+      state = active ? 'ready' : 'idle';
+      stateT = 0;
+      if (active) sv.hud.hint(matchMedia('(pointer: coarse)').matches ? '轻点屏幕：挑球开颠' : '点击 / 空格：挑球开颠');
+    }
   }
 
   function finish() {
@@ -649,15 +725,34 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     void t;
   }
 
+  let stepping = false;
   const debug: Record<string, unknown> = {
+    /** 脚本用：按固定 dt 手动推进 n 帧（模拟真机 60fps），返回每帧的姿态采样 */
+    manual: false,
+    step: (dt: number, n: number) => {
+      const out: unknown[] = [];
+      stepping = true;
+      let now = lastWall;
+      for (let i = 0; i < n; i++) { now += dt * 1000; self.update(dt, now); out.push((debug.where as () => unknown)()); }
+      stepping = false;
+      return out;
+    },
     auto: false, autoH: H_IDEAL, freezeOnHit: false, frozen: false, lastHit: null,
     state: () => ({ state, combo, best, ballH: +(ball.p.y - gy).toFixed(3), plan: plan ? +plan.t.toFixed(3) : null, ks: ks.p.toArray().map((v) => +v.toFixed(2)) }),
-    THETA_IDEAL, REACH_IDEAL,
+    THETA_IDEAL, REACH_IDEAL, pushes: 0,
+    /** 脚本用：球、看山头顶、球的活动边界四角在屏幕上的像素位置 */
+    screen: () => {
+      const lim = [ballLimit(0).x, ballLimit(9).y];
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => screenOf(C.clone().addScaledVector(X, a * lim[0]).addScaledVector(Z, b * lim[1]).setY(gy)));
+      return { ball: screenOf(ball.p), head: screenOf(puppet.headContact()), feet: screenOf(ks.p), corners };
+    },
+    /** 脚本用：看山和球离开场心多远（米，场地坐标） */
+    where: () => ({ ks: [+ks.p.clone().sub(C).dot(X).toFixed(2), +ks.p.clone().sub(C).dot(Z).toFixed(2)], ball: [+ball.p.clone().sub(C).dot(X).toFixed(2), +ball.p.clone().sub(C).dot(Z).toFixed(2)], runK: +ks.runK.toFixed(2), legs: [+puppet.pose.legBack.toFixed(3), +puppet.pose.legFront.toFixed(3)], mode: puppet.pose.mode, facing: +puppet.pose.facing.toFixed(2), hop: +puppet.pose.hop.toFixed(3), lean: +puppet.pose.lean.toFixed(3), spd: +Math.hypot(ks.v.x, ks.v.z).toFixed(2), state }),
   };
 
   sv.hud.onAgain = again;
 
-  return {
+  const self = {
     id: 'soccerJuggle',
     title: '看山足球颠球',
     group,
@@ -666,39 +761,53 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     get active() { return active; },
     /** 镜头该看着谁：平时跟看山，漏接后跟着滚走的球 */
     focus() { return state === 'miss' || state === 'result' ? ks.p.clone().lerp(ball.p, 0.65) : ks.p.clone(); },
+    /** 球能滚到的最远处（相对场心，含球门网兜）：观赛机位按它取景 */
+    bounds() { return new THREE.Vector2(ballLimit(0).x, ballLimit(9).y); },
+    /** 上岛 / 离岛：漫游时看山就站在中圈开球点旁边，脚边是球 */
+    present(on: boolean) {
+      presented = on;
+      puppet.mesh.visible = on;
+      ksShadow.visible = on;
+      if (on) {
+        ball.p.copy(rest); ball.v.set(0, 0, 0); ball.w.set(0, 0, 0); ball.ground = true;
+        const { x, n } = axes();
+        ks.p.copy(rest).addScaledVector(x, -REACH_SERVE).addScaledVector(n, -OFF).setY(gy);
+        ks.v.set(0, 0, 0);
+        ks.facing = 1; ks.turn = 1; ks.runK = 0; ks.hop = 0; ks.air = false;
+        state = 'idle';
+        legAnim = null;
+      }
+      sync(0);
+    },
     start() {
       active = true;
-      combo = 0;
-      headerNext = false;
+      presented = true;
       puppet.mesh.visible = true;
       ksShadow.visible = true;
-      // 看山从桥那头小跑进场：站在球旁边
-      ks.p.copy(C).addScaledVector(X, -3.2).addScaledVector(Z, 0.4).setY(gy);
-      ks.v.set(0, 0, 0);
-      ks.facing = 1;
+      combo = 0;
+      headerNext = false;
+      cheerT = 0;
+      sv.hud.hideResult();
       sv.hud.show(true);
       sv.hud.set(0, best);
+      // 球在哪都一样：看山先把它带回中圈开球点，站定了才提示开颠
       fetch();
     },
+    /** 退出球局：看山和球留在原地（回到漫游，镜头还看得见），不瞬移 */
     stop() {
       active = false;
       state = 'idle';
       plan = null;
-      puppet.mesh.visible = false;
-      ksShadow.visible = false;
+      headerNext = false;
+      buffered = -1;
+      taps.length = 0;
       sv.hud.show(false);
-      sv.fx.clear();
-      // 场地复位成静止陈设：球回到中点（镜头已经离开球场）
-      ball.p.copy(rest);
-      ball.v.set(0, 0, 0);
-      ball.w.set(0, 0, 0);
-      ball.ground = true;
       debug.frozen = false;
-      sync(0);
     },
     tap(at: number) { if (active) taps.push(at); },
     update(dt: number, now: number) {
-      if (!active) { sync(now / 1000); return; }
+      if (debug.manual && !stepping) { sync(now / 1000); return; } // 脚本按固定步长手动推进时，主循环只渲染
+      if (!presented) { lastWall = now; sync(now / 1000); return; }
       if (debug.frozen) { sync(now / 1000); return; }
       // 子步与墙钟对齐：按下的时间戳落到对应子步里判定（低帧率也准）
       const start = Math.max(lastWall, now - dt * 1000);
@@ -719,4 +828,5 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       sync(now / 1000);
     },
   };
+  return self;
 }

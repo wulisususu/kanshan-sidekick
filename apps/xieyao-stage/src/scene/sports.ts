@@ -141,6 +141,18 @@ function netMaterial() {
   });
 }
 
+export interface Facility {
+  id: 'soccer' | 'court';
+  name: string;
+  tagline: string;
+  /** 悬停提示第三行 */
+  hint: string;
+  /** 点选代理（不渲染） */
+  pick: THREE.Object3D;
+  /** 现在能不能玩（预留空地 = false，只出提示） */
+  ready: boolean;
+}
+
 export interface SportsIslet {
   group: THREE.Group;
   venue: Venue;
@@ -150,6 +162,10 @@ export interface SportsIslet {
   pick: THREE.Object3D[];
   /** 灯塔光晕（悬停时一起亮一点） */
   glows: THREE.Sprite[];
+  /** 上岛自由漫游：旋转中心（整座副岛的中心）+ 初始机位 */
+  orbit: { target: THREE.Vector3; pos: THREE.Vector3; minDistance: number; maxDistance: number };
+  /** 岛上的设施：漫游时悬停出提示、点击进入（二期篮球场挂在预留空地上，先占好入口） */
+  facilities: Facility[];
   update(t: number, dt: number): void;
 }
 
@@ -408,6 +424,14 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
   const pickReserve = new THREE.Mesh(new THREE.BoxGeometry(8, 3, 8), new THREE.MeshBasicMaterial({ visible: false }));
   pickReserve.position.set(C.x + RESERVE.x, C.y + 1, C.z + RESERVE.z);
   pickReserve.updateMatrixWorld();
+  // 漫游时的设施点选：足球场（白线 + 球门网兜）、红土预留空地
+  const pickPitch = new THREE.Mesh(new THREE.BoxGeometry(hx * 2 + 2.0, 2.6, hz * 2 + 1.2), new THREE.MeshBasicMaterial({ visible: false }));
+  pickPitch.position.set(C.x, C.y + 1.1, C.z);
+  pickPitch.updateMatrixWorld();
+  const facilities: Facility[] = [
+    { id: 'soccer', name: '草地足球场', tagline: '看山足球颠球：完美 / 刚好 / 擦边救球', hint: '点一下 · 坐到观赛席开踢', pick: pickPitch, ready: true },
+    { id: 'court', name: '红土空地', tagline: '二期在这里铺一块篮球半场', hint: '敬请期待', pick: pickReserve, ready: false },
+  ];
 
   // ---- 灯塔开关：暴雨、深夜自动点亮 ----
   let lampK = 0, flashK = 0;
@@ -419,8 +443,8 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
     half: new THREE.Vector2(hx, hz),
     groundY: C.y + 0.012,
     goals,
-    // 从西南侧看过去：背景是雪山，避开头顶松林老树屿的岩尖
-    shot: { pos: W(-2.5, 3.3, 8.8), target: W(0.9, 1.15, -0.6) },
+    // 观赛方向：从南侧略偏西、抬高看过去（背景是雪山）；main.ts 按画幅把整片球场 + 漏球范围装进画面再定距离
+    shot: { pos: W(-2.0, 9.0, 14.6), target: W(0, 0.55, 0) },
     lampK: () => lampK,
     flash: (k = 1) => { flashK = Math.max(flashK, k); },
     slots: { court: { center: W(PAD.x, 0, PAD.z), half: new THREE.Vector2(PAD.hx, PAD.hz) } },
@@ -432,6 +456,9 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
     bridgeEnd: W(bridgeLocal.x, -0.04, bridgeLocal.y),
     pick: [pickMesh, pickReserve],
     glows: towerGlows,
+    // 整座副岛（球场 + 北边红土空地）的中心；初始从西南看过来，主岛在左后方
+    orbit: { target: W(0.8, 0.9, -2.6), pos: W(-9.5, 15.0, 23.0), minDistance: 9, maxDistance: 46 },
+    facilities,
     update(t: number, dt: number) {
       const want = THREE.MathUtils.clamp(Math.max((WORLD.uRain.value - 0.55) / 0.35, WORLD.uStars.value), 0, 1);
       lampK += (want - lampK) * Math.min(1, dt * 1.6);

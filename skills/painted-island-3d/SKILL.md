@@ -58,10 +58,11 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 13. **陪衬不抢主角。** 陪衬屋的细节密度明显低于三间主屋（屋顶是两块色面 + 几道瓦痕，不逐片画）；屋顶用更沉更灰的一组色，不用主屋的陶红、暮紫、青碧；窗大多不亮，亮的用暗一档的暖色，且不登记墙面回弹。微活物要安静：小猫只呼吸，撑伞的人只在雨天出来慢走。
 14. **远山不勾线。** 远山用 `CLS.bare`（没骨画法，只靠色块和大气透视），山脚用 `mistBase` 融进云色：否则云海平面和山体相交处会出现一条水平硬直线。
 15. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。（小游戏的运行时随机落点不算：那是玩法，不是场景。）
-16. **交互分档，不是每栋屋都能点。** 全岛只有 6 处地标 + 运动副岛可点（暖灯 + 悬停反馈），其余屋子只管烟火气。第一档 `overlay`（不转场：轻滑镜 + 半透明宣纸浮层，背景照常运转）、第二档 `room`（推门 + 毛边转场）、`sit`（滑镜陪坐，不弹窗）、第三档 `play`（飞渡吊桥进 3D 球场）。新增地标就往 `island.landmarks` 里加一项并写明 `tier`。
-17. **场地和玩法解耦。** 运动副岛（`scene/sports.ts`）只提供 `Venue`（场心、轴向、边界、地面高度、观赛机位、灯塔、预留空地 `slots`）；具体玩法写成 `SportGame`（`games/*`），共用 `Hud`、`Particles`、`Sfx`。二期篮球半场直接挂到 `venue.slots.court`。
-18. **脚和球必须同一帧对上。** 小游戏里球心严格从 `puppet.footContact()` 的世界坐标起飞（脚背 + 球半径）；输入按事件时间戳落到对应的物理子步里判定；看山提前跑到用**同一个积分器**预判出的落点。不要"球在附近就算踢到"。
    - 这样同一份代码永远是同一座岛，`?freeze=` 截图可以直接对比。
+16. **交互分档，不是每栋屋都能点。** 全岛只有 6 处地标 + 运动副岛可点（暖灯 + 悬停反馈），其余屋子只管烟火气。第一档 `overlay`（不转场：轻滑镜 + 半透明宣纸浮层，背景照常运转）、第二档 `room`（推门 + 毛边转场）、`sit`（滑镜陪坐，不弹窗）、第三档 `play`（两段式：飞渡吊桥上岛 → 轨道旋转中心切到副岛中心、自由 360° 漫游 → 再点设施才切观赛机位开玩；退出球局回漫游，左上角或点远处主岛飞回）。新增地标就往 `island.landmarks` 里加一项并写明 `tier`；副岛上的新设施往 `sports.facilities` 里加一项（`ready: false` 只出提示）。
+17. **场地和玩法解耦。** 运动副岛（`scene/sports.ts`）只提供 `Venue`（场心、轴向、边界、地面高度、观赛机位、灯塔、预留空地 `slots`）；具体玩法写成 `SportGame`（`games/*`），共用 `Hud`、`Particles`、`Sfx`。二期篮球半场直接挂到 `venue.slots.court`（漫游入口已在 `facilities` 里占好：`court`）。
+18. **脚和球必须同一帧对上。** 小游戏里球心严格从 `puppet.footContact()` 的世界坐标起飞（脚背 + 球半径）；输入按事件时间戳落到对应的物理子步里判定；看山提前跑到用**同一个积分器**预判出的落点。不要"球在附近就算踢到"。
+19. **看山跑动只用纸偶双腿。** 跑步全程是两条腿反相正弦摆动（步频随速度 3–7 步/秒、轻微前倾、落脚小颠），起跑急停用 `runK` 平滑过渡；不要在跑动里切序列帧（截帧硬切循环 + 模式来回闪 = 抽搐）。转身让 `pose.facing` 连续过 0（纸片翻面），击球那一刻再钉回 ±1。
 
 ## 速查
 
@@ -87,11 +88,11 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 截图机位 | `__stage.view(距离, 俯仰, 方位)`；`__stage.stats()` 网格数与三角面数 | `main.ts` |
 | 可点击的地标 | 往 `island.landmarks` 里加一项（`tier`、`pick` 射线对象、`front` 朝向、`box` 包围盒）；`room` 档进屋镜头 `roomShot()`，`overlay` 档 `glanceShot()` 会避开遮挡从正面略高处看 | `scene/island.ts`、`main.ts` |
 | 宣纸浮层 | `PaperOverlay.show('ask' \| 'brief' \| 'vote')`；M5 在 `.paper__body` 挂真实 React 组件 | `ui/paper.ts` |
-| 运动副岛 / 球场 | `buildSportsIslet(glows, shadows)` → `{ venue, bridgeEnd, pick, update }`；灯塔暴雨 / 深夜自动亮（光晕 + 回弹 + 草面光池） | `scene/sports.ts` |
-| 小游戏 | `GameFactory(venue, { camera, hud, fx, sfx, exit, result })` → `SportGame`；颠球见 `createSoccerJuggle` | `games/types.ts`、`games/soccerJuggle.ts` |
+| 运动副岛 / 球场 | `buildSportsIslet(glows, shadows)` → `{ venue, bridgeEnd, pick, orbit, facilities, update }`（`orbit` = 漫游旋转中心与初始机位）；灯塔暴雨 / 深夜自动亮（光晕 + 回弹 + 草面光池） | `scene/sports.ts` |
+| 小游戏 | `GameFactory(venue, { camera, hud, fx, sfx, exit, result })` → `SportGame`（`present(on)` 上岛就站在场上、`start()` 先把球带回开球点、`stop()` 退出球局不瞬移）；颠球见 `createSoccerJuggle`；观赛机位由 `main.ts` 的 `playShot()` 按画幅把整片球场 + 球的活动边界装进画面 | `games/types.ts`、`games/soccerJuggle.ts` |
 | 看山纸偶 | `new KanshanPuppet(size)`：`pose`（puppet / frame、腿角、形变、前倾、蹦跳、朝向）→ `apply()`；`footContact()` / `headContact()` 给出世界坐标 | `scene/kanshanPuppet.ts` |
 | 粒子 / 音效 / 计分 | `Particles.burst({ kind: 'star' \| 'grass' \| 'water' })`（fxScene）、`Sfx.kick()`（WebAudio 合成）、`Hud.pop()` / `result()` | `games/fx.ts`、`games/audio.ts`、`games/hud.ts` |
-| 脚本调试 | `__stage.open(id)` 触发地标、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
+| 脚本调试 | `__stage.open(id)` 触发地标（`sports` 进漫游）、`__stage.facility('soccer')` 漫游时点设施、`__stage.home()`、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.manual = true` + `game.step(1/60, n)` 按固定 60fps 手动推进并返回逐帧姿态（软件渲染机上验步态）；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
 
 ## 工作流：改完一定要"看"
 
@@ -148,6 +149,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 纸偶镜像（朝左）时面片绕序反了，材质要 `DoubleSide`；球要放在立牌前方（球半径 + 一点），不然会和纸片相交被切掉一半。
 - 软件渲染（SwiftShader）一帧要一两秒，`dt` 被截到 0.1 秒后小游戏会慢十倍：脚本测试加 `?dtmax=1`。
 - `rAF` 首帧的时间戳可能早于脚本初始化时记的 `performance.now()`，`dt` 会是负数：一律夹到 `[0, 0.1]`。
+- 草上滚动只用指数阻力（`v·e^{-kt}`）时尾巴极长，一颗慢球要滚好几秒才停：加一个恒定滚动摩擦，球在有限时间停稳；拨球初速度按这条阻力方程反解。
+- 观赛机位别写死距离：换个画幅（4:3、竖屏）球门就被切。按画幅二分出最近距离，再把框住的范围挪到画面中央；球的活动边界也要收进取景范围，漏球才不会滚出画。
+- 跑动朝向按横向速度判断时要有死区：纵深方向跑时 x 分量很小，正负来回跳，纸偶会左右狂翻。
 
 ## 与原技能的差异
 

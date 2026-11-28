@@ -5,7 +5,8 @@
  *   第一档  广场刘看山 / 热榜码头 / 旧书店：不转场，镜头轻轻一偏，侧边滑出半透明宣纸浮层（Esc / 点空白收起）
  *   第二档  分岔剧场 / 同路人小屋：推门 + 毛边圆形转场进剧场
  *   陪坐    西侧听雨亭：镜头滑过去，看山坐在亭里陪你看雨，不弹任何窗
- *   第三档  看山运动公园：镜头飞渡吊桥直入 3D 球场，点击 / 空格颠球
+ *   第三档  看山运动公园：两段式——① 镜头飞渡吊桥上岛，旋转中心切到副岛，像主岛一样 360° 自由绕岛 / 缩放；
+ *           ② 漫游时再点草地足球场，才切到观赛机位开踢（点击 / 空格颠球）。退出球局回到副岛漫游，左上角或点远处主岛飞回
  * 拖动转视角、滚轮远近；按下后移动超过 6px 算拖动，松手不触发点击。1–4 换天气。
  * 查询参数：?q=low 低画质；?boil=0 关掉毛边；?w=storm 初始天气；?freeze=3.2 冻结时间（截图回归用）；?dtmax=1 软件渲染截图机上让小游戏按真实时间走。
  */
@@ -21,6 +22,7 @@ import { WEATHER, type WeatherId } from './painted/palette';
 import { PaintedPipeline } from './painted/pipeline';
 import { Weather } from './painted/weather';
 import { buildIsland, rimR, topY, type Landmark } from './scene/island';
+import type { Facility } from './scene/sports';
 import { Kanshan } from './scene/kanshan';
 import { PaperOverlay, type PaperKind } from './ui/paper';
 
@@ -139,11 +141,11 @@ const TIER_HINT: Record<Landmark['tier'], string> = {
   overlay: '轻点 · 不离岛，纸上直接看',
   room: '推门 · 进剧场',
   sit: '滑过去 · 陪坐，不打扰',
-  play: '飞过吊桥 · 直接开踢',
+  play: '飞过吊桥 · 上岛逛逛，再点球场开踢',
 };
 
 // ---------- 状态 ----------
-type Mode = 'home' | 'overlay' | 'room' | 'sit' | 'play';
+type Mode = 'home' | 'overlay' | 'room' | 'sit' | 'islet' | 'play';
 let mode: Mode = 'home';
 let focusL: Landmark | null = null;
 const ray = new THREE.Raycaster();
@@ -151,8 +153,10 @@ const pointer = new THREE.Vector2(9, 9);
 const tip = document.querySelector<HTMLDivElement>('.tip')!;
 const roomCard = document.querySelector<HTMLElement>('.room')!;
 const sitBack = document.querySelector<HTMLButtonElement>('.sit-back')!;
+const isletBack = document.querySelector<HTMLButtonElement>('.islet-back')!;
 const paper = new PaperOverlay();
 let hovered: Landmark | null = null;
+let hoveredFac: Facility | 'main' | null = null;
 
 function landmarkAt(): Landmark | null {
   ray.setFromCamera(pointer, camera);
@@ -176,6 +180,7 @@ addEventListener('pointerup', () => { downAt = null; });
 canvas.addEventListener('pointermove', (e) => {
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   if (downAt && !dragged && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > DRAG_PX) dragged = true;
+  if (mode === 'islet' && !tween) { isletHover(e); return; }
   if (mode !== 'home' || tween) { canvas.style.cursor = mode === 'play' ? 'pointer' : 'default'; return; }
   if (downAt) {
     hovered = null;
@@ -194,7 +199,16 @@ canvas.addEventListener('pointermove', (e) => {
     tip.style.top = `${e.clientY + 18}px`;
   }
 });
-canvas.addEventListener('pointerleave', () => { hovered = null; tip.hidden = true; });
+canvas.addEventListener('pointerleave', () => { hovered = null; hoveredFac = null; tip.hidden = true; });
+
+function showTip(e: PointerEvent, name: string, tagline: string, hint: string) {
+  tip.querySelector('b')!.textContent = name;
+  tip.querySelector('span')!.textContent = tagline;
+  tip.querySelector('em')!.textContent = hint;
+  tip.style.left = `${Math.min(e.clientX + 16, innerWidth - 256)}px`;
+  tip.style.top = `${e.clientY + 18}px`;
+  tip.hidden = false;
+}
 
 // ---------- 镜头补间 ----------
 interface Tween { t0: number; dur: number; step(k: number): void; done?(): void }
@@ -394,69 +408,204 @@ function leaveSit() {
 }
 sitBack.addEventListener('click', leaveSit);
 
-// ---------- 第三档：飞渡吊桥直入球场 ----------
+// ---------- 第三档：跳岛自由漫游 → 点设施开玩 ----------
 const venue = island.sports.venue;
+const orbit = island.sports.orbit;
+const facilities = island.sports.facilities;
 const playFocus = new THREE.Vector3();
-function enterPlay() {
-  mode = 'play';
+let isletView = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
+const MAIN_LIMITS = { min: controls.minDistance, max: controls.maxDistance };
+const MAIN_FALLBACK = { name: '主岛', tagline: '雨里的小镇、热榜码头和听雨亭', hint: '点一下 · 飞回主岛' };
+
+function facilityAt(): Facility | null {
+  ray.setFromCamera(pointer, camera);
+  const hits = ray.intersectObjects(facilities.map((f) => f.pick), false);
+  return hits.length ? facilities.find((f) => f.pick === hits[0].object) ?? null : null;
+}
+/** 漫游时点到远处主岛了吗：射线和主岛台面高度的水平面求交，落在岛沿以内就算 */
+function mainIslandAt(): boolean {
+  ray.setFromCamera(pointer, camera);
+  if (ray.intersectObjects(island.sports.pick, false).length) return false;
+  for (const h of [6, 3, 1.2]) {
+    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), -h);
+    const p = ray.ray.intersectPlane(plane, new THREE.Vector3());
+    if (p && Math.hypot(p.x, p.z) < rimR(Math.atan2(p.z, p.x)) * 0.95) return true;
+  }
+  return false;
+}
+function isletHover(e: PointerEvent) {
+  if (downAt) { hoveredFac = null; tip.hidden = true; canvas.style.cursor = dragged ? 'grabbing' : canvas.style.cursor; return; }
+  const f = facilityAt();
+  hoveredFac = f ?? (mainIslandAt() ? 'main' : null);
+  canvas.style.cursor = f ? (f.ready ? 'pointer' : 'help') : hoveredFac ? 'pointer' : 'grab';
+  if (f) showTip(e, f.name, f.tagline, f.hint);
+  else if (hoveredFac === 'main') showTip(e, MAIN_FALLBACK.name, MAIN_FALLBACK.tagline, MAIN_FALLBACK.hint);
+  else tip.hidden = true;
+}
+
+/** 主岛 ↔ 副岛：镜头先压低到吊桥中段上空，再顺桥落到目的地 */
+function bridgeFlight(to: { pos: THREE.Vector3; target: THREE.Vector3 }, outbound: boolean) {
+  const from = { pos: camera.position.clone(), target: controls.target.clone() };
+  const bridgeMid = island.sports.bridgeEnd.clone().add(new THREE.Vector3(-4.5, 0.4, 1.0)).add(island.root.position);
+  const posCurve = new THREE.CatmullRomCurve3([from.pos, bridgeMid.clone().add(new THREE.Vector3(-1.5, outbound ? 6.5 : 7.5, outbound ? 11 : 11.5)), to.pos], false, 'centripetal');
+  const tgtCurve = new THREE.CatmullRomCurve3([from.target, bridgeMid.clone().add(new THREE.Vector3(outbound ? 3 : -3, 0, outbound ? -1 : 0)), to.target], false, 'centripetal');
+  return (m: number) => {
+    camera.position.copy(posCurve.getPoint(m));
+    controls.target.copy(tgtCurve.getPoint(m));
+    camera.lookAt(controls.target);
+  };
+}
+
+function setIsletUi(on: boolean) {
+  document.body.classList.toggle('islet', on);
+  isletBack.hidden = !on;
+}
+
+/** ① 上岛：飞过吊桥，旋转中心切到运动副岛中心，交还自由轨道 */
+function enterIslet() {
+  mode = 'islet';
   tip.hidden = true;
+  hovered = null;
   controls.enabled = false;
   saveHome();
-  document.body.classList.add('playing');
   sfx.unlock();
   const off = island.root.position;
-  const from = { pos: camera.position.clone(), target: controls.target.clone() };
-  const bridgeMid = island.sports.bridgeEnd.clone().add(new THREE.Vector3(-4.5, 0.4, 1.0)).add(off);
-  const shot = { pos: venue.shot.pos.clone().add(off), target: venue.shot.target.clone().add(off) };
-  // 镜头沿桥飞：先压低到吊桥中段上空，再顺桥落到观赛机位
-  const posCurve = new THREE.CatmullRomCurve3([from.pos, bridgeMid.clone().add(new THREE.Vector3(-1.5, 5.5, 9.5)), shot.pos], false, 'centripetal');
-  const tgtCurve = new THREE.CatmullRomCurve3([from.target, bridgeMid.clone().add(new THREE.Vector3(3, 0, -1)), shot.target], false, 'centripetal');
+  const fly = bridgeFlight({ pos: orbit.pos.clone().add(off), target: orbit.target.clone().add(off) }, true);
   let swapped = false;
   tween = {
     t0: performance.now(), dur: 2600,
     step(k) {
-      const m = ease(k);
-      camera.position.copy(posCurve.getPoint(m));
-      controls.target.copy(tgtCurve.getPoint(m));
-      camera.lookAt(controls.target);
-      // 镜头离开小镇后，看山"已经先一步到了球场"
-      if (!swapped && k > 0.5) { swapped = true; kanshan.mesh.visible = false; game.start(); }
+      fly(ease(k));
+      // 镜头离开小镇后，看山"已经先一步到了球场"，站在中圈等你
+      if (!swapped && k > 0.5) { swapped = true; kanshan.mesh.visible = false; game.present(true); }
     },
-    done() { playFocus.set(0, 0, 0); },
-  };
-}
-function leavePlay() {
-  if (mode !== 'play' || tween) return;
-  hud.show(false);
-  const from = { pos: camera.position.clone(), target: controls.target.clone() };
-  const bridgeMid = island.sports.bridgeEnd.clone().add(new THREE.Vector3(-4.5, 0.4, 1.0)).add(island.root.position);
-  const posCurve = new THREE.CatmullRomCurve3([from.pos, bridgeMid.clone().add(new THREE.Vector3(-1.5, 6.5, 10.5)), home.pos], false, 'centripetal');
-  const tgtCurve = new THREE.CatmullRomCurve3([from.target, bridgeMid.clone().add(new THREE.Vector3(-3, 0, 0)), home.target], false, 'centripetal');
-  let swapped = false;
-  tween = {
-    t0: performance.now(), dur: 2400,
-    step(k) {
-      const m = ease(k);
-      camera.position.copy(posCurve.getPoint(m));
-      controls.target.copy(tgtCurve.getPoint(m));
-      camera.lookAt(controls.target);
-      if (!swapped && k > 0.45) { swapped = true; game.stop(); kanshan.mesh.visible = true; }
+    done() {
+      controls.target.copy(orbit.target).add(off);
+      controls.minDistance = orbit.minDistance;
+      controls.maxDistance = orbit.maxDistance;
+      controls.enabled = true;
+      controls.update();
+      setIsletUi(true);
     },
-    done() { mode = 'home'; controls.enabled = true; document.body.classList.remove('playing'); },
   };
 }
 
-/** 比赛中镜头：观赛机位，跟着看山左右轻轻平移（不晃） */
-function playCamera(dt: number) {
+/** 离岛：从漫游或球局里直接飞回主岛 */
+function leaveIslet() {
+  if ((mode !== 'islet' && mode !== 'play') || tween) return;
+  const fromPlay = mode === 'play';
+  if (fromPlay) game.stop();
+  tip.hidden = true;
+  hoveredFac = null;
+  controls.enabled = false;
+  setIsletUi(false);
+  const fly = bridgeFlight(home, false);
+  let swapped = false;
+  tween = {
+    t0: performance.now(), dur: 2500,
+    step(k) {
+      fly(ease(k));
+      if (!swapped && k > 0.45) { swapped = true; game.present(false); kanshan.mesh.visible = true; }
+    },
+    done() {
+      mode = 'home';
+      controls.minDistance = MAIN_LIMITS.min;
+      controls.maxDistance = MAIN_LIMITS.max;
+      controls.enabled = true;
+      document.body.classList.remove('playing');
+    },
+  };
+}
+isletBack.addEventListener('click', leaveIslet);
+
+/**
+ * 观赛机位：沿场地给的观赛方向，按当前画幅解出最近的距离，让整片球场（两端球门网兜、前后边线）
+ * 以及球最远能滚到的地方都装进画面，并把它们在画面里居中（上方让出计分条，下方让出提示）。
+ * 竖屏太窄：只装下场地中间一段，镜头左右跟着看山 / 球走。
+ */
+let pshot = { pos: new THREE.Vector3(), target: new THREE.Vector3(), span: 0 };
+function playShot() {
+  const C = venue.center, X = venue.axisX, Z = venue.axisZ;
+  const b = game.bounds();
+  const portrait = camera.aspect < 1;
+  const hx = portrait ? 2.7 : b.x + 0.25;
+  const pts: THREE.Vector3[] = [];
+  const P = (x: number, y: number, z: number) => C.clone().addScaledVector(X, x).addScaledVector(Z, z).setY(venue.groundY + y);
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) pts.push(P(sx * hx, 0, sz * (b.y + 0.15)));
+    pts.push(P(sx * (hx - 0.3), 2.15, -b.y));      // 看山站在远边线上：头顶
+    pts.push(P(sx * hx, 2.15, 0));                 // 看山追到球门口：头顶
+  }
+  const dir = venue.shot.pos.clone().sub(venue.shot.target).normalize();
+  const tgt = venue.shot.target.clone();
+  const cam = camera.clone();
+  const XM = 0.96, YT = 0.8, YB = -0.78;          // 上：计分条；下：开颠提示
+  const fits = (d: number) => {
+    cam.position.copy(tgt).addScaledVector(dir, d);
+    cam.lookAt(tgt);
+    cam.updateMatrixWorld();
+    let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+    for (const q of pts) {
+      const v = q.clone().project(cam);
+      x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
+    }
+    return { ok: x0 >= -XM && x1 <= XM && y0 >= YB && y1 <= YT, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - (YT + YB) / 2 };
+  };
+  let d = 20;
+  for (let it = 0; it < 4; it++) {
+    let lo = 5, hi = 90;
+    for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (fits(m).ok) hi = m; else lo = m; }
+    d = hi;
+    const f = fits(d);
+    // 把框住的范围挪到画面正中
+    const halfH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * d;
+    const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
+    const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
+    tgt.addScaledVector(right, f.cx * halfH * cam.aspect).addScaledVector(up, f.cy * halfH);
+  }
   const off = island.root.position;
-  const kx = game.focus().sub(venue.center).dot(venue.axisX);
-  // 竖屏画面窄：几乎完全跟住看山；横屏只轻轻跟一点，镜头稳
-  const follow = camera.aspect < 1 ? 0.9 : 0.4;
-  const want = THREE.MathUtils.clamp(kx * follow, -3.2, 3.2);
+  pshot = { pos: tgt.clone().addScaledVector(dir, d).add(off), target: tgt.clone().add(off), span: portrait ? Math.max(0, b.x + 0.25 - hx) : 0 };
+  return pshot;
+}
+
+/** ② 漫游时点了足球场：从当前视角平滑切到观赛机位，看山把球带回中圈 */
+function enterPlay() {
+  if (mode !== 'islet' || tween) return;
+  mode = 'play';
+  tip.hidden = true;
+  hoveredFac = null;
+  controls.enabled = false;
+  isletView = { pos: camera.position.clone(), target: controls.target.clone() };
+  document.body.classList.add('playing');
+  sfx.unlock();
+  playFocus.set(0, 0, 0);
+  let started = false;
+  glide(playShot(), 1500, undefined, (k) => { if (!started && k > 0.35) { started = true; game.start(); } });
+}
+/** 退出球局：回到副岛漫游（刚才的视角），看山和球留在原地 */
+function leavePlay() {
+  if (mode !== 'play' || tween) return;
+  game.stop();
+  glide(isletView, 1300, () => {
+    mode = 'islet';
+    controls.target.copy(isletView.target);
+    controls.enabled = true;
+    controls.update();
+    document.body.classList.remove('playing');
+  });
+}
+
+/** 比赛中镜头：观赛机位不动（横屏整片球场都在画里）；竖屏左右跟着看山 / 漏接的球 */
+function playCamera(dt: number) {
+  let want = 0;
+  if (pshot.span > 0) {
+    const kx = game.focus().sub(venue.center).dot(venue.axisX);
+    want = THREE.MathUtils.clamp(kx, -pshot.span, pshot.span);
+  }
   playFocus.x += (want - playFocus.x) * Math.min(1, dt * 2.2);
   const shift = venue.axisX.clone().multiplyScalar(playFocus.x);
-  camera.position.copy(venue.shot.pos).add(shift).add(off);
-  controls.target.copy(venue.shot.target).add(shift).add(off);
+  camera.position.copy(pshot.pos).add(shift);
+  controls.target.copy(pshot.target).add(shift);
   camera.lookAt(controls.target);
 }
 
@@ -465,11 +614,21 @@ function activate(l: Landmark) {
   if (l.tier === 'overlay') openOverlay(l);
   else if (l.tier === 'room') enterRoom(l);
   else if (l.tier === 'sit') enterSit();
-  else enterPlay();
+  else enterIslet();
+}
+function activateFacility(f: Facility) {
+  if (f.id === 'soccer') enterPlay();
+  // 预留空地：只出提示（"敬请期待"），不进任何状态
 }
 canvas.addEventListener('click', () => {
   if (tween || dragged) return;
   if (mode === 'overlay') { closeOverlay(); return; } // 点空白处收起
+  if (mode === 'islet') {
+    const f = facilityAt();
+    if (f) { if (f.ready) activateFacility(f); return; }
+    if (mainIslandAt()) leaveIslet();
+    return;
+  }
   if (mode !== 'home') return;
   const l = landmarkAt();
   if (l) activate(l);
@@ -484,6 +643,7 @@ window.addEventListener('keydown', (e) => {
     else if (mode === 'room') leaveRoom();
     else if (mode === 'sit') leaveSit();
     else if (mode === 'play') leavePlay();
+    else if (mode === 'islet') leaveIslet();
   }
   if ((e.code === 'Space' || e.key === ' ') && mode === 'play' && !tween && !typing) {
     e.preventDefault();
@@ -497,6 +657,7 @@ function resize() {
   camera.fov = camera.aspect < 1 ? Math.min(66, (BASE_FOV / camera.aspect) * 0.68) : BASE_FOV;
   camera.updateProjectionMatrix();
   pipeline.setSize(innerWidth, innerHeight);
+  if (mode === 'play' && !tween) playShot();
 }
 addEventListener('resize', resize);
 resize();
@@ -544,7 +705,15 @@ let fpsAcc = 0, fpsN = 0;
     return { id: l.id, x: Math.round((c.x * 0.5 + 0.5) * innerWidth), y: Math.round((-c.y * 0.5 + 0.5) * innerHeight) };
   }),
   open: (id: Landmark['id']) => { const l = landmarks.find((x) => x.id === id); if (l && mode === 'home' && !tween) activate(l); },
-  back: () => { if (mode === 'overlay') closeOverlay(); else if (mode === 'room') leaveRoom(); else if (mode === 'sit') leaveSit(); else if (mode === 'play') leavePlay(); },
+  back: () => { if (mode === 'overlay') closeOverlay(); else if (mode === 'room') leaveRoom(); else if (mode === 'sit') leaveSit(); else if (mode === 'play') leavePlay(); else if (mode === 'islet') leaveIslet(); },
+  /** 脚本用：漫游时点设施 / 直接飞回主岛 */
+  facility: (id: Facility['id']) => { const f = facilities.find((x) => x.id === id); if (f && mode === 'islet' && !tween && f.ready) activateFacility(f); },
+  home: () => leaveIslet(),
+  facilities: () => facilities.map((f) => {
+    const c = new THREE.Box3().setFromObject(f.pick).getCenter(new THREE.Vector3()).project(camera);
+    return { id: f.id, x: Math.round((c.x * 0.5 + 0.5) * innerWidth), y: Math.round((-c.y * 0.5 + 0.5) * innerHeight) };
+  }),
+  orbitTarget: () => controls.target.toArray().map((v) => +v.toFixed(2)),
   game: game.debug,
   tap: () => game.tap(performance.now()),
   result: () => lastResult,
@@ -571,7 +740,7 @@ function frame(now: number) {
     if (k >= 1) { const d = tween.done; tween = null; d?.(); }
   } else if (mode === 'play') {
     playCamera(dts);
-  } else if (mode === 'home') {
+  } else if (mode === 'home' || mode === 'islet') {
     controls.update();
   }
 

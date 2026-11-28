@@ -3,8 +3,8 @@
  *
  * - 顶部：本局连击 / 历史最高（一张小纸条）
  * - 判定字：完美 / 刚好 / 擦边救球，在看山头顶附近浮起再淡掉
- * - 结算卡：本局连击、历史最高、再来一局、回到主岛
- * - 角落："回到主岛"
+ * - 结算卡：本局连击、历史最高、再来一局、退出球局
+ * - 角落："退出球局"（回到副岛漫游；左上角另有"回到主岛"直接飞回）
  */
 export class Hud {
   readonly root: HTMLElement;
@@ -29,9 +29,9 @@ export class Hud {
         <p class="hud__line"><span>本局连击</span><b data-k="score">0</b></p>
         <p class="hud__line"><span>历史最高</span><b data-k="best">0</b></p>
         <p class="hud__record" hidden>新纪录！看山记住了</p>
-        <div class="hud__actions"><button data-act="again">再来一局</button><button data-act="exit">回到主岛</button></div>
+        <div class="hud__actions"><button data-act="again">再来一局</button><button data-act="exit">退出球局</button></div>
       </div>
-      <button class="hud__back" data-act="exit">回到主岛</button>
+      <button class="hud__back" data-act="exit">退出球局</button>
     `;
     document.body.appendChild(root);
     this.root = root;

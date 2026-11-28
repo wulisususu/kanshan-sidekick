@@ -50,10 +50,12 @@ export interface SportGame {
   readonly title: string;
   /** 挂在岛坐标下（和场地同一坐标系） */
   readonly group: THREE.Group;
-  /** 镜头飞到位后调用：进入"准备开球" */
+  /** 点了设施、镜头切到观赛机位时调用：进入"准备开球"（先把球带回开球点） */
   start(): void;
-  /** 离开球场：收拾干净，场地回到静止陈设 */
+  /** 退出球局（回到副岛漫游）：HUD 收起，人和球留在原地不瞬移 */
   stop(): void;
+  /** 上岛 / 离岛：角色在场地上站着等你（漫游时可见），离岛时收起、场地复位 */
+  present?(on: boolean): void;
   /** 点击 / 空格。at = performance.now() 时间戳（按下那一刻，用于亚帧精确判定） */
   tap(at: number): void;
   /** dt：秒（已被调用方截断）；now：performance.now() */

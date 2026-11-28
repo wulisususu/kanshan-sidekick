@@ -42,7 +42,7 @@ export const CLOUD_Y = -16;
  *   overlay 第一档：不转场，轻滑镜 + 半透明宣纸浮层（随手问 / 今日看山报 / 高赞猜猜猜）
  *   room    第二档：推门 + 毛边转场进剧场（分岔剧场 / 同路人小屋）
  *   sit     静谧陪坐：滑镜去听雨亭，不弹任何窗
- *   play    第三档：飞渡吊桥直入 3D 球场
+ *   play    第三档：飞渡吊桥上岛自由漫游，再点草地足球场开踢
  */
 export type Tier = 'overlay' | 'room' | 'sit' | 'play';
 export type LandmarkId = 'tonglu' | 'fencha' | 'matou' | 'book' | 'rain' | 'sports' | 'kanshan';
@@ -392,7 +392,7 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     front: new THREE.Vector3(1, 0, 0), box: new THREE.Box3().setFromObject(rainPick),
   });
   rooms.push({
-    id: 'sports', tier: 'play', name: '看山运动公园', tagline: '飞过吊桥，去草地上颠颠球', pick: sports.pick, glows: sports.glows,
+    id: 'sports', tier: 'play', name: '看山运动公园', tagline: '飞过吊桥上岛逛逛：球场、灯塔、红土空地', pick: sports.pick, glows: sports.glows,
     front: new THREE.Vector3(0, 0, 1), box: new THREE.Box3().setFromCenterAndSize(sports.venue.center.clone().add(new THREE.Vector3(0, 1, -1)), new THREE.Vector3(18, 3, 12)),
   });
 
