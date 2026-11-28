@@ -42,6 +42,12 @@ export const WORLD = {
   uWind: { value: 0.25 },
   uGlowK: { value: 1 },
   uFlash: { value: 0 },
+  /** 天气饱和度：细雨/暴雨/深夜偏灰，晚霞饱满 */
+  uSat: { value: 1 },
+  /** 雨丝、水花的颜色（浅天用深靛灰，深天用冷银） */
+  uRainCol: { value: new THREE.Color('#5D6E87') },
+  /** 画布高度（像素，含像素比）：雨丝线宽保底用 */
+  uViewH: { value: 900 },
   /** 岛上暖光源：xyz = 位置（随岛偏移自动加 uIslandY），w = 半径（0 表示未启用） */
   uLamps: { value: Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4(0, 0, 0, 0)) },
   uLampCol: { value: new THREE.Color('#FFCB78') },
@@ -77,6 +83,8 @@ uniform float uWind;
 uniform vec4 uLamps[${MAX_LAMPS}];
 uniform vec3 uLampCol;
 uniform float uIslandY;
+uniform float uSat;
+uniform vec3 uCloudCol;
 `;
 
 /** 顶点：可选风吹摇摆（树冠、草、挂旗）与顶点色传递。主通道和法线通道共用。 */
@@ -129,6 +137,8 @@ export interface PaintOptions {
   grainKind?: 0 | 1 | 2 | 3;
   /** 双面渲染（如旗帜、窗帘、船帆） */
   doubleSide?: boolean;
+  /** 0..1：固有色换成当前天气的云色（云团、炊烟用）。1 = 完全随天气 */
+  cloudTint?: number;
 }
 
 export interface PaintMesh extends THREE.Mesh {
@@ -152,6 +162,7 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uSway: { value: o.sway ?? 0 },
       uOpacity: { value: o.opacity ?? 1 },
       uGrainKind: { value: o.grainKind ?? 0 },
+      uCloudTint: { value: o.cloudTint ?? 0 },
     },
     vertexShader: VERTEX_BODY,
     fragmentShader: /* glsl */ `
@@ -164,6 +175,7 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uniform float uPigment;
       uniform float uOpacity;
       uniform float uGrainKind;
+      uniform float uCloudTint;
       varying vec3 vW;
       varying vec3 vN;
       varying float vDepth;
@@ -174,6 +186,9 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
         if (!gl_FrontFacing) n = -n;
 
         vec3 baseCol = uAlbedo * vColor;
+        // 云：固有色就是天气的云色，往天底色上提一点亮，才像被天光透过的水彩云
+        vec3 cloudCol = mix(uCloudCol, uSkyBottom, 0.42) * 1.1 * vColor;
+        baseCol = mix(baseCol, cloudCol, uCloudTint);
         float ndl = dot(n, normalize(uLightDir));
 
         // 三段柔和手绘色阶：深影 / 半调 / 亮面，让小建筑结构转折更清晰
@@ -226,6 +241,9 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
 
         // 偶发闪电微弱补光（克制，不把全屏洗白）
         col += baseCol * uFlash * 0.22;
+
+        // 天气饱和度（在雾和自发光之前：暖窗不被压灰）
+        col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, uSat);
 
         // 大气透视
         float f = smoothstep(uFogNear, uFogFar, vDepth);
@@ -286,7 +304,6 @@ export function skyMaterial(): THREE.ShaderMaterial {
     fragmentShader: /* glsl */ `
       ${WORLD_UNIFORMS_GLSL}
       ${NOISE_GLSL}
-      uniform vec3 uCloudCol;
       uniform float uCloudAmt;
       varying vec3 vDir;
       void main() {

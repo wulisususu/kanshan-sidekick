@@ -10,7 +10,9 @@
 import * as THREE from 'three';
 import type { GlowLayer } from '../painted/effects';
 import { PaintKit } from '../painted/kit';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { CLS, paintMesh, paintMaterial, resetWorldLamps, WORLD } from '../painted/materials';
+import { cloudPuffGeometry, floatingIslet, roundRock } from './shapes';
 import { buildFenchaTheater, buildMatouPavilion, buildPierAndBoat, buildTongluCottage } from './buildings';
 import { addBushAndFlowers, addFenceArc, addPaintedTree, addStreetLamp } from './foliage';
 
@@ -98,7 +100,7 @@ function grassPlateau(rings = 16, segs = 96): THREE.BufferGeometry {
 }
 
 /** 13 层阶梯状浮岛岩崖（顶部自然过渡草皮与青苔，中下层暖赭石/岩灰分层） */
-function steppedCliff(segs = 88): THREE.BufferGeometry {
+function steppedCliff(segs = 128): THREE.BufferGeometry {
   const pos: number[] = [];
   const cols: number[] = [];
   const idx: number[] = [];
@@ -180,26 +182,19 @@ export interface Room {
   group: THREE.Group;
   glows: THREE.Sprite[];
   focus: THREE.Vector3;
+  /** 门口朝向（水平单位向量，岛坐标） */
+  front: THREE.Vector3;
+  /** 建筑包围盒（岛坐标）：进屋镜头按体量推进，不穿屋顶 */
+  box: THREE.Box3;
 }
 
 export interface Island {
   root: THREE.Group;
   rooms: Room[];
   kanshanSpot: THREE.Vector3;
+  /** 屋檐避雨区（xyz 檐口中心，w 半径）：雨系统据此在檐下不下雨 */
+  shelters: THREE.Vector4[];
   update(t: number): void;
-}
-
-function cloudPuff(i: number, radius: number): THREE.Group {
-  const g = new THREE.Group();
-  const n = 3 + Math.floor(h3(i, 1, 7) * 3);
-  for (let k = 0; k < n; k++) {
-    const m = paintMesh(new THREE.IcosahedronGeometry(1, 2), { color: '#F7F1E7', cls: CLS.fill, pigment: 0.5 });
-    const s = radius * (0.55 + h3(i, k, 2) * 0.58);
-    m.scale.set(s * 1.28, s * 0.68, s);
-    m.position.set((k - n / 2) * radius * 0.78, h3(i, k, 9) * radius * 0.3, (h3(i, k, 4) - 0.5) * radius);
-    g.add(m);
-  }
-  return g;
 }
 
 export function buildIsland(glows: GlowLayer): Island {
@@ -209,7 +204,8 @@ export function buildIsland(glows: GlowLayer): Island {
 
   // ---- 岛体：草坡 + 13 层阶梯岩崖 ----
   const grass = paintMesh(grassPlateau(), { color: '#FFFFFF', cls: CLS.fill, pigment: 0.9, vertexColors: true, grainKind: 3 });
-  const cliff = paintMesh(steppedCliff(), { color: '#FFFFFF', cls: CLS.fill, flat: true, pigment: 1.0, vertexColors: true, grainKind: 2 });
+  // 平滑着色：岩层由顶点色带 + 层理笔触表现，不再出现一格一格的块面
+  const cliff = paintMesh(steppedCliff(), { color: '#FFFFFF', cls: CLS.fill, pigment: 1.1, vertexColors: true, grainKind: 2 });
   root.add(grass, cliff);
 
   // ---- 岩壁嵌石、支撑岩柱与垂悬藤蔓（合并到一个 envKit） ----
@@ -223,9 +219,9 @@ export function buildIsland(glows: GlowLayer): Island {
     const y = BOTTOM - CLIFF_DEPTH * t;
     const sz = 0.55 + rnd() * 0.65;
     const col = i % 3 === 0 ? '#9C7B5E' : i % 3 === 1 ? '#826758' : '#735D5B';
-    envKit.add(new THREE.DodecahedronGeometry(sz, 0), col, [x, y, z], {
+    envKit.add(roundRock(sz, i * 3.7 + 1, col), '#FFFFFF', [x, y, z], {
       cls: CLS.fill,
-      flat: true,
+      keepColors: true,
       scale: [0.9 + rnd() * 0.4, 1.4 + rnd() * 1.1, 0.85 + rnd() * 0.4],
       rot: [rnd() * 0.5, -a, rnd() * 0.5],
       grainKind: 2,
@@ -265,15 +261,27 @@ export function buildIsland(glows: GlowLayer): Island {
   const r2 = buildFenchaTheater(glows, placeAt(2.2, -3.55, -0.22, 0.96));
   const r3 = buildMatouPavilion(glows, placeAt(4.95, 2.25, -0.72, 0.92));
 
+  const meta = (g: THREE.Group) => {
+    g.updateMatrixWorld(true);
+    const box = new THREE.Box3();
+    // 只量建筑本体（PaintKit 合批出的网格），不量炊烟这类会动的小件
+    g.children.forEach((c) => { if ((c as THREE.Mesh).isMesh && c.userData.normalMat) box.expandByObject(c); });
+    return { front: new THREE.Vector3(Math.sin(g.rotation.y), 0, Math.cos(g.rotation.y)), box };
+  };
   rooms.push(
-    { id: 'tonglu', name: '同路人小屋', tagline: '想被理解：听听经历过的人怎么说', group: r1.group, glows: r1.glows, focus: r1.group.position.clone() },
-    { id: 'fencha', name: '分岔剧场', tagline: '想想清楚：每条路背后是一派真实回答', group: r2.group, glows: r2.glows, focus: r2.group.position.clone() },
-    { id: 'matou', name: '热榜码头', tagline: '想透口气：看看岛外发生了什么', group: r3.group, glows: r3.glows, focus: r3.group.position.clone() },
+    { id: 'tonglu', name: '同路人小屋', tagline: '想被理解：听听经历过的人怎么说', group: r1.group, glows: r1.glows, focus: r1.group.position.clone(), ...meta(r1.group) },
+    { id: 'fencha', name: '分岔剧场', tagline: '想想清楚：每条路背后是一派真实回答', group: r2.group, glows: r2.glows, focus: r2.group.position.clone(), ...meta(r2.group) },
+    { id: 'matou', name: '热榜码头', tagline: '想透口气：看看岛外发生了什么', group: r3.group, glows: r3.glows, focus: r3.group.position.clone(), ...meta(r3.group) },
   );
   for (const r of rooms) {
     r.group.userData.roomId = r.id;
     root.add(r.group);
   }
+  // 檐下避雨区：檐口大约在建筑高度 45% 处，半径取占地的一半多一点（含门廊）
+  const shelters = rooms.map((r) => {
+    const c = r.box.getCenter(new THREE.Vector3()), sz = r.box.getSize(new THREE.Vector3());
+    return new THREE.Vector4(c.x, r.box.min.y + sz.y * 0.45, c.z, Math.max(sz.x, sz.z) * 0.55);
+  });
 
   // ---- 码头木栈桥 + 云海小船 ----
   const pierAngle = Math.atan2(3.55, 7.35);
@@ -326,7 +334,7 @@ export function buildIsland(glows: GlowLayer): Island {
   addFenceArc(envKit, { startA: -2.25, endA: -1.45, radiusMul: 0.9, posts: 6, rimR, topY, seed: 802 });
 
   // ---- 多层次水彩树 + 灌木花丛 + 零星园艺石块 ----
-  const treeShadows = new THREE.Group();
+  const treeShadows: THREE.BufferGeometry[] = [];
   const treeSpots: [number, number, number][] = [
     [-7.1, -1.5, 1.08],
     [-5.8, -4.4, 1.18],
@@ -370,16 +378,22 @@ export function buildIsland(glows: GlowLayer): Island {
     const rr = rimR(a) * (0.45 + rnd() * 0.44);
     const rx = Math.cos(a) * rr, rz = Math.sin(a) * rr;
     if (rooms.some((r) => Math.hypot(r.focus.x - rx, r.focus.z - rz) < 2.3)) continue;
-    envKit.add(new THREE.DodecahedronGeometry(0.16 + rnd() * 0.14, 0), '#9E9386', [rx, topY(rx, rz) + 0.04, rz], {
+    envKit.add(roundRock(0.16 + rnd() * 0.14, i * 5.3 + 9, '#9E9386', 1), '#FFFFFF', [rx, topY(rx, rz) + 0.04, rz], {
       cls: CLS.detail,
-      flat: true,
+      keepColors: true,
       scale: [1.2, 0.68, 0.95],
       rot: [0, rnd() * 3, 0],
     });
   }
 
   envKit.finish(root);
-  root.add(treeShadows);
+  // 树影合成一张网格（原来每棵树一个网格）
+  const shadowMesh = new THREE.Mesh(
+    mergeGeometries(treeShadows, false)!,
+    paintMaterial({ color: '#34304B', cls: CLS.bare, opacity: 0.2, pigment: 0.2 }),
+  );
+  shadowMesh.renderOrder = 1;
+  root.add(shadowMesh);
 
   // 看山脚底柔影
   const ks = new THREE.Mesh(
@@ -392,22 +406,22 @@ export function buildIsland(glows: GlowLayer): Island {
   ks.renderOrder = 1;
   root.add(ks);
 
-  // ---- 云海 + 远云 ----
-  const clouds = new THREE.Group();
+  // ---- 云海 + 远云：合成一张网格，颜色跟天气色彩弧走（细雨灰润、暴雨冷暗、晚霞橘粉、深夜靛蓝） ----
+  const cloudKit = new PaintKit();
+  const addPuff = (seed: number, radius: number, x: number, y: number, z: number) => {
+    for (const g of cloudPuffGeometry(radius, seed)) cloudKit.add(g, '#FFFFFF', [x, y, z], { cls: CLS.fill, keepColors: true, cloudTint: 1, pigment: 0.6 });
+  };
   for (let i = 0; i < 24; i++) {
     const a = h3(i, 4, 4) * Math.PI * 2;
     const rr = 13 + h3(i, 5, 5) * 22;
-    const p = cloudPuff(i, 1.7 + h3(i, 6, 6) * 1.8);
-    p.position.set(Math.cos(a) * rr, -8.6 - h3(i, 7, 7) * 4.2, Math.sin(a) * rr);
-    clouds.add(p);
+    addPuff(i, 1.7 + h3(i, 6, 6) * 1.8, Math.cos(a) * rr, -8.6 - h3(i, 7, 7) * 4.2, Math.sin(a) * rr);
   }
   for (let i = 0; i < 7; i++) {
     const a = h3(i, 9, 1) * Math.PI * 2;
     const rr = 35 + h3(i, 9, 2) * 14;
-    const p = cloudPuff(i + 40, 2.5 + h3(i, 9, 3) * 2.1);
-    p.position.set(Math.cos(a) * rr, 1.5 + h3(i, 9, 4) * 6, Math.sin(a) * rr);
-    clouds.add(p);
+    addPuff(i + 40, 2.5 + h3(i, 9, 3) * 2.1, Math.cos(a) * rr, 1.5 + h3(i, 9, 4) * 6, Math.sin(a) * rr);
   }
+  const clouds = cloudKit.finish();
   root.add(clouds);
 
   // ---- 卫星小浮石（部分带小块绿草帽与小灌木） ----
@@ -418,15 +432,10 @@ export function buildIsland(glows: GlowLayer): Island {
     const sz = 0.55 + h3(i, 1, 1) * 0.65;
     const ig = new THREE.Group();
     const ik = new PaintKit();
-    ik.add(new THREE.DodecahedronGeometry(sz, 0), '#9E7D60', [0, 0, 0], {
-      cls: CLS.fill,
-      flat: true,
-      scale: [1.05, 1.35, 1.0],
-      grainKind: 2,
-    });
-    if (i % 2 === 0) {
-      ik.cyl(sz * 0.78, sz * 0.88, sz * 0.34, 8, '#7CA467', [0, sz * 0.72, 0], { cls: CLS.fill });
-      ik.sphere(sz * 0.36, 6, 5, '#62915B', [sz * 0.15, sz * 1.02, 0], { cls: CLS.detail, sway: 0.4 });
+    const grassy = i % 2 === 0;
+    ik.add(floatingIslet(sz, i * 2.3 + 0.7, grassy), '#FFFFFF', [0, 0, 0], { cls: CLS.fill, keepColors: true, grainKind: 2 });
+    if (grassy) {
+      ik.sphere(sz * 0.3, 10, 8, '#62915B', [sz * 0.2, sz * 0.48, 0], { cls: CLS.detail, sway: 0.4, scale: [1, 0.8, 1] });
     }
     ik.finish(ig);
     const y = -2.2 + h3(i, 2, 2) * 3.8;
@@ -439,6 +448,7 @@ export function buildIsland(glows: GlowLayer): Island {
     root,
     rooms,
     kanshanSpot,
+    shelters,
     update(t: number) {
       const wind = WORLD.uWind.value;
       clouds.rotation.y = t * (0.006 + wind * 0.008);
@@ -452,9 +462,9 @@ export function buildIsland(glows: GlowLayer): Island {
       boat.rotation.z = Math.sin(t * (0.95 + wind * 0.7) + 1) * 0.045 * waveK;
       boat.rotation.x = Math.cos(t * (0.8 + wind * 0.5)) * 0.03 * waveK;
 
-      const iy = Math.sin(t * 0.35) * 0.16;
-      root.position.y = iy;
-      WORLD.uIslandY.value = iy;
+      // 主岛不再上下起伏：亚像素位移会让墨线持续爬动（静止观看时的"震动感"之一）。漂浮感交给浮石、云、船
+      root.position.y = 0;
+      WORLD.uIslandY.value = 0;
       r1.update?.(t);
     },
   };

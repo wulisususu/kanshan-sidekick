@@ -6,7 +6,11 @@
  *   2. 法线通道：视空间法线 + 类别 → rtNormal（找轮廓、区分平涂 / 精细构件 / 水彩 / 不描线）
  *   3. 辉光通道：先写深度遮挡，再叠加光晕精灵与星空 → rtGlow（半分辨率）
  *   4. 氛围特效通道：先写深度遮挡，再画细雨丝、漂浮雨雾、地面水花、分形闪电 → rtFx（不走水彩晕边和抖动，绝不糊成黑丝！）
- *   5. 合成：起笔抖动 → 水彩晕边与颜料沉积 → 分类权重的墨线 → 叠氛围雨雾 → 加光 → 乘纸 → 暗角 → 转场 → 夹在 ink..cream
+ *   5. 合成：静态毛边位移 → 水彩晕边与颜料沉积 → 分类权重的墨线 → 叠氛围雨雾 → 加光 → 乘纸 → 暗角 → 转场 → 夹在 ink..cream
+ *
+ * 关于"手抖"：原技能每秒重画 12 次（boil）。在可交互、会被长时间静看的 3D 场景里，全屏 12 fps 抖动的体感是
+ * "页面在震动"，所以默认改为**静态**手工毛边：位移噪声固定在纸面上，边缘依旧不规则、颜料依旧溢出墨线，
+ * 但静止时画面纹丝不动。`?boil=1` 可以打开动态抖动做对比。动起来的只留给真正的活物（雨、云、树、灯、船）。
  */
 import * as THREE from 'three';
 import { NOISE_GLSL } from './glsl';
@@ -63,18 +67,20 @@ export class PaintedPipeline {
         uRes: { value: new THREE.Vector2(1, 1) },
         uPaperScale: { value: new THREE.Vector2(1, 1) },
         uBoil: WORLD.uBoil,
+        /** 0 = 静态毛边（默认），1 = 每秒 12 次重画 */
+        uBoilOn: { value: 0 },
         uNear: { value: camera.near },
         uFar: { value: camera.far },
         uInk: { value: new THREE.Color(PAL.ink) },
         uCream: { value: new THREE.Color(PAL.cream) },
         uPaperCol: { value: new THREE.Color(PAL.paper) },
-        /** 起笔抖动幅度（像素）。适度克制以保精细建筑清晰度 */
-        uWobble: { value: 0.72 },
+        /** 毛边位移幅度（像素）。静态，所以可以比动态时大一些 */
+        uWobble: { value: 1.0 },
         /** 墨线粗细（像素） */
-        uLineW: { value: 1.25 },
-        uEdgeDark: { value: 1.15 },
-        uGran: { value: 0.75 },
-        uPaperK: { value: 0.96 },
+        uLineW: { value: 1.3 },
+        uEdgeDark: { value: 1.75 },
+        uGran: { value: 1.0 },
+        uPaperK: { value: 1.0 },
         uWipe: { value: 0 },
         uWipeCenter: { value: new THREE.Vector2(0.5, 0.5) },
       },
@@ -86,9 +92,17 @@ export class PaintedPipeline {
         ${NOISE_GLSL}
         uniform sampler2D tColor, tDepth, tNormal, tGlow, tFx, tPaper, tGrain;
         uniform vec2 uRes, uPaperScale, uWipeCenter;
-        uniform float uBoil, uNear, uFar, uWobble, uLineW, uEdgeDark, uGran, uPaperK, uWipe;
+        uniform float uBoil, uBoilOn, uNear, uFar, uWobble, uLineW, uEdgeDark, uGran, uPaperK, uWipe;
         uniform vec3 uInk, uCream, uPaperCol;
         varying vec2 vUv;
+
+        // 各类别的墨线权重；天空返回 -1（不参与）
+        float clsW(float a) {
+          if (a < 0.12) return -1.0;
+          if (a < 0.42) return 0.3;   // fill：背景、云、岛体
+          if (a < 0.58) return 0.42;  // detail：精细构件
+          return 1.0;                 // wash / bare（bare 另有遮罩）
+        }
 
         float linDepth(vec2 uv) {
           float z = texture2D(tDepth, uv).r * 2.0 - 1.0;
@@ -99,9 +113,10 @@ export class PaintedPipeline {
           vec2 px = 1.0 / uRes;
           vec2 asp = vec2(uRes.x / uRes.y, 1.0);
           vec2 bq = vUv * asp * 3.2;
+          float bf = uBoil * uBoilOn; // 静态毛边时恒为 0
 
           // ---- 1. 起笔抖动：低频位移，精细构件抖动减半防止糊边 ----
-          vec2 wob = vec2(vnoise(bq + uBoil * 7.13), vnoise(bq + uBoil * 3.71 + 19.7)) - 0.5;
+          vec2 wob = vec2(vnoise(bq + bf * 7.13), vnoise(bq + bf * 3.71 + 19.7)) - 0.5;
           vec4 nc = texture2D(tNormal, vUv);
           float cls = nc.a;
           float isSky = step(cls, 0.12);
@@ -115,18 +130,21 @@ export class PaintedPipeline {
           float r = mix(2.8, 1.4, isDetail);
           vec3 bl = (texture2D(tColor, uvc + px * vec2(r, 0.0)).rgb + texture2D(tColor, uvc - px * vec2(r, 0.0)).rgb
                    + texture2D(tColor, uvc + px * vec2(0.0, r)).rgb + texture2D(tColor, uvc - px * vec2(0.0, r)).rgb) * 0.25;
-          float ed = clamp(length(bl - c) * 4.2, 0.0, 1.0);
+          float ed = clamp(length(bl - c) * 4.6, 0.0, 1.0);
           c = pow(max(c, vec3(1e-4)), vec3(1.0 + uEdgeDark * ed * mix(1.0, 0.45, isDetail)));
           float g = texture2D(tGrain, vUv * uPaperScale).r;
           float dens = 1.0 - dot(c, vec3(0.299, 0.587, 0.114));
           c *= mix(1.0, 0.80 + 0.28 * g, uGran * dens * (0.52 + 0.44 * isFill + 0.28 * isSky));
-          c *= 0.90 + 0.20 * fbm2(vUv * asp * 4.0 + cls * 13.0); // 纸吸色不匀：按区域起伏，固定不抖
+          c *= 0.88 + 0.24 * fbm2(vUv * asp * 4.0 + cls * 13.0); // 纸吸色不匀：按区域起伏，固定不抖
+          // 水痕：颜料干后在不规则的"水渍"边界处留下一圈稍深的色线（固定在纸面上）
+          float pool = fbm2(vUv * asp * 2.3 + 7.0);
+          c *= 1.0 - 0.07 * smoothstep(0.035, 0.0, abs(pool - 0.5)) * (1.0 - isSky);
           float lum0 = dot(c, vec3(0.299, 0.587, 0.114));
-          c = mix(c, mix(vec3(lum0), uPaperCol, 0.42), 0.09);
+          c = mix(c, mix(vec3(lum0), uPaperCol, 0.42), 0.12);
 
           // ---- 3. 墨线：深度二阶差 + 法线差；实体清朗、背景柔和、精细构件用细线不糊黑 ----
-          vec2 uvl = vUv + (vec2(vnoise(bq * 1.7 + uBoil * 5.3 + 3.0), vnoise(bq * 1.7 + uBoil * 2.9 + 41.0)) - 0.5) * 0.9 * uWobble * px;
-          float press = 0.72 + 0.56 * vnoise(vUv * asp * 14.0 + uBoil * 0.37);
+          vec2 uvl = vUv + (vec2(vnoise(bq * 1.7 + bf * 5.3 + 3.0), vnoise(bq * 1.7 + bf * 2.9 + 41.0)) - 0.5) * 0.9 * uWobble * px;
+          float press = 0.72 + 0.56 * vnoise(vUv * asp * 14.0 + bf * 0.37);
           vec2 s = px * uLineW * press * mix(1.0, 0.68, isDetail);
           float d0 = linDepth(uvl);
           float dl = linDepth(uvl - vec2(s.x, 0.0)), dr = linDepth(uvl + vec2(s.x, 0.0));
@@ -139,10 +157,11 @@ export class PaintedPipeline {
           float edge = max(smoothstep(0.028, 0.082, dEdge), smoothstep(mix(0.42, 0.62, isDetail), mix(0.78, 0.98, isDetail), nEdge));
           float bare = max(max(step(0.9, nl.a), step(0.9, nr.a)), max(step(0.9, nu.a), step(0.9, nd.a)));
           bare = max(bare, step(0.9, cls));
-          float clsWeight = mix(1.0, 0.28, isFill);
-          clsWeight = mix(clsWeight, 0.42, isDetail);
+          // 线的轻重按"两侧谁更重"定：天空本身不算。否则云、岛体贴着天空的外轮廓会按天空（最重）去描，变成贴纸边
+          float clsWeight = max(max(clsW(cls), clsW(nl.a)), max(max(clsW(nr.a), clsW(nu.a)), clsW(nd.a)));
+          clsWeight = clsWeight < 0.0 ? 1.0 : clsWeight;
           float lineK = edge * (1.0 - bare) * clsWeight;
-          lineK *= mix(0.58, 1.0, smoothstep(0.12, 0.32, vnoise(vUv * asp * 38.0 + uBoil * 1.7)));
+          lineK *= mix(0.58, 1.0, smoothstep(0.12, 0.32, vnoise(vUv * asp * 38.0 + bf * 1.7)));
           lineK *= 1.0 - 0.68 * smoothstep(42.0, 118.0, min(d0, 200.0)); // 远处线淡
           c = mix(c, uInk, clamp(lineK, 0.0, 1.0) * 0.84);
 
@@ -186,6 +205,7 @@ export class PaintedPipeline {
     this.rtFx.setSize(W, H);
     this.rtGlow.setSize(Math.ceil(W / 2), Math.ceil(H / 2));
     this.composite.uniforms.uRes.value.set(W, H);
+    WORLD.uViewH.value = H;
     this.composite.uniforms.uPaperScale.value.set(W / 1024, H / 1024);
   }
 

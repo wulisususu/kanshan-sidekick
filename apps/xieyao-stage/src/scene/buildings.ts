@@ -282,7 +282,7 @@ export function buildTongluCottage(
   g.add(blobShadow(2.4, 2.1));
 
   // 袅袅炊烟（4 个柔软的水彩小烟团，缓慢上升消散）
-  const smokeMat = paintMaterial({ color: '#F2ECE2', cls: CLS.bare, opacity: 0.42, pigment: 0.35 });
+  const smokeMat = paintMaterial({ color: '#F2ECE2', cls: CLS.bare, opacity: 0.42, pigment: 0.35, cloudTint: 0.55 }); // 炊烟跟云一样随天气变色
   const smokeGeo = new THREE.IcosahedronGeometry(0.18, 2);
   const puffs = Array.from({ length: 4 }, (_, i) => {
     const m = new THREE.Mesh(smokeGeo, smokeMat);

@@ -7,7 +7,7 @@ import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
 import type { GlowLayer } from '../painted/effects';
 import { PaintKit } from '../painted/kit';
-import { CLS, paintMaterial, registerWorldLamp } from '../painted/materials';
+import { CLS, registerWorldLamp } from '../painted/materials';
 import { PAL } from '../painted/palette';
 
 function lcg(seed: number) {
@@ -71,7 +71,7 @@ const TREE_PALETTES: readonly [string, string][] = [
 /** 往 PaintKit 里添加一棵有树根、分叉树干与多团层次树冠的立体水彩树 */
 export function addPaintedTree(
   kit: PaintKit,
-  shadows: THREE.Group,
+  shadows: THREE.BufferGeometry[],
   x: number,
   y: number,
   z: number,
@@ -150,16 +150,12 @@ export function addPaintedTree(
     });
   }
 
-  // 树下柔影
-  const sh = new THREE.Mesh(
-    new THREE.CircleGeometry(1, 20),
-    paintMaterial({ color: '#34304B', cls: CLS.bare, opacity: 0.2, pigment: 0.2 }),
-  );
-  sh.rotation.x = -Math.PI / 2;
-  sh.scale.set(0.95 * scale, 0.85 * scale, 1);
-  sh.position.set(x, y + 0.03, z);
-  sh.renderOrder = 1;
-  shadows.add(sh);
+  // 树下柔影（收集几何，由调用方合成一张网格）
+  const sh = new THREE.CircleGeometry(1, 20);
+  sh.rotateX(-Math.PI / 2);
+  sh.scale(0.95 * scale, 1, 0.85 * scale);
+  sh.translate(x, y + 0.03, z);
+  shadows.push(sh);
 }
 
 /** 灌木与野花丛 */

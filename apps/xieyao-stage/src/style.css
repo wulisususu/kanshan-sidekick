@@ -35,9 +35,20 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper)
 .room h2 { margin: 0 0 6px; font-size: 24px; }
 .room__tag { margin: 0 0 14px; opacity: 0.75; }
 .room__body { margin: 0 0 18px; line-height: 1.7; font-size: 14px; }
-.hint { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); margin: 0; font-size: 12px; opacity: 0.55; pointer-events: none; white-space: nowrap; }
+.brand { transition: color 0.8s; text-shadow: 0 0 10px rgba(243, 235, 220, 0.7); }
+/* 提示压在崖壁上也要读得清：给一张半透明的纸条底 */
+.hint {
+  position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); margin: 0; font-size: 12px; pointer-events: none; white-space: nowrap;
+  padding: 4px 12px; color: rgba(43, 34, 51, 0.78); background: rgba(255, 245, 226, 0.62);
+  border-radius: 10px 8px 11px 7px; transition: color 0.8s, background 0.8s;
+}
+/* 暴雨、深夜：标题与提示换奶油色 */
+body[data-tone='dark'] .brand { color: var(--cream); text-shadow: 0 0 10px rgba(28, 33, 73, 0.75); }
+body[data-tone='dark'] .hint { color: rgba(255, 245, 226, 0.9); background: rgba(31, 37, 80, 0.55); }
 @media (max-width: 640px) {
   .brand { font-size: 17px; left: 16px; }
   .weather { top: auto; bottom: 40px; right: 16px; left: 16px; justify-content: center; }
-  .hint { white-space: normal; width: calc(100% - 32px); text-align: center; }
+  .weather { bottom: 48px; }
+  .hint { bottom: 12px; }
+  .hint__desk { display: none; }
 }

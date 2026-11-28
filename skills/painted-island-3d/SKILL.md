@@ -10,12 +10,13 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 代码在 `apps/xieyao-stage/`。风格模块是 `src/painted/`，可以单独复用；场景在 `src/scene/`。
 - 运行：`cd apps/xieyao-stage && npm install && npm run kanshan && npm run dev`，然后打开 http://127.0.0.1:5190。
   - `npm run kanshan` 会把本地的刘看山官方 GIF 转成序列帧，放进已 gitignore 的 `public/kanshan/`。没有素材时会显示一个占位轮廓。
-- 调试参数：`?w=storm|drizzle|dusk|night` 选初始天气，`?freeze=3.2` 冻结时间，`?q=low` 低画质，`?boil=0` 关掉手抖。
+- 调试参数：`?w=storm|drizzle|dusk|night` 选初始天气，`?freeze=3.2` 冻结时间，`?q=low` 低画质，`?boil=1` 打开原技能的 12 fps 动态手抖（对比用），`?boil=0` 连静态毛边也关掉。
+- 控制台钩子：`__stage.meshes()` 网格数、`__stage.fps()`、`__stage.gpu()`、`__stage.rooms()` 三间屋的屏幕坐标、`__stage.holdTween(k)` 把进出屋转场停在进度 k（截图用，`null` 恢复）。
 
 ## 三个目标（沿用原技能，改成可交互）
 
-- **手作感**：颜料晕边、在纸纹里沉积；墨线有笔压、偶有断笔，每秒重画 12 次；最后整张乘上纸纹。
-- **活着**：画面里没有静止的东西。岛在浮、云在漂、树在摇、灯在闪。但**操作永远是满帧**：手抖只作用在线条和颜料上，不作用在镜头和点击上。
+- **手作感**：颜料晕边、在纸纹里沉积、干后留水痕；墨线有笔压、偶有断笔；颜色和墨线各自带一层**固定在纸面上**的毛边位移（颜料不完全填满墨线）；最后整张乘上纸纹。
+- **活着，但不晃**：活物在动：云在漂、树在摇、浮石在浮、雨在落、灯在缓缓呼吸、船在晃。**画面本身静止时纹丝不动**：不做全屏 12 fps 重画，主岛不上下浮，镜头不自动旋转。理由：这是会被长时间静看的交互场景，全屏抖动的体感是"页面在震动"（实测：12 fps 手抖让相邻两帧 7% 的像素在跳，静态毛边只有 0.5%，都来自真正的活物）。
 - **一体**：一个世界、一套调色板。天气就是色彩弧，进屋和出屋都有转场。
 
 ## 规则
@@ -46,7 +47,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 8. **刘看山用官方序列帧做纸片人。** 用 `Kanshan` 类，类型是 `CLS.bare`：素材自带墨线，不要再描一遍。
    - **不要自建 3D 刘看山模型，也不要改配色**（IP 规则：只能加装饰，不能改核心造型）。要做 3D 模型，先找主办方确认。
    - 素材不进仓库。
-9. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。
+9. **静止时不抖。** 不往合成着色器里加随时间变化的屏幕空间噪声（`uBoilOn` 默认 0）；不给大块静物（主岛、建筑）加持续的亚像素位移或缩放脉动，否则墨线会持续"爬"。悬停反馈用平滑过渡后停住的形式。
+10. **随天气的东西接 `WORLD`，不写死颜色。** 云团、炊烟用 `cloudTint`（PaintKit / paintMesh 选项），雨丝和水花用 `WORLD.uRainCol`，饱和度走 `WORLD.uSat`。在夜里出现一团奶白色，就是有东西写死了颜色。
+11. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。
    - 这样同一份代码永远是同一座岛，`?freeze=` 截图可以直接对比。
 
 ## 速查
@@ -55,13 +58,16 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 |---|---|---|
 | 一个手绘物体 | `paintMesh(geo, opts)` | `painted/materials.ts` |
 | 一盏灯 / 一扇亮窗 | `glows.add(pos, r, color, base, flicker)` + `emissive: 1` | `painted/effects.ts` |
-| 雨、星 | `makeRain()`，`makeStars()`（星星放进 `glows.scene`） | `painted/effects.ts` |
+| 雨、水花、风雾 | `makeRainSystem({ quality, topY, rimR, shelters })`，放进 `fxScene`；`shelters` 是檐下不下雨的区域 | `painted/effects.ts` |
+| 星 | `makeStars()`，放进 `glows.scene` | `painted/effects.ts` |
+| 圆润岩块 / 浮石 / 云团 | `roundRock()`、`floatingIslet()`、`cloudPuffGeometry()`，配 `keepColors: true` 加进 PaintKit | `scene/shapes.ts` |
+| 批量小件 | `new PaintKit()` → `box / cyl / add(...)` → `finish(group)`：按着色参数合并成少数网格 | `painted/kit.ts` |
 | 换天气 | `weather.set('night')` | `painted/weather.ts`、`palette.ts` |
 | 全局光、雾、时间 | `WORLD.*`（所有材质共享） | `painted/materials.ts` |
 | 调画风 | `pipeline.composite.uniforms`：`uWobble` 手抖、`uLineW` 线宽、`uEdgeDark` 晕边、`uGran` 颗粒、`uPaperK` 纸感 | `painted/pipeline.ts` |
 | 转场 | `uWipe` 0→1 收口，`uWipeCenter` 设为屏幕坐标 | `painted/pipeline.ts`、`main.ts` |
 | 地面高度 | `topY(x, z)`：放东西前先取地面高度 | `scene/island.ts` |
-| 可点击的房间 | 往 `rooms` 里加一项，`group.userData.roomId` 设好 | `scene/island.ts` |
+| 可点击的房间 | 往 `rooms` 里加一项（含 `front` 门口朝向和 `box` 包围盒），`group.userData.roomId` 设好；进屋镜头 `roomShot()` 会按体量从门口正前方推进 | `scene/island.ts`、`main.ts` |
 
 ## 工作流：改完一定要"看"
 
@@ -90,7 +96,8 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 
 ## 性能预算
 
-- 每个网格每帧要画 3 遍（主通道、法线通道、辉光遮挡），所以**网格总数尽量控制在 250 个以内**。静态的小件要合并几何。
+- 每个网格每帧要画 4 遍（主通道、法线通道、辉光遮挡、雨雾遮挡），所以**网格总数尽量控制在 250 个以内**，越少越好。静态小件一律进 PaintKit；会整体一起动的东西（整片云海）也合成一张网格再整体转。
+- 当前基线（M1）：主场景 69 个网格（原 201，主要省在云团和树影的合批）。
 - 像素比上限 1.5；`?q=low` 时为 1。合成着色器大约 20 次采样。
 - 目标：集成显卡、1080p 下 60 fps。**这一条还没在 Windows 真机上测过**，需要在评委同类的机器上实测。
 - 如果要嵌进桌宠，放在单独的不透明窗口里，不要放进透明的桌宠窗口：透明窗口加后期处理，会让开销和兼容性风险都翻倍。
@@ -104,6 +111,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 小亮点（星星）放在主通道，会被水彩晕边压成黑圈，所以要放进辉光层。
 - 转场半径收到 0 时，毛边噪声会在中心留下碎片，所以半径要收到负值。
 - CSS 给元素设了 `display` 后，HTML 的 `hidden` 属性就失效了，样式表里需要 `[hidden] { display: none !important; }`。
+- 雨丝的世界宽度在 30 单位外只有零点几像素，会被光栅化直接丢掉（"细雨看不见"）。顶点着色器里按到相机的距离把线宽保底到 ~1.3 像素；颜色必须比天空深（浅天）或比天空亮（深天）。
+- 墨线轻重如果只看当前像素的类别，物体贴着天空的外轮廓那一圈像素属于天空（权重最重），云和岛体就会被描成粗黑的贴纸边。要取两侧非天空类别里较重的那个。
+- 进屋镜头不能沿直线推到"焦点前 N 米"：建筑一变大就会穿进屋顶。按包围盒算距离、从门口方向进，镜头走球坐标弧线，中途用射线检查有没有别的东西挡住。
 
 ## 与原技能的差异
 

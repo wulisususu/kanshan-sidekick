@@ -10,6 +10,7 @@ interface Snapshot {
   skyTop: THREE.Color; skyBottom: THREE.Color; fog: THREE.Color; light: THREE.Color; shadow: THREE.Color; cloud: THREE.Color;
   lightDir: THREE.Vector3; fogNear: number; fogFar: number; lightK: number; cloudAmt: number;
   rain: number; wind: number; stars: number; glow: number; lightning: number;
+  sat: number; rainCol: THREE.Color;
 }
 
 function snap(p: WeatherPreset): Snapshot {
@@ -18,6 +19,7 @@ function snap(p: WeatherPreset): Snapshot {
     light: new THREE.Color(p.light), shadow: new THREE.Color(p.shadow), cloud: new THREE.Color(p.cloud),
     lightDir: new THREE.Vector3(...p.lightDir).normalize(), fogNear: p.fogNear, fogFar: p.fogFar,
     lightK: p.lightIntensity, cloudAmt: p.cloudAmount, rain: p.rain, wind: p.wind, stars: p.stars, glow: p.glow, lightning: p.lightning,
+    sat: p.sat, rainCol: new THREE.Color(p.rainColor),
   };
 }
 
@@ -58,6 +60,7 @@ export class Weather {
       shadow: c(a.shadow, b.shadow), cloud: c(a.cloud, b.cloud), lightDir: a.lightDir.clone().lerp(b.lightDir, k).normalize(),
       fogNear: n(a.fogNear, b.fogNear), fogFar: n(a.fogFar, b.fogFar), lightK: n(a.lightK, b.lightK), cloudAmt: n(a.cloudAmt, b.cloudAmt),
       rain: n(a.rain, b.rain), wind: n(a.wind, b.wind), stars: n(a.stars, b.stars), glow: n(a.glow, b.glow), lightning: n(a.lightning, b.lightning),
+      sat: n(a.sat, b.sat), rainCol: c(a.rainCol, b.rainCol),
     };
   }
 
@@ -94,5 +97,7 @@ export class Weather {
     WORLD.uStars.value = s.stars;
     WORLD.uGlowK.value = s.glow;
     WORLD.uFlash.value = this.lightning * 0.42;
+    WORLD.uSat.value = s.sat;
+    WORLD.uRainCol.value.copy(s.rainCol);
   }
 }

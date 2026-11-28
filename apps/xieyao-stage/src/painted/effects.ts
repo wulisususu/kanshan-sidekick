@@ -1,6 +1,8 @@
 /**
  * 雨、雨雾、地面水花、分形闪电、星、光晕。
  *
+ * 雨（M1 重写）：三层实例化雨幕，颜色随天气（浅天深靛、深天冷银），线宽保底 1.3 像素，檐下不下雨。
+ *
  * 暴雨视觉修复要点（对标 reverie-src/weatherFx.js 的细腻度，同时契合纸上水彩调性）：
  * - 雨丝、雨雾、水花走独立后置通道 fxScene（有深度遮挡，但不受主通道 3.5px 晕边和起笔抖动，彻底消除黑丝重影）；
  * - 雨采用 GPU 实例化公告牌面片 + 柔边渐隐雨丝纹理，分近景 / 远景两层，浅冷灰蓝色、克制透明度，
@@ -20,29 +22,6 @@ function lcg(seed: number) {
   };
 }
 
-let cachedRainTex: THREE.CanvasTexture | null = null;
-function rainDropTexture(): THREE.CanvasTexture {
-  if (cachedRainTex) return cachedRainTex;
-  const cv = document.createElement('canvas');
-  cv.width = 32;
-  cv.height = 128;
-  const g = cv.getContext('2d')!;
-  // 细长柔和、头尾渐隐的雨丝（中心稍实、两侧羽化）
-  const grd = g.createLinearGradient(0, 0, 0, 128);
-  grd.addColorStop(0, 'rgba(235,244,252,0)');
-  grd.addColorStop(0.22, 'rgba(220,234,248,0.45)');
-  grd.addColorStop(0.75, 'rgba(244,248,255,0.92)');
-  grd.addColorStop(1, 'rgba(255,255,255,0)');
-  g.fillStyle = grd;
-  g.fillRect(13, 0, 6, 128);
-  g.globalAlpha = 0.25;
-  g.fillRect(9, 0, 14, 128);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.NoColorSpace;
-  cachedRainTex = tex;
-  return tex;
-}
-
 let cachedMistTex: THREE.CanvasTexture | null = null;
 function rainMistTexture(): THREE.CanvasTexture {
   if (cachedMistTex) return cachedMistTex;
@@ -50,10 +29,11 @@ function rainMistTexture(): THREE.CanvasTexture {
   cv.width = 256;
   cv.height = 128;
   const g = cv.getContext('2d')!;
+  // 水彩雾团：白色 alpha 渐变，颜色由材质（天气雾色）决定
   const grd = g.createRadialGradient(128, 64, 6, 128, 64, 124);
-  grd.addColorStop(0, 'rgba(222,230,242,0.75)');
-  grd.addColorStop(0.45, 'rgba(205,216,232,0.32)');
-  grd.addColorStop(1, 'rgba(195,208,226,0)');
+  grd.addColorStop(0, 'rgba(255,255,255,0.8)');
+  grd.addColorStop(0.45, 'rgba(255,255,255,0.34)');
+  grd.addColorStop(1, 'rgba(255,255,255,0)');
   g.fillStyle = grd;
   g.fillRect(0, 0, 256, 128);
   const tex = new THREE.CanvasTexture(cv);
@@ -62,57 +42,66 @@ function rainMistTexture(): THREE.CanvasTexture {
   return tex;
 }
 
+/** 屋檐避雨区：最多 4 个。xyz = 檐口中心（岛坐标），w = 半径。檐口以下、半径以内不下雨。 */
+export const MAX_SHELTERS = 4;
+
 const RAIN_VERT = /* glsl */ `
   attribute vec4 aSeed;   // x, z, speed, phase
   attribute vec2 aSize;   // width, length
-  attribute float aGate;  // 0..1 出现阈值（细雨少、暴雨全）
-  uniform float uTime, uRain, uWind, uSpan, uTop, uLenMul, uWideMul, uBaseOpacity;
-  uniform vec4 uAvoid;    // xyz 中心 + w 半径：避开屋檐门廊中心过密雨丝
+  attribute float aGate;  // 0..1：细雨只出现一部分，暴雨全部
+  uniform float uTime, uRain, uWind, uSpan, uTop, uLenMul, uWideMul, uBaseOpacity, uViewH, uIslandY;
+  uniform vec4 uShelters[${MAX_SHELTERS}];
   varying vec2 vUv;
   varying float vA;
   void main() {
-    float on = smoothstep(aGate - 0.08, aGate + 0.08, uRain);
-    float speed = aSeed.z * (0.85 + uRain * 0.55);
+    float on = step(aGate, 0.14 + uRain * 0.86) * smoothstep(0.0, 0.06, uRain);
+    float speed = aSeed.z * mix(0.55, 1.15, uRain);        // 细雨慢慢飘，暴雨砸下来
     float fall = mod(aSeed.w + uTime * speed, uSpan);
-    float windX = 0.14 + uWind * 0.26;
-    float windZ = 0.04 + uWind * 0.07;
-    vec3 center = vec3(
-      aSeed.x + windX * fall,
-      uTop - fall,
-      aSeed.y + windZ * fall
-    );
+    float windX = 0.06 + uWind * 0.34;
+    float windZ = 0.02 + uWind * 0.08;
+    vec3 center = vec3(aSeed.x + windX * fall, uTop - fall, aSeed.y + windZ * fall);
     vec3 fallDir = normalize(vec3(windX * 1.15, -1.0, windZ * 1.15));
     vec3 worldCenter = (modelMatrix * vec4(center, 1.0)).xyz;
     vec3 toCam = normalize(cameraPosition - worldCenter);
     vec3 side = normalize(cross(fallDir, toCam));
-    float wide = aSize.x * uWideMul * (0.88 + uRain * 0.26);
-    float len = aSize.y * uLenMul * (0.52 + uRain * 0.62);
+
+    // 线宽至少 ~1.3 像素：太细会被光栅化直接丢掉（细雨"看不见"的根因）
+    float dist = max(length(cameraPosition - worldCenter), 0.5);
+    float pxPerUnit = projectionMatrix[1][1] * uViewH * 0.5 / dist;
+    float wide0 = aSize.x * uWideMul * mix(0.9, 1.15, uRain);
+    float wide = max(wide0, 1.3 / pxPerUnit);
+    float len = aSize.y * uLenMul * mix(0.75, 1.25, uRain);
     vec3 p = center + side * position.x * wide + fallDir * position.y * len;
 
-    // 淡出上下边界与靠近主房暖窗区，保持主体通透
     float topFade = smoothstep(uTop, uTop - 2.6, center.y);
     float botFade = smoothstep(uTop - uSpan, uTop - uSpan + 3.2, center.y);
-    float porchD = length((center - uAvoid.xyz) * vec3(1.0, 1.5, 1.0));
-    float porchFade = mix(0.45, 1.0, smoothstep(uAvoid.w * 0.5, uAvoid.w, porchD));
-
+    // 檐下不下雨："屋檐下"躲雨要真实成立
+    float dry = 0.0;
+    for (int i = 0; i < ${MAX_SHELTERS}; i++) {
+      vec4 s = uShelters[i];
+      if (s.w > 0.0) {
+        float d = length(center.xz - s.xz);
+        dry = max(dry, smoothstep(s.w, s.w * 0.8, d) * step(center.y, s.y + uIslandY));
+      }
+    }
     vUv = uv;
-    vA = on * topFade * botFade * porchFade * uBaseOpacity * mix(0.58, 1.0, uRain);
-    gl_Position = on > 0.01 ? projectionMatrix * modelViewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+    vA = on * topFade * botFade * (1.0 - dry) * uBaseOpacity * mix(1.0, 0.82, uRain) * mix(1.0, wide0 / wide, 0.45);
+    gl_Position = vA > 0.003 ? projectionMatrix * modelViewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
   }
 `;
 
 const RAIN_FRAG = /* glsl */ `
-  uniform sampler2D uMap;
-  uniform vec3 uCol;
-  uniform float uFlash;
+  uniform vec3 uRainCol;
+  uniform float uFlash, uLift;
   varying vec2 vUv;
   varying float vA;
   void main() {
-    vec4 tex = texture2D(uMap, vUv);
-    float edge = smoothstep(0.0, 0.22, vUv.x) * (1.0 - smoothstep(0.78, 1.0, vUv.x));
-    float a = tex.a * edge * vA;
-    if (a < 0.008) discard;
-    vec3 col = mix(uCol, vec3(0.95, 0.96, 0.99), uFlash * 0.45);
+    float across = 1.0 - pow(abs(vUv.x * 2.0 - 1.0), 1.6);
+    float along = smoothstep(0.0, 0.3, vUv.y) * (1.0 - smoothstep(0.82, 1.0, vUv.y)); // 头部略实、尾部渐隐
+    float a = across * along * vA;
+    if (a < 0.006) discard;
+    vec3 col = mix(uRainCol, vec3(0.97, 0.95, 0.9), uLift);
+    col = mix(col, vec3(0.95, 0.96, 0.99), uFlash * 0.5);
     gl_FragColor = vec4(col, a);
   }
 `;
@@ -123,10 +112,12 @@ function buildRainLayer(opts: {
   area: number;
   span: number;
   top: number;
-  wideMul: number;
-  lenMul: number;
+  width: [number, number];
+  length: [number, number];
   opacity: number;
-  color: string;
+  /** 0..1：往奶油色提亮（远层更淡、更接近空气） */
+  lift: number;
+  shelters: THREE.Vector4[];
 }): THREE.Mesh {
   const base = new THREE.PlaneGeometry(1, 1);
   const geo = new THREE.InstancedBufferGeometry();
@@ -138,16 +129,15 @@ function buildRainLayer(opts: {
   const seeds = new Float32Array(opts.count * 4);
   const sizes = new Float32Array(opts.count * 2);
   const gates = new Float32Array(opts.count);
-
   for (let i = 0; i < opts.count; i++) {
     const a = rnd() * Math.PI * 2;
     const r = Math.sqrt(rnd()) * opts.area;
-    seeds[i * 4] = Math.cos(a) * r - 2.2; // 迎风略微左移，斜落时刚好覆盖整座岛
+    seeds[i * 4] = Math.cos(a) * r - 3.0; // 迎风略微左移，斜落时刚好覆盖整座岛
     seeds[i * 4 + 1] = Math.sin(a) * r;
     seeds[i * 4 + 2] = 11.5 + rnd() * 6.5;
     seeds[i * 4 + 3] = rnd() * opts.span;
-    sizes[i * 2] = 0.022 + rnd() * 0.014;
-    sizes[i * 2 + 1] = 0.46 + rnd() * 0.42;
+    sizes[i * 2] = opts.width[0] + rnd() * (opts.width[1] - opts.width[0]);
+    sizes[i * 2 + 1] = opts.length[0] + rnd() * (opts.length[1] - opts.length[0]);
     gates[i] = rnd();
   }
   geo.setAttribute('aSeed', new THREE.InstancedBufferAttribute(seeds, 4));
@@ -164,22 +154,70 @@ function buildRainLayer(opts: {
       uRain: WORLD.uRain,
       uWind: WORLD.uWind,
       uFlash: WORLD.uFlash,
-      uMap: { value: rainDropTexture() },
-      uCol: { value: new THREE.Color(opts.color) },
+      uRainCol: WORLD.uRainCol,
+      uViewH: WORLD.uViewH,
+      uIslandY: WORLD.uIslandY,
       uSpan: { value: opts.span },
       uTop: { value: opts.top },
-      uWideMul: { value: opts.wideMul },
-      uLenMul: { value: opts.lenMul },
+      uWideMul: { value: 1 },
+      uLenMul: { value: 1 },
       uBaseOpacity: { value: opts.opacity },
-      uAvoid: { value: new THREE.Vector4(-3.8, 1.5, 1.8, 2.2) },
+      uLift: { value: opts.lift },
+      uShelters: { value: opts.shelters },
     },
     vertexShader: RAIN_VERT,
     fragmentShader: RAIN_FRAG,
   });
-
   const mesh = new THREE.Mesh(geo, mat);
   mesh.frustumCulled = false;
   mesh.renderOrder = 6;
+  return mesh;
+}
+
+/** 地面水花：一个实例化网格，一次绘制。寿命是时间的纯函数（冻结截图可复现）。 */
+function buildSplashes(points: THREE.Vector3[], seed: number): THREE.Mesh {
+  const ring = new THREE.RingGeometry(0.07, 0.11, 18);
+  ring.rotateX(-Math.PI / 2);
+  const geo = new THREE.InstancedBufferGeometry();
+  geo.index = ring.index;
+  geo.setAttribute('position', ring.getAttribute('position'));
+  const pos = new Float32Array(points.length * 3);
+  const prm = new Float32Array(points.length * 3);
+  const rnd = lcg(seed);
+  points.forEach((p, i) => {
+    pos.set([p.x, p.y, p.z], i * 3);
+    prm.set([rnd(), 0.9 + rnd() * 0.6, rnd()], i * 3);
+  });
+  geo.setAttribute('aPos', new THREE.InstancedBufferAttribute(pos, 3));
+  geo.setAttribute('aPrm', new THREE.InstancedBufferAttribute(prm, 3));
+  geo.instanceCount = points.length;
+  const mat = new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    uniforms: { uTime: WORLD.uTime, uRain: WORLD.uRain, uRainCol: WORLD.uRainCol, uIslandY: WORLD.uIslandY },
+    vertexShader: /* glsl */ `
+      attribute vec3 aPos;
+      attribute vec3 aPrm; // phase, rate, gate
+      uniform float uTime, uRain, uIslandY;
+      varying float vA;
+      void main() {
+        float on = step(aPrm.z, uRain * 1.15 + 0.05) * smoothstep(0.0, 0.06, uRain);
+        float life = fract(uTime * aPrm.y + aPrm.x);
+        vec3 p = aPos + vec3(0.0, uIslandY, 0.0) + position * (0.6 + life * 2.2);
+        vA = on * 0.4 * (1.0 - life) * (1.0 - life);
+        gl_Position = vA > 0.003 ? projectionMatrix * modelViewMatrix * vec4(p, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform vec3 uRainCol;
+      varying float vA;
+      void main() { gl_FragColor = vec4(mix(uRainCol, vec3(0.97, 0.95, 0.9), 0.25), vA); }
+    `,
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.frustumCulled = false;
+  mesh.renderOrder = 5;
   return mesh;
 }
 
@@ -188,92 +226,58 @@ export interface RainSystem {
   update(t: number): void;
 }
 
-/** 双层柔和细雨 + 暴雨飘动低空雨雾 + 岛面水花涟漪（全部放入 fxScene，不走水彩粗墨边）。 */
+/**
+ * 三层雨幕 + 暴雨低空风雾 + 岛面水花（全部放入 fxScene，不走水彩晕边）。
+ * - 雨丝颜色随天气：浅灰天用深靛灰（比天深才看得见），深天用冷银；
+ * - 细雨约 45% 的雨丝出现、慢落微斜；暴雨全部出现、快落大斜；
+ * - 屋檐下（shelters）不下雨。
+ */
 export function makeRainSystem(opts: {
   quality: 'high' | 'low';
   topY: (x: number, z: number) => number;
   rimR: (a: number) => number;
+  shelters?: THREE.Vector4[];
 }): RainSystem {
   const group = new THREE.Group();
   const low = opts.quality === 'low';
+  const shelters = Array.from({ length: MAX_SHELTERS }, (_, i) => opts.shelters?.[i]?.clone() ?? new THREE.Vector4(0, 0, 0, 0));
+  const k = low ? 0.5 : 1;
 
-  // 近景雨丝：细、柔、浅灰蓝，绝不抢戏
-  const near = buildRainLayer({
-    count: low ? 220 : 380,
-    seed: 31,
-    area: 17,
-    span: 24,
-    top: 15,
-    wideMul: 1.0,
-    lenMul: 1.0,
-    opacity: 0.34,
-    color: '#D8E3F0',
-  });
-  // 远景雨丝：更淡更短，拉出空间纵深
-  const far = buildRainLayer({
-    count: low ? 180 : 320,
-    seed: 73,
-    area: 25,
-    span: 26,
-    top: 16,
-    wideMul: 0.72,
-    lenMul: 0.58,
-    opacity: 0.19,
-    color: '#C2D0E3',
-  });
-  group.add(far, near);
+  const near = buildRainLayer({ count: Math.round(520 * k), seed: 31, area: 15, span: 22, top: 14, width: [0.028, 0.042], length: [0.7, 1.05], opacity: 0.55, lift: 0, shelters });
+  const mid = buildRainLayer({ count: Math.round(720 * k), seed: 53, area: 22, span: 25, top: 15, width: [0.024, 0.034], length: [0.55, 0.85], opacity: 0.46, lift: 0.15, shelters });
+  const far = buildRainLayer({ count: Math.round(500 * k), seed: 73, area: 34, span: 28, top: 16, width: [0.02, 0.028], length: [0.45, 0.7], opacity: 0.3, lift: 0.32, shelters });
+  group.add(far, mid, near);
 
-  // 暴雨时随风横掠岛上的极淡雨雾
-  const mists: { sp: THREE.Sprite; baseX: number; baseY: number; baseZ: number; speed: number; baseOp: number }[] = [];
+  // 暴雨低空风雾：天气雾色、成片横掠
+  const mists: { sp: THREE.Sprite; mat: THREE.SpriteMaterial; baseX: number; baseY: number; baseZ: number; speed: number; baseOp: number }[] = [];
   const mistTex = rainMistTexture();
   const rnd = lcg(509);
-  for (let i = 0; i < 6; i++) {
-    const mat = new THREE.SpriteMaterial({
-      map: mistTex,
-      color: new THREE.Color('#BFCBDD'),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-    });
+  for (let i = 0; i < (low ? 6 : 12); i++) {
+    const mat = new THREE.SpriteMaterial({ map: mistTex, color: new THREE.Color('#BFCBDD'), transparent: true, opacity: 0, depthWrite: false });
     const sp = new THREE.Sprite(mat);
-    const sx = 12 + rnd() * 7;
-    const sy = 2.6 + rnd() * 1.8;
-    sp.scale.set(sx, sy, 1);
-    const baseX = (rnd() - 0.5) * 26;
-    const baseY = 1.6 + rnd() * 4.5;
-    const baseZ = (rnd() - 0.5) * 18;
-    sp.position.set(baseX, baseY, baseZ);
+    sp.scale.set(10 + rnd() * 8, 2.2 + rnd() * 1.8, 1);
+    const baseX = (rnd() - 0.5) * 30;
+    const baseY = 0.8 + rnd() * 4.5;
+    const baseZ = (rnd() - 0.5) * 20;
     sp.renderOrder = 4;
     group.add(sp);
-    mists.push({ sp, baseX, baseY, baseZ, speed: 1.1 + rnd() * 0.9, baseOp: 0.045 + rnd() * 0.035 });
+    mists.push({ sp, mat, baseX, baseY, baseZ, speed: 1.1 + rnd() * 0.9, baseOp: 0.06 + rnd() * 0.05 });
   }
 
-  // 地面水花涟漪（确定性时间函数，冻结截图也能复现）
-  const splashCount = low ? 16 : 26;
-  const ringGeo = new THREE.RingGeometry(0.06, 0.095, 16);
-  ringGeo.rotateX(-Math.PI / 2);
-  const splashes: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial; phase: number; rate: number; gate: number; baseY: number }[] = [];
+  // 水花：落在岛面上，避开檐下
+  const pts: THREE.Vector3[] = [];
   const srnd = lcg(911);
-  for (let i = 0; i < splashCount; i++) {
+  const want = low ? 28 : 56;
+  for (let tries = 0; pts.length < want && tries < want * 6; tries++) {
     const a = srnd() * Math.PI * 2;
-    const r = Math.sqrt(srnd()) * opts.rimR(a) * 0.84;
-    const x = Math.cos(a) * r;
-    const z = Math.sin(a) * r;
-    const y = opts.topY(x, z) + 0.035;
-    const mat = new THREE.MeshBasicMaterial({
-      color: new THREE.Color('#DCE6F2'),
-      transparent: true,
-      opacity: 0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-    });
-    const mesh = new THREE.Mesh(ringGeo, mat);
-    mesh.position.set(x, y, z);
-    mesh.renderOrder = 5;
-    group.add(mesh);
-    splashes.push({ mesh, mat, phase: srnd(), rate: 0.95 + srnd() * 0.55, gate: srnd(), baseY: y });
+    const r = Math.sqrt(srnd()) * opts.rimR(a) * 0.86;
+    const x = Math.cos(a) * r, z = Math.sin(a) * r;
+    if (shelters.some((s) => s.w > 0 && Math.hypot(x - s.x, z - s.z) < s.w)) continue;
+    pts.push(new THREE.Vector3(x, opts.topY(x, z) + 0.04, z));
   }
+  group.add(buildSplashes(pts, 977));
 
+  const fogLift = new THREE.Color();
   return {
     group,
     update(t: number) {
@@ -282,25 +286,14 @@ export function makeRainSystem(opts: {
       const iy = WORLD.uIslandY.value;
       group.visible = rain > 0.01;
       if (!group.visible) return;
-
-      // 暴雨风雾只在 rain > 0.45 时缓缓浮现
       const mistK = Math.max(0, Math.min(1, (rain - 0.42) / 0.58));
+      fogLift.copy(WORLD.uFogCol.value).lerp(WORLD.uSkyBottom.value, 0.5);
       for (const m of mists) {
-        const span = 30;
+        const span = 34;
         const x = ((((m.baseX + t * m.speed * (0.6 + wind * 1.4)) + span * 0.5) % span) + span) % span - span * 0.5;
         m.sp.position.set(x, m.baseY + iy, m.baseZ);
-        (m.sp.material as THREE.SpriteMaterial).opacity = m.baseOp * mistK;
-      }
-
-      // 地面水花
-      for (const s of splashes) {
-        const active = rain > s.gate * 0.85;
-        s.mesh.visible = active;
-        if (!active) continue;
-        const life = (t * s.rate + s.phase) % 1;
-        s.mesh.position.y = s.baseY + iy;
-        s.mesh.scale.setScalar(0.55 + life * 2.1);
-        s.mat.opacity = 0.24 * rain * (1 - life) * (1 - life);
+        m.mat.color.copy(fogLift);
+        m.mat.opacity = m.baseOp * mistK;
       }
     },
   };
@@ -480,9 +473,10 @@ export class GlowLayer {
 
   /** boost：悬停的房间亮一点 */
   update(boost: (sp: THREE.Sprite) => number = () => 1) {
-    const k = WORLD.uGlowK.value, b = WORLD.uBoil.value;
+    const k = WORLD.uGlowK.value, t = WORLD.uTime.value;
     for (const it of this.items) {
-      const fl = it.flicker ? 1 - it.flicker * Math.abs(Math.sin(b * 1.7 + it.seed)) * 0.45 : 1;
+      // 灯火呼吸：平滑、缓慢（不再按 12 fps 跳变）
+      const fl = it.flicker ? 1 - it.flicker * (0.5 + 0.5 * Math.sin(t * 1.3 + it.seed) * Math.sin(t * 0.47 + it.seed * 2.1)) * 0.3 : 1;
       (it.sprite.material as THREE.SpriteMaterial).opacity = it.base * k * fl * boost(it.sprite);
     }
   }

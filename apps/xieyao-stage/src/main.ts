@@ -49,20 +49,21 @@ glows.scene.add(makeStars()); // 星星走加法辉光层
 const lightningFx = makeLightningEffect();
 glows.scene.add(lightningFx.group); // 远空分形闪电走加法辉光层
 
-// 独立后置氛围层：双层细雨丝 + 暴雨飘动雨雾 + 岛面水花（不被主通道晕边和起笔抖动糊成黑丝）
-const fxScene = new THREE.Scene();
-const rainSystem = makeRainSystem({ quality, topY, rimR });
-fxScene.add(rainSystem.group);
-
 const island = buildIsland(glows);
 scene.add(island.root);
+
+// 独立后置氛围层：三层雨幕 + 暴雨风雾 + 岛面水花（不走主通道晕边，檐下不下雨）
+const fxScene = new THREE.Scene();
+const rainSystem = makeRainSystem({ quality, topY, rimR, shelters: island.shelters });
+fxScene.add(rainSystem.group);
 const kanshan = new Kanshan(2.55);
 kanshan.mesh.position.copy(island.kanshanSpot);
 island.root.add(kanshan.mesh);
 void kanshan.load().then((ok) => { if (ok && weather.current === 'night') kanshan.play('sleepy'); });
 
 const pipeline = new PaintedPipeline(renderer, scene, camera, glows.scene, fxScene, { quality });
-if (params.get('boil') === '0') pipeline.composite.uniforms.uWobble.value = 0;
+if (params.get('boil') === '0') pipeline.composite.uniforms.uWobble.value = 0; // 连静态毛边也关掉
+if (params.get('boil') === '1') pipeline.composite.uniforms.uBoilOn.value = 1; // 打开原技能的 12 fps 手抖做对比
 
 const controls = new OrbitControls(camera, canvas);
 controls.target.set(0.2, 0.9, 0.2);
@@ -76,11 +77,8 @@ controls.maxPolarAngle = 1.42;
 controls.minAzimuthAngle = -1.35;
 controls.maxAzimuthAngle = 1.35;
 controls.rotateSpeed = 0.55;
-controls.autoRotate = true;
-controls.autoRotateSpeed = 0.22;
-let lastInput = -1e9;
-controls.addEventListener('start', () => { lastInput = performance.now(); controls.autoRotate = false; });
-controls.addEventListener('end', () => { lastInput = performance.now(); });
+// 不自动旋转：用户不操作时画面完全安静（静止观看时的"震动感"来源之一）
+controls.autoRotate = false;
 
 // ---------- 天气 ----------
 const weather = new Weather(initialWeather);
@@ -89,7 +87,9 @@ function setWeather(id: WeatherId) {
   weather.set(id);
   buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.w === id)));
   kanshan.play(id === 'night' ? 'sleepy' : id === 'dusk' ? 'greet' : 'idle');
+  document.body.dataset.tone = id === 'storm' || id === 'night' ? 'dark' : 'light'; // 深色天气里文字换奶油色
 }
+document.body.dataset.tone = initialWeather === 'storm' || initialWeather === 'night' ? 'dark' : 'light';
 buttons.forEach((b) => b.addEventListener('click', () => setWeather(b.dataset.w as WeatherId)));
 buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.w === initialWeather)));
 window.addEventListener('keydown', (e) => {
@@ -132,6 +132,8 @@ canvas.addEventListener('pointerleave', () => { hovered = null; tip.hidden = tru
 
 interface Tween { t0: number; dur: number; step(k: number): void; done?(): void }
 let tween: Tween | null = null;
+/** 调试：把转场停在指定进度（0..1），截图不受帧率影响 */
+let tweenHold: number | null = null;
 const ease = (x: number) => { x = Math.min(1, Math.max(0, x)); return x * x * (3 - 2 * x); };
 
 let home = { pos: camera.position.clone(), target: controls.target.clone() };
@@ -140,24 +142,64 @@ function screenOf(v: THREE.Vector3) {
   return new THREE.Vector2(p.x * 0.5 + 0.5, p.y * 0.5 + 0.5);
 }
 
+/** 镜头绕目标走弧线（球坐标插值），不走直线：直线推进会从树冠、屋顶中间穿过去。 */
+function flyStep(fromPos: THREE.Vector3, fromT: THREE.Vector3, toPos: THREE.Vector3, toT: THREE.Vector3, m: number) {
+  const s0 = new THREE.Spherical().setFromVector3(fromPos.clone().sub(fromT));
+  const s1 = new THREE.Spherical().setFromVector3(toPos.clone().sub(toT));
+  let dTheta = s1.theta - s0.theta;
+  if (dTheta > Math.PI) dTheta -= Math.PI * 2;
+  if (dTheta < -Math.PI) dTheta += Math.PI * 2;
+  const s = new THREE.Spherical(
+    THREE.MathUtils.lerp(s0.radius, s1.radius, m),
+    THREE.MathUtils.lerp(s0.phi, s1.phi, m),
+    s0.theta + dTheta * m,
+  );
+  controls.target.lerpVectors(fromT, toT, m);
+  camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(s));
+  camera.lookAt(controls.target);
+}
+
+/** 进屋机位：门口正前方、略高于檐口，距离按建筑体量算，并确认中间没有树或别的屋子挡着。 */
+function roomShot(r: Room) {
+  const size = r.box.getSize(new THREE.Vector3());
+  const c = r.box.getCenter(new THREE.Vector3());
+  const radius = size.length() * 0.5;
+  const target = new THREE.Vector3(c.x, r.box.min.y + size.y * 0.4, c.z).add(r.front.clone().multiplyScalar(Math.min(size.x, size.z) * 0.25));
+  // 门口方向和当前视线方向略作折中，转身不会太猛
+  const view = camera.position.clone().sub(target).setY(0).normalize();
+  const dir = r.front.clone().lerp(view, 0.2).normalize();
+  const dist = radius * 1.7 + 2.2;
+  let lift = radius * 0.5 + 0.6;
+  const others = island.root.children.filter((o) => o !== r.group);
+  const ray = new THREE.Raycaster();
+  let pos = new THREE.Vector3();
+  for (let i = 0; i < 6; i++) {
+    pos = target.clone().add(dir.clone().multiplyScalar(dist)).add(new THREE.Vector3(0, lift, 0));
+    const to = pos.clone().sub(target);
+    ray.set(target.clone().add(island.root.position), to.clone().normalize());
+    ray.far = to.length();
+    const hit = ray.intersectObjects(others, true).find((h) => !(h.object as THREE.Mesh<THREE.BufferGeometry, THREE.Material>).material?.transparent);
+    if (!hit) break;
+    lift += 1.2; // 被挡住就抬高一点再看
+  }
+  return { pos: pos.add(island.root.position), target: target.add(island.root.position) };
+}
+
 function enterRoom(r: Room) {
   inRoom = r;
   tip.hidden = true;
   controls.enabled = false;
-  controls.autoRotate = false;
   home = { pos: camera.position.clone(), target: controls.target.clone() };
-  const focus = r.focus.clone().add(new THREE.Vector3(0, 1.5, 0)).add(island.root.position);
-  const dir = camera.position.clone().sub(focus).normalize();
-  const toPos = focus.clone().add(dir.multiplyScalar(9.5));
+  const shot = roomShot(r);
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
-  pipeline.composite.uniforms.uWipeCenter.value.copy(screenOf(r.focus.clone().add(new THREE.Vector3(0, 1.3, 0))));
+  const wipe = pipeline.composite.uniforms;
   tween = {
-    t0: performance.now(), dur: 1500,
+    t0: performance.now(), dur: 1600,
     step(k) {
-      const m = ease(k / 0.75);
-      camera.position.lerpVectors(fromPos, toPos, m);
-      controls.target.lerpVectors(fromT, focus, m);
-      pipeline.composite.uniforms.uWipe.value = ease((k - 0.45) / 0.55);
+      flyStep(fromPos, fromT, shot.pos, shot.target, ease(k / 0.8));
+      // 收口中心跟着门口走（镜头在动，屏幕位置每帧重算）
+      wipe.uWipeCenter.value.copy(screenOf(shot.target.clone().sub(island.root.position)));
+      wipe.uWipe.value = ease((k - 0.5) / 0.5);
     },
     done() {
       roomCard.querySelector('h2')!.textContent = r.name;
@@ -174,11 +216,9 @@ function leaveRoom() {
     t0: performance.now(), dur: 1400,
     step(k) {
       pipeline.composite.uniforms.uWipe.value = 1 - ease(k / 0.5);
-      const m = ease((k - 0.2) / 0.8);
-      camera.position.lerpVectors(fromPos, home.pos, m);
-      controls.target.lerpVectors(fromT, home.target, m);
+      flyStep(fromPos, fromT, home.pos, home.target, ease((k - 0.2) / 0.8));
     },
-    done() { inRoom = null; controls.enabled = true; lastInput = performance.now(); },
+    done() { inRoom = null; controls.enabled = true; },
   };
 }
 
@@ -210,6 +250,13 @@ let fpsAcc = 0, fpsN = 0;
     const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   },
+  holdTween: (k: number | null) => { tweenHold = k; },
+  busy: () => Boolean(tween || inRoom),
+  /** 截图 / 脚本用：三间主屋在屏幕上的像素位置 */
+  rooms: () => island.rooms.map((r) => {
+    const c = r.box.getCenter(new THREE.Vector3()).add(island.root.position).project(camera);
+    return { id: r.id, x: Math.round((c.x * 0.5 + 0.5) * innerWidth), y: Math.round((-c.y * 0.5 + 0.5) * innerHeight) };
+  }),
   frames: 0,
 };
 const stage = (window as unknown as { __stage: { frames: number } }).__stage;
@@ -221,18 +268,14 @@ function frame(now: number) {
   if (dt < 250) { fpsAcc += dt; fpsN++; if (fpsN > 120) { fpsAcc /= 2; fpsN /= 2; } }
   const t = frozen ?? (now - clock0) / 1000;
   WORLD.uTime.value = t;
-  WORLD.uBoil.value = Math.floor(t * 12); // 起笔每秒换 12 次
+  WORLD.uBoil.value = Math.floor(t * 12); // 12 fps 帧号：只给星星闪烁、转场毛边用；画面本身默认静态（见 pipeline uBoilOn）
   weather.update(t);
 
   if (tween) {
-    const k = Math.min(1, (now - tween.t0) / tween.dur);
+    const k = tweenHold ?? Math.min(1, (now - tween.t0) / tween.dur);
     tween.step(k);
     if (k >= 1) { const d = tween.done; tween = null; d?.(); }
   } else if (!inRoom) {
-    if (!controls.autoRotate && now - lastInput > 8000) controls.autoRotate = true;
-    const az = controls.getAzimuthalAngle();
-    if (az > 0.95) controls.autoRotateSpeed = -0.22;
-    if (az < -0.95) controls.autoRotateSpeed = 0.22;
     controls.update();
   }
 
@@ -244,7 +287,11 @@ function frame(now: number) {
   for (const r of island.rooms) {
     const on = r === hovered && !inRoom;
     const s = r.group.userData.baseScale ?? (r.group.userData.baseScale = r.group.scale.x);
-    r.group.scale.setScalar(s * (on ? 1 + 0.025 * (1 + Math.sin(t * 6)) : 1));
+    // 悬停：平滑地"站起来"一点，然后停住（不再持续脉动，避免墨线爬动）
+    const k0 = r.group.userData.hoverK ?? 0;
+    const k1 = k0 + ((on ? 1 : 0) - k0) * Math.min(1, dt / 120);
+    r.group.userData.hoverK = k1;
+    r.group.scale.setScalar(s * (1 + 0.035 * k1));
   }
   glows.update((sp) => (hovered && hovered.glows.includes(sp) ? 1.85 : 1));
   pipeline.render();

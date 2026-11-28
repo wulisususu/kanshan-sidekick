@@ -20,6 +20,8 @@ export interface KitPartOpts {
   sway?: number;
   grainKind?: 0 | 1 | 2 | 3;
   doubleSide?: boolean;
+  /** 0..1：随天气换成云色（见 PaintOptions.cloudTint） */
+  cloudTint?: number;
   /** 顶点色明暗微差幅度（0 = 关闭，默认 0.06） */
   vary?: number;
   /** 保留几何体已有的 color 属性（如自定义渐变草/岩色） */
@@ -48,7 +50,8 @@ export class PaintKit {
     const sw = Math.round((o.sway ?? 0) * 100);
     const gk = o.grainKind ?? 0;
     const ds = o.doubleSide ? 1 : 0;
-    return `${cls}|${flat}|${em}|${emc}|${pig}|${sw}|${gk}|${ds}`;
+    const ct = Math.round((o.cloudTint ?? 0) * 100);
+    return `${cls}|${flat}|${em}|${emc}|${pig}|${sw}|${gk}|${ds}|${ct}`;
   }
 
   add(
@@ -107,6 +110,7 @@ export class PaintKit {
           sway: o.sway,
           grainKind: o.grainKind,
           doubleSide: o.doubleSide,
+          cloudTint: o.cloudTint,
           vertexColors: true,
         },
         geos: [],
