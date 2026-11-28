@@ -1,0 +1,26 @@
+/**
+ * 宿主接口：小岛既能单独跑（浏览器原型，浮层里是标明「示例」的占位），
+ * 也能被桌面端（apps/desktop 的 stage.html）嵌进去——桌面端在加载 main.ts 之前调用 setHost()，
+ * 把真实业务页面（React 组件 + DesktopBridge）挂进宣纸浮层和剧场，并接管颠球最高分的持久化。
+ *
+ * 这里只放"挂载点"约定，不引用任何桌面端代码：xieyao-stage 自己不依赖 React / Electron。
+ */
+export type PaperKind = 'ask' | 'brief' | 'vote';
+export type RoomId = 'fencha' | 'tonglu';
+
+export interface StageHost {
+  /** 第一档：把真实页面挂进宣纸浮层的内容区；close 让小岛收起浮层（镜头回去）。返回卸载函数。 */
+  mountPaper?(kind: PaperKind, el: HTMLElement, close: () => void): () => void;
+  /** 第二档：推门转场后把剧场页面挂进剧场纸卡；back 让小岛退出剧场。返回卸载函数。 */
+  mountRoom?(id: RoomId, el: HTMLElement, back: () => void): () => void;
+  /** 颠球最高分：桌面端存在 prefs.juggleBest（和桌宠老颠球共用一份）。 */
+  juggleBest?: { load(): Promise<number>; save(best: number): void };
+  /** 看山序列帧的地址前缀（默认 'kanshan/'；桌面端走 kanshan://stage/ 协议）。 */
+  assetBase?: string;
+}
+
+export const host: StageHost = {};
+
+export function setHost(h: StageHost): void {
+  Object.assign(host, h);
+}

@@ -8,7 +8,8 @@
  * M5 会在同一个挂载点（.paper__body）里换成 apps/desktop 已联调的 React 组件：
  *   ask → QuickAsk，brief → DailyBrief，vote → HighVote（走 DesktopBridge）。
  */
-export type PaperKind = 'ask' | 'brief' | 'vote';
+import { host, type PaperKind } from '../host';
+export type { PaperKind };
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
 
@@ -19,6 +20,7 @@ export class PaperOverlay {
   private sub: HTMLElement;
   kind: PaperKind | null = null;
   onClose: () => void = () => {};
+  private unmount: (() => void) | null = null;
 
   constructor() {
     const el = document.createElement('aside');
@@ -48,6 +50,17 @@ export class PaperOverlay {
   show(kind: PaperKind) {
     this.kind = kind;
     this.el.dataset.kind = kind;
+    this.unmount?.();
+    this.unmount = null;
+    if (host.mountPaper) {
+      // 桌面端：真实页面自带标题栏（返回 · 标题 · 数据标签 · 关闭），宣纸只当底子
+      this.el.classList.add('paper--live');
+      this.body.textContent = '';
+      this.unmount = host.mountPaper(kind, this.body, () => this.onClose());
+      this.el.classList.add('paper--open');
+      this.el.setAttribute('aria-hidden', 'false');
+      return;
+    }
     if (kind === 'ask') this.renderAsk();
     if (kind === 'brief') this.renderBrief();
     if (kind === 'vote') this.renderVote();
@@ -57,6 +70,10 @@ export class PaperOverlay {
 
   hide() {
     this.kind = null;
+    // 等纸滑出去再卸载，收起动画里内容不闪没
+    const un = this.unmount;
+    this.unmount = null;
+    if (un) setTimeout(un, 420);
     this.el.classList.remove('paper--open');
     this.el.setAttribute('aria-hidden', 'true');
     (document.activeElement as HTMLElement | null)?.blur?.();

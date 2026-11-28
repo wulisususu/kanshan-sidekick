@@ -445,6 +445,13 @@ function registerIpc(): void {
     prefs.update({ laterCards: later });
   });
 
+  // 「谢邀·入戏」水彩小岛窗口
+  h(IPC.stageOpen, () => windows.openStage());
+  h(IPC.stageToggleSize, () => windows.toggleStageSize());
+  h(IPC.stageState, () => windows.stageState());
+  ipcMain.on(IPC.stageMinimize, () => windows.minimizeStage());
+  ipcMain.on(IPC.stageClose, () => windows.closeStage());
+
   h(IPC.memoryList, () => memory.list());
   h(IPC.memoryCreate, (_e, raw: unknown) => {
     const d = v.memoryDraft(raw);

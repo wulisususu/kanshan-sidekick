@@ -1,0 +1,112 @@
+/*
+ * 「谢邀·入戏」小岛窗口：窗框 + 紧凑布局 + 真实页面的水彩宣纸皮肤。
+ * 小岛本体的样式来自 apps/xieyao-stage/src/style.css（在本文件之前引入）。
+ */
+
+/* 不透明窗口：宣纸底色（面板样式把 body 设成了透明，这里改回来） */
+html, body { background: #f3ebdc; }
+body.desk { font-family: var(--serif); color: #2b2233; }
+
+/* ---------- 窗框：顶部整条可拖动，右上角三个手绘小按钮 ---------- */
+.win-bar {
+  position: fixed; top: 0; left: 0; right: 0; height: 34px; z-index: 60;
+  -webkit-app-region: drag; display: flex; justify-content: flex-end; align-items: center; padding: 0 8px;
+}
+.win-bar__btns { display: flex; gap: 6px; -webkit-app-region: no-drag; }
+.win-btn {
+  font: inherit; font-size: 12px; line-height: 1; color: #2b2233; cursor: pointer;
+  padding: 5px 10px; background: rgba(255, 245, 226, 0.78); border: 1.3px solid rgba(43, 34, 51, 0.7);
+  border-radius: 11px 8px 12px 7px / 7px 12px 8px 11px; transition: transform 0.15s, background 0.2s;
+}
+.win-btn:hover { transform: translateY(-1px) rotate(-0.6deg); background: #fff5e2; }
+.win-btn--icon { width: 28px; padding: 5px 0; text-align: center; }
+.win-btn[data-act='close']:hover { background: #f2c9b8; }
+body[data-tone='dark'] .win-btn { color: #fff5e2; background: rgba(31, 37, 80, 0.5); border-color: rgba(255, 245, 226, 0.7); }
+
+/* 让出标题条：天气条、计分条、回主岛按钮往下挪一点；标题在左上角（不挡拖动） */
+body.desk .brand { top: 9px; left: 14px; font-size: 17px; }
+body.desk .brand small { display: inline; margin-left: 6px; font-size: 11px; }
+body.desk .weather { top: 42px; right: 12px; }
+body.desk .weather button { font-size: 13px; padding: 4px 11px; }
+/* 计分条放在天气条下面一行，不和天气按钮挤在一起 */
+body.desk .hud__bar { top: 80px; }
+/* 进剧场：剧场纸卡占满窗口，天气条和底部提示让开 */
+body.desk.in-room .weather, body.desk.in-room .hint, body.desk.in-room .hint--islet { opacity: 0; pointer-events: none; }
+body.desk .islet-back { top: 76px; left: 14px; right: auto; }
+body.desk .paper { top: 82px; bottom: 34px; right: 12px; }
+
+/* ---------- 紧凑：窗口拖窄 / 拖矮（< 720×480）——天气条精简、底部提示收起、不出横向滚动 ---------- */
+body.desk.compact .hint, body.desk.compact .hint--islet { display: none !important; }
+body.desk.compact .weather { top: 40px; right: 8px; left: auto; bottom: auto; gap: 4px; justify-content: flex-end; }
+body.desk.compact .weather button { font-size: 11px; padding: 3px 7px; }
+body.desk.compact .brand small { display: none; }
+body.desk.compact .islet-back { top: 70px; left: 10px; right: auto; }
+body.desk.compact .paper { top: 70px; bottom: 8px; right: 8px; left: auto; width: min(400px, calc(100% - 16px)); height: auto; transform: translateX(calc(100% + 30px)); }
+body.desk.compact .paper--open { transform: none; }
+body.desk.compact .hud__bar { top: 66px; padding: 4px 12px; }
+body.desk.compact .hud__back, body.desk.compact .sit-back { bottom: 10px; }
+body.desk.compact .hud__prompt { bottom: 46px; }
+body.desk.compact .room--live { height: calc(100% - 48px); top: calc(50% + 14px); }
+/* 极小挂件：天气只留当前那一个按钮的位置感（其余缩成小圆点） */
+body.desk.tiny .weather button:not([aria-pressed='true']) { width: 14px; height: 14px; padding: 0; font-size: 0; border-radius: 50%; }
+body.desk.tiny .brand { font-size: 14px; }
+body.desk.tiny .win-btn[data-act='size'] { font-size: 11px; padding: 5px 7px; }
+
+/* ---------- 真实页面的水彩宣纸皮肤（只作用在挂载容器里，不影响面板窗口） ---------- */
+.xy-live {
+  flex: 1; min-height: 0; display: flex; flex-direction: column; font-family: var(--font); font-size: 14px; line-height: 23px;
+  /* 设计系统 tokens 换成宣纸色：底子半透明、线条像淡墨、强调色换成一笔赭石 / 靛青 */
+  --paper: rgba(255, 252, 244, 0.72);
+  --paper-sub: rgba(255, 246, 228, 0.7);
+  --chip-bg: rgba(250, 238, 216, 0.85);
+  --line: rgba(120, 96, 70, 0.22);
+  --line-strong: rgba(120, 96, 70, 0.36);
+  --ink: #2b2233;
+  --ink-2: #57495a;
+  --ink-3: #7a6b70;
+  --accent: #35588f;
+  --accent-hover: #2d4c7d;
+  --accent-pressed: #263f68;
+  --accent-soft: rgba(53, 88, 143, 0.1);
+  --play: #c0643f;
+  --play-text: #a8532f;
+  --play-soft: rgba(217, 119, 87, 0.14);
+  --surface-page: transparent;
+  --surface-sheet: transparent;
+  --surface-header: transparent;
+  --header-ink: #2b2233;
+  --header-ink-2: #57495a;
+  --header-line: rgba(43, 34, 51, 0.16);
+  --header-hover: rgba(255, 246, 228, 0.7);
+  --r-card: 14px;
+  --shadow-pop: 3px 4px 0 rgba(43, 34, 51, 0.1);
+  --focus-ring: 0 0 0 2px #fff5e2, 0 0 0 4px #35588f;
+}
+.xy-live__inner { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 6px; }
+.xy-live__page { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.xy-live .page { height: 100%; background: transparent; border: 0; border-radius: 16px; }
+/* 面板里标题栏是窗口拖拽区；在小岛里不能拖走整个窗口 */
+.xy-live .page__header { -webkit-app-region: no-drag; height: 48px; padding: 0 6px 0 10px; }
+.xy-live .page__title { font-family: var(--serif); font-size: 18px; letter-spacing: 0.05em; }
+.xy-live .page__body { padding: 10px 10px; }
+.xy-live .page__footer { padding: 10px; border-top-color: rgba(43, 34, 51, 0.14); }
+.xy-live .flake, .xy-live .page__drift, .xy-live .winter-only { display: none !important; }
+.xy-live textarea, .xy-live input[type='text'], .xy-live input:not([type]) {
+  background: rgba(255, 252, 244, 0.85); border-radius: 12px 9px 13px 8px / 8px 13px 9px 12px;
+}
+.xy-live .btn, .xy-live button.primary { border-radius: 13px 10px 14px 9px / 9px 14px 10px 13px; }
+
+/* 页面上方的小条：演示数据提示、同路人小屋的两个入口 */
+.xy-demo {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 4px; padding: 4px 10px;
+  font: inherit; font-size: 12px; color: #5b3cc4; background: rgba(241, 238, 255, 0.7); border: 1px dashed rgba(91, 60, 196, 0.35);
+  border-radius: 10px 8px 11px 7px; cursor: pointer;
+}
+.xy-demo span { text-decoration: underline; }
+.xy-tabs { display: flex; gap: 6px; margin: 0 4px; }
+.xy-tab {
+  font-family: var(--serif); font-size: 14px; color: #2b2233; cursor: pointer; padding: 5px 14px;
+  background: rgba(255, 245, 226, 0.6); border: 1.3px solid rgba(43, 34, 51, 0.45); border-radius: 13px 10px 14px 9px / 9px 14px 10px 13px;
+}
+.xy-tab[aria-selected='true'] { background: #2b2233; color: #fff5e2; border-color: #2b2233; }
+.xy-live .toast { bottom: 12px; }

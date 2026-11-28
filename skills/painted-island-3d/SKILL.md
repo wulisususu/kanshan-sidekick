@@ -92,6 +92,7 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 小游戏 | `GameFactory(venue, { camera, hud, fx, sfx, exit, result })` → `SportGame`（`present(on)` 上岛就站在场上、`start()` 先把球带回开球点、`stop()` 退出球局不瞬移）；颠球见 `createSoccerJuggle`；观赛机位由 `main.ts` 的 `playShot()` 按画幅把整片球场 + 球的活动边界装进画面 | `games/types.ts`、`games/soccerJuggle.ts` |
 | 看山纸偶 | `new KanshanPuppet(size)`：`pose`（puppet / frame、腿角、形变、前倾、蹦跳、朝向）→ `apply()`；`footContact()` / `headContact()` 给出世界坐标 | `scene/kanshanPuppet.ts` |
 | 粒子 / 音效 / 计分 | `Particles.burst({ kind: 'star' \| 'grass' \| 'water' })`（fxScene）、`Sfx.kick()`（WebAudio 合成）、`Hud.pop()` / `result()` | `games/fx.ts`、`games/audio.ts`、`games/hud.ts` |
+| 宿主嵌入 | `setHost({ mountPaper, mountRoom, juggleBest, assetBase })`（必须在加载 `main.ts` 之前）：桌面端把真实页面挂进 `.paper__body` / `.room__body`，小岛只负责镜头和收放 | `host.ts`、`apps/desktop/src/renderer/src/stage/` |
 | 脚本调试 | `__stage.open(id)` 触发地标（`sports` 进漫游）、`__stage.facility('soccer')` 漫游时点设施、`__stage.home()`、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.manual = true` + `game.step(1/60, n)` 按固定 60fps 手动推进并返回逐帧姿态（软件渲染机上验步态）；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
 
 ## 工作流：改完一定要"看"
@@ -152,6 +153,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 草上滚动只用指数阻力（`v·e^{-kt}`）时尾巴极长，一颗慢球要滚好几秒才停：加一个恒定滚动摩擦，球在有限时间停稳；拨球初速度按这条阻力方程反解。
 - 观赛机位别写死距离：换个画幅（4:3、竖屏）球门就被切。按画幅二分出最近距离，再把框住的范围挪到画面中央；球的活动边界也要收进取景范围，漏球才不会滚出画。
 - 跑动朝向按横向速度判断时要有死区：纵深方向跑时 x 分量很小，正负来回跳，纸偶会左右狂翻。
+- 飞行途中重算落点时，站位朝向要和"这一球已经选好的朝向"比，不能和看山此刻的朝向比：跑起来朝向跟着速度变，最优站位会在球两侧来回翻，看山左右横跳、玩家点了也踢不到。触球判定也两个朝向都试一下（顿帧里转身）。
+- 头球这类"要卡准时机"的彩蛋必须有预按缓冲和明确提示：只认起跳顶点那一瞬的点击，玩家几乎接不到。
+- 动态推拉机位：拉远要比推近快（球飞出去先保住视野），推近要有下限（不比整场距离的六成更近），否则镜头一直在抽。
 
 ## 与原技能的差异
 

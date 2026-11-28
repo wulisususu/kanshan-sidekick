@@ -1,11 +1,13 @@
 /**
- * 三窗口（F0_DECISIONS A1）：桌宠窗口 + 面板窗口 + 颠球覆盖窗口。
- * 桌宠常驻不可聚焦；面板按需创建，关闭即销毁（任务在主进程继续）；覆盖窗口只在颠球时存在。
+ * 窗口（F0_DECISIONS A1）：桌宠窗口 + 面板窗口 + 颠球覆盖窗口 + 「谢邀·入戏」水彩小岛窗口。
+ * 桌宠常驻不可聚焦；面板按需创建，关闭即销毁（任务在主进程继续）；覆盖窗口只在颠球时存在；
+ * 小岛是独立的不透明普通窗口（V3.0 1.2：WebGL 后期管线绝不放进透明窗口），可拖边缩放、记住几何。
  */
 import { join } from 'node:path';
 import { BrowserWindow, Menu, screen, shell, type Rectangle } from 'electron';
-import { IPC, type JuggleResult, type PanelOpenRequest, type PetEvent, type PetLayout } from '../shared/ipc';
+import { IPC, type JuggleResult, type PanelOpenRequest, type PetEvent, type PetLayout, type StageState } from '../shared/ipc';
 import { clampIntoWorkArea, placePanel, type Rect } from '../shared/geometry/panel';
+import { expandedStageBounds, restoreStageBounds, STAGE_MIN } from '../shared/geometry/stage';
 import { BOX, BOX_X, BOX_Y, EXP_EXTRA_H, EXP_EXTRA_W, PET_H, PET_W } from '../shared/pet/window-geometry';
 import type { PrefsStore } from './store/prefs';
 import { PetPointerWatch } from './pet-pointer';
@@ -17,7 +19,9 @@ const POINTER_MS = 50;
 /** 预热的面板没被打开时多久销毁（毫秒）。 */
 const PREWARM_MS = 12_000;
 
-function rendererUrl(page: 'pet' | 'panel' | 'game'): { url?: string; file?: string } {
+type Page = 'pet' | 'panel' | 'game' | 'stage';
+
+function rendererUrl(page: Page): { url?: string; file?: string } {
   const dev = process.env.ELECTRON_RENDERER_URL;
   if (dev) return { url: `${dev}/${page}.html` };
   return { file: join(here, '../renderer', `${page}.html`) };
@@ -43,7 +47,7 @@ function harden(win: BrowserWindow): void {
   });
 }
 
-function load(win: BrowserWindow, page: 'pet' | 'panel' | 'game'): void {
+function load(win: BrowserWindow, page: Page): void {
   const target = rendererUrl(page);
   if (target.url) void win.loadURL(target.url);
   else void win.loadFile(target.file!);
@@ -60,6 +64,11 @@ export class WindowManager {
   pet: BrowserWindow | null = null;
   panel: BrowserWindow | null = null;
   game: BrowserWindow | null = null;
+  stage: BrowserWindow | null = null;
+  private stageExpanded = false;
+  /** 展开大窗前的矩形：缩回时回到这里。 */
+  private stageSmall: Rect | null = null;
+  private stageSaveTimer: NodeJS.Timeout | null = null;
   private taskbarOwner: BrowserWindow | null = null;
   private expanded = false;
   private side: 'left' | 'right' = 'left';
@@ -552,12 +561,108 @@ export class WindowManager {
     pet.setIgnoreMouseEvents(true, { forward: true });
   }
 
+  // ---------- 「谢邀·入戏」水彩小岛窗口 ----------
+
+  /** 打开小岛；已经打开就还原并聚焦（不重复创建）。 */
+  openStage(): void {
+    const existing = this.stage;
+    if (existing && !existing.isDestroyed()) {
+      if (existing.isMinimized()) existing.restore();
+      existing.show();
+      existing.focus();
+      return;
+    }
+    const bounds = restoreStageBounds(this.prefs.get().stageBounds, this.workAreaFor(this.box), this.box);
+    const win = new BrowserWindow({
+      ...bounds,
+      minWidth: STAGE_MIN.width,
+      minHeight: STAGE_MIN.height,
+      // 不透明、无边框、可拖边缩放（Windows / macOS 的原生缩放边框，四边四角都有缩放光标）
+      frame: false,
+      transparent: false,
+      resizable: true,
+      maximizable: false,
+      fullscreenable: false,
+      minimizable: true,
+      show: false,
+      title: '谢邀·入戏',
+      backgroundColor: '#f3ebdc',
+      // 小岛被最小化 / 遮住时让 Chromium 照常节流，不在后台白白画水彩
+      webPreferences: { ...secureWebPreferences(), backgroundThrottling: true },
+    });
+    harden(win);
+    this.stage = win;
+    this.stageExpanded = false;
+    this.stageSmall = null;
+    win.once('ready-to-show', () => {
+      win.show();
+      win.focus();
+    });
+    const queueSave = () => {
+      if (this.stageSaveTimer) clearTimeout(this.stageSaveTimer);
+      this.stageSaveTimer = setTimeout(() => {
+        // 展开大窗时不覆盖记住的小窗几何
+        if (this.stage === win && !win.isDestroyed() && !this.stageExpanded && !win.isMinimized()) this.prefs.update({ stageBounds: win.getBounds() });
+      }, 400);
+    };
+    win.on('resize', queueSave);
+    win.on('move', queueSave);
+    // WebGL 渲染进程意外退出（显卡驱动重置、内存紧张）：自动重新加载一次，不留一扇空窗；一分钟内连续崩溃就不再重试
+    let lastCrash = 0;
+    win.webContents.on('render-process-gone', (_e, d) => {
+      if (d.reason === 'clean-exit' || win.isDestroyed()) return;
+      const now = Date.now();
+      if (now - lastCrash < 60_000) return;
+      lastCrash = now;
+      win.webContents.reload();
+    });
+    win.on('closed', () => {
+      if (this.stage !== win) return;
+      this.stage = null;
+      this.stageExpanded = false;
+      if (this.stageSaveTimer) clearTimeout(this.stageSaveTimer);
+      this.stageSaveTimer = null;
+    });
+    load(win, 'stage');
+  }
+
+  stageState(): StageState {
+    return { expanded: this.stageExpanded };
+  }
+
+  /** 展开大窗（当前屏工作区约 86%，居中）/ 缩回展开前的小窗。 */
+  toggleStageSize(): StageState {
+    const win = this.stage;
+    if (!win || win.isDestroyed()) return this.stageState();
+    const wa = screen.getDisplayMatching(win.getBounds()).workArea;
+    if (this.stageExpanded) {
+      this.stageExpanded = false;
+      win.setBounds(restoreStageBounds(this.stageSmall ?? this.prefs.get().stageBounds, wa, null) as Rectangle, true);
+      this.stageSmall = null;
+    } else {
+      this.stageSmall = win.getBounds();
+      this.prefs.update({ stageBounds: this.stageSmall });
+      this.stageExpanded = true;
+      win.setBounds(expandedStageBounds(wa) as Rectangle, true);
+    }
+    win.webContents.send(IPC.stageStateChanged, this.stageState());
+    return this.stageState();
+  }
+
+  minimizeStage(): void {
+    if (this.stage && !this.stage.isDestroyed()) this.stage.minimize();
+  }
+
+  closeStage(): void {
+    if (this.stage && !this.stage.isDestroyed()) this.stage.close();
+  }
+
   openExternal(url: string): Promise<boolean> {
     return shell.openExternal(url).then(() => true, () => false);
   }
 
   broadcast(channel: string, payload: unknown): void {
-    for (const w of [this.pet, this.panel, this.game]) {
+    for (const w of [this.pet, this.panel, this.game, this.stage]) {
       if (w && !w.isDestroyed()) w.webContents.send(channel, payload);
     }
   }

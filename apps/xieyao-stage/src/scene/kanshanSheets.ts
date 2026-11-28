@@ -5,6 +5,7 @@
  * 缺素材时给一张占位轮廓图（身体 + 两条腿画在和官方素材相同的位置，纸偶照样能动）。
  */
 import * as THREE from 'three';
+import { host } from '../host';
 
 export interface SheetMeta { file: string; cols: number; rows: number; frames: number; fps: number }
 export interface Sheet { tex: THREE.Texture; meta: SheetMeta }
@@ -42,7 +43,7 @@ export function placeholderSheet(): Sheet {
 
 let pending: Promise<Map<string, Sheet>> | null = null;
 /** 读取 public/kanshan/sheets.json 与各张精灵图（只加载一次）。没有素材时返回空表。 */
-export function loadSheets(base = 'kanshan/'): Promise<Map<string, Sheet>> {
+export function loadSheets(base = host.assetBase ?? 'kanshan/'): Promise<Map<string, Sheet>> {
   if (pending) return pending;
   pending = (async () => {
     const out = new Map<string, Sheet>();

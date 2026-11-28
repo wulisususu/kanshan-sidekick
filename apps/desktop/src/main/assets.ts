@@ -3,6 +3,8 @@
  * - classic：官方刘看山动作 GIF，不进入源码仓库；开发时从本机未入库目录读取，参赛安装包以应用内资源形式集成。
  * - aurora：极光套装（assets/aurora，由用户提供的关键帧整理而成，验收中），动画 WebP，带完整透明通道。
  * 通过 kanshan://asset/<套装>/<动作> 提供给渲染进程，渲染进程拿不到本机路径。
+ * - stage：「谢邀·入戏」水彩小岛用的看山序列帧（xieyao-stage 的 `npm run kanshan` 从官方素材转出，同样不进仓库），
+ *   通过 kanshan://stage/<文件名> 提供；只放行白名单形状的文件名，缺素材时小岛自己画占位轮廓。
  */
 import { existsSync, readdirSync } from 'node:fs';
 import { extname, join, resolve } from 'node:path';
@@ -10,7 +12,7 @@ import { pathToFileURL } from 'node:url';
 import { app, net, protocol } from 'electron';
 import { PET_ACTIONS } from '../shared/pet/animation';
 import { OUTFITS, parseAssetPath, type Outfit } from '../shared/pet/outfit';
-import { ASSET_MIME, matchAssetFiles, type AssetFiles } from './asset-match';
+import { ASSET_MIME, isStageAssetName, matchAssetFiles, type AssetFiles } from './asset-match';
 
 export const ASSET_SCHEME = 'kanshan';
 
@@ -61,9 +63,30 @@ export function completeOutfits(sets: AssetSets): Outfit[] {
   return OUTFITS.filter((o) => PET_ACTIONS.every((a) => sets[o][a]));
 }
 
-export function handleAssetProtocol(sets: AssetSets): void {
+/** 小岛序列帧目录：环境变量 → 安装包资源 → 开发时仓库里 xieyao-stage 转出的 public/kanshan。 */
+export function resolveStageDir(): string | null {
+  const root = resolve(app.getAppPath(), '..', '..');
+  const dirs = [
+    ...(process.env.KANSHAN_STAGE_DIR ? [resolve(process.env.KANSHAN_STAGE_DIR)] : []),
+    ...(app.isPackaged ? [join(process.resourcesPath, 'kanshan-stage')] : []),
+    join(root, 'apps', 'xieyao-stage', 'public', 'kanshan'),
+  ];
+  return dirs.find((d) => existsSync(join(d, 'sheets.json'))) ?? null;
+}
+
+
+export function handleAssetProtocol(sets: AssetSets, stageDir: string | null = resolveStageDir()): void {
   protocol.handle(ASSET_SCHEME, async (request) => {
     const url = new URL(request.url);
+    if (url.hostname === 'stage') {
+      const name = decodeURIComponent(url.pathname.replace(/^\//, ''));
+      if (!stageDir || !isStageAssetName(name)) return new Response('not found', { status: 404 });
+      const file = join(stageDir, name);
+      if (!existsSync(file)) return new Response('not found', { status: 404 });
+      const res = await net.fetch(pathToFileURL(file).toString());
+      const type = name.endsWith('.json') ? 'application/json' : 'image/png';
+      return new Response(res.body, { status: res.status, headers: { 'content-type': type, 'access-control-allow-origin': '*' } });
+    }
     const hit = parseAssetPath(url.hostname, url.pathname, PET_ACTIONS);
     const file = hit ? sets[hit.outfit][hit.action] : undefined;
     if (!file) return new Response('not found', { status: 404 });

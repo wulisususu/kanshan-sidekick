@@ -29,6 +29,7 @@ npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 | `KANSHAN_ASSETS_DIR=<dir>` | 官方刘看山动作 GIF 所在目录；默认读仓库根目录未入库的 `刘看山素材/刘看山动态` |
 | `KANSHAN_AURORA_DIR=<dir>` | 极光套装动作目录；默认读仓库 `assets/aurora`（动画 WebP）。设置 › 看山的套装 可在经典 / 极光间切换，选中的套装缺素材时退回另一套 |
 | `KANSHAN_USER_DATA=<dir>` | 隔离本地数据目录（测试用） |
+| `KANSHAN_STAGE_DIR=<dir>` | 「谢邀·入戏」小岛的看山序列帧目录（含 `sheets.json`）；默认读仓库 `apps/xieyao-stage/public/kanshan`（在 xieyao-stage 里跑一次 `npm run kanshan` 生成）。缺素材时小岛画占位轮廓 |
 
 官方素材不进入仓库（F0_DECISIONS D4）；找不到素材时桌宠显示中性占位图。
 
@@ -36,13 +37,14 @@ npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 
 ```
 src/
-  main/       主进程：三窗口、IPC、任务运行时、Mock / HTTP 客户端、本地存储、托盘与快捷键
+  main/       主进程：桌宠 / 面板 / 颠球覆盖 / 水彩小岛窗口、IPC、任务运行时、Mock / HTTP 客户端、本地存储、托盘与快捷键
   preload/    contextBridge：只暴露 DesktopBridge 的具名方法（沙箱、CommonJS）
-  renderer/   pet.html（桌宠）· panel.html（面板）· game.html（颠球覆盖层）
+  renderer/   pet.html（桌宠）· panel.html（面板）· game.html（颠球覆盖层）· stage.html（「谢邀·入戏」水彩小岛）
   shared/     主进程与渲染进程共用的纯逻辑：契约类型、任务状态模型、SSE 解析、
               动画状态机、命中图、面板几何、文本长度、游戏规则、Mock 数据
 ```
 
+- **「谢邀·入戏」水彩小岛（V3.0 M5）**：桌宠菜单最上面的入口打开 `stage.html`——独立的**不透明**无边框窗口（WebGL 后期管线绝不放进透明桌宠窗），默认约 760×520（按工作区缩放、挨着桌宠）、最小 460×340，原生拖边缩放，记住位置与大小（`prefs.stageBounds`，只由主进程写），右上角「展开大窗 / 缩回小窗」、最小化、关闭，窗口拖小后界面自动紧凑。小岛本体直接复用 `apps/xieyao-stage/src`（Vite 别名 `@xieyao`，`three` 只打一份桌面端自己的依赖）；`src/renderer/src/stage/` 在加载小岛前 `setHost()`，把第一档宣纸浮层挂成真实的 `QuickAsk` / `DailyBrief` / `HighVote`，第二档剧场挂 `Decision` 和同路人小屋（说说心事 `QuickAsk` / 看山记得 `Memory`），全部走同一个 `DesktopBridge`（Mock 与 Live 一样跑）；颠球最高分写 `prefs.juggleBest`（和桌宠老颠球共用，取较大值）。几何规则见 `src/shared/geometry/stage.ts`，E2E 见 `tests/e2e/stage.spec.ts`。
 - **安全边界**：所有窗口 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；渲染进程没有 Node、不直接联网；会话 token 只在主进程；构建产物注入严格 CSP；只允许打开知乎 https 链接。
 - **任务在主进程**：`TaskRuntime` 按 `task_id` 持有 SSE 订阅，面板关闭、窗口隐藏、组件卸载都不会取消任务；只有用户点“取消分析 / 停止生成”才调用 API-12。断线只改 Stream State，按 `Last-Event-ID` 重连，游标过期改为快照轮询。
 - **三组任务状态**：Task / Stream / Result（`src/shared/task/model.ts`），动画状态机只读不写（`src/shared/pet/animation.ts`，优先级沿用 V1.2 第 10 章）。

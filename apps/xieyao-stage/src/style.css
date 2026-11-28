@@ -80,12 +80,12 @@ body.in-room .hint { color: rgba(43, 34, 51, 0.78); background: rgba(255, 245, 2
 .paper__head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
 .paper__title { margin: 0; font-size: 22px; letter-spacing: 0.06em; }
 .paper__sub { margin: 4px 0 0; font-size: 13px; opacity: 0.7; }
-.paper__close, .paper button, .sit-back, .islet-back, .hud button {
+.paper__close, .paper:not(.paper--live) button, .sit-back, .islet-back, .hud button {
   font: inherit; font-size: 13px; color: var(--ink); background: rgba(255, 245, 226, 0.85); cursor: pointer;
   border: 1.5px solid var(--ink); border-radius: 13px 10px 14px 9px / 9px 14px 10px 13px; padding: 5px 12px;
   transition: transform 0.15s, background 0.2s;
 }
-.paper button:hover, .sit-back:hover, .islet-back:hover, .hud button:hover { transform: translateY(-1px) rotate(-0.6deg); }
+.paper:not(.paper--live) button:hover, .sit-back:hover, .islet-back:hover, .hud button:hover { transform: translateY(-1px) rotate(-0.6deg); }
 .paper__body { flex: 1; overflow: auto; margin: 14px -6px 0; padding: 0 6px; }
 .paper__note { font-size: 12px; opacity: 0.6; line-height: 1.6; margin: 12px 0 0; }
 .paper__foot { margin: 10px 0 0; font-size: 11px; opacity: 0.5; text-align: center; }
@@ -185,3 +185,17 @@ body[data-tone='dark'] .hud__back { color: var(--cream); background: rgba(31, 37
   /* 手机上左上角是标题、上方正中是计分条：回主岛按钮挪到右上角 */
   .islet-back { top: 14px; left: auto; right: 14px; }
 }
+
+/* ---------- 宿主挂载真实页面（桌面端 host.mountPaper / mountRoom）：宣纸只当底子，页面自带标题栏 ---------- */
+.paper--live { padding: 6px 6px 8px; width: min(420px, calc(100% - 28px)); }
+.paper--live .paper__head { display: none; }
+.paper--live .paper__body { margin: 0; padding: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0; }
+.paper--live .paper__foot { margin-top: 6px; }
+.room--live {
+  width: min(760px, calc(100% - 28px)); height: calc(100% - 84px); top: calc(50% + 12px);
+  padding: 12px 14px 10px; display: flex; flex-direction: column; background: rgba(255, 245, 226, 0.9);
+}
+.room--live h2 { font-size: 17px; margin: 0; }
+.room--live .room__tag { margin: 2px 0 0; font-size: 12px; }
+.room--live .room__body { flex: 1; min-height: 0; margin: 8px 0; overflow: hidden; display: flex; flex-direction: column; font-size: inherit; line-height: normal; }
+.room--live .room__back { align-self: center; }

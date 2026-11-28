@@ -27,6 +27,8 @@ function cspPlugin(): Plugin {
 }
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
+/** 「谢邀·入戏」小岛源码直接复用 apps/xieyao-stage（不复制一份）。 */
+const XIEYAO = resolve(__dirname, '../xieyao-stage/src');
 
 export default defineConfig({
   main: {
@@ -48,6 +50,13 @@ export default defineConfig({
   renderer: {
     root: resolve(__dirname, 'src/renderer'),
     plugins: [react(), cspPlugin()],
+    resolve: {
+      alias: { '@xieyao': XIEYAO },
+      // 小岛源码里的 three 一律解析到桌面端自己的依赖（只打一份，也不依赖 xieyao-stage 是否装过依赖）
+      dedupe: ['three'],
+    },
+    // 开发服务器允许读取仓库里的 xieyao-stage 源码
+    server: { fs: { allow: [resolve(__dirname, '..'), resolve(__dirname, '../..')] } },
     build: {
       outDir: resolve(__dirname, 'out/renderer'),
       rollupOptions: {
@@ -55,6 +64,7 @@ export default defineConfig({
           pet: resolve(__dirname, 'src/renderer/pet.html'),
           panel: resolve(__dirname, 'src/renderer/panel.html'),
           game: resolve(__dirname, 'src/renderer/game.html'),
+          stage: resolve(__dirname, 'src/renderer/stage.html'),
         },
       },
     },

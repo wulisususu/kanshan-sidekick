@@ -97,6 +97,14 @@ const bridge: DesktopBridge = {
     clear: (key) => ipcRenderer.send(IPC.draftClear, key),
     clearAll: () => invoke(IPC.draftClearAll),
   },
+  stage: {
+    open: () => invoke(IPC.stageOpen),
+    toggleSize: () => invoke(IPC.stageToggleSize),
+    state: () => invoke(IPC.stageState),
+    minimize: () => ipcRenderer.send(IPC.stageMinimize),
+    close: () => ipcRenderer.send(IPC.stageClose),
+    onState: (cb) => listen(IPC.stageStateChanged, cb),
+  },
   memory: {
     list: () => invoke(IPC.memoryList),
     create: (draft) => invoke(IPC.memoryCreate, draft),

@@ -17,6 +17,7 @@ import * as THREE from 'three';
 import { PaintKit } from '../painted/kit';
 import { CLS, paintMaterial, WORLD } from '../painted/materials';
 import { KanshanPuppet } from '../scene/kanshanPuppet';
+import { host } from '../host';
 import type { GameResult, GameServices, SportGame, Venue } from './types';
 
 // ---------- 尺寸与物理参数 ----------
@@ -33,6 +34,8 @@ const HITSTOP = 0.035;
 const BUFFER = 0.1;     // 早按缓冲：球 0.1 秒内就进可踢区时，先记下这一下
 const BEST_KEY = 'xieyao.juggleBest';
 const JUMP_H = 0.42, JUMP_T = 0.3;
+const HEAD_H = S * (1 - 82 / 320) + JUMP_H + R; // 起跳到最高时，头顶顶到的球心高度
+const HEAD_EARLY = 0.55; // 头球彩蛋：球到头顶前这么多秒内点一下就算数（看山自己算好时间起跳）
 const ROLL_K = 1.25;    // 草上滚动：和速度成正比的阻力（v' = -k·v - c）
 const ROLL_C = 0.8;     //          + 恒定的滚动摩擦，球在有限时间里停稳（纯指数衰减尾巴太长）
 const ROLL_STOP = 0.03; // 低于这个速度球就停了
@@ -128,7 +131,7 @@ function ringMaterial() {
 
 interface Ball { p: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; q: THREE.Quaternion; ground: boolean }
 
-export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3; bounds(): THREE.Vector2; present(on: boolean): void } {
+export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3; bounds(): THREE.Vector2; present(on: boolean): void; framing(): { pts: THREE.Vector3[]; wide: boolean } } {
   const group = new THREE.Group();
   const puppet = new KanshanPuppet(S);
   void puppet.load();
@@ -176,6 +179,8 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   let combo = 0;
   let best = 0;
   try { best = Number(localStorage.getItem(BEST_KEY)) || 0; } catch { /* 隐私模式 */ }
+  // 桌面端：最高分存在 prefs.juggleBest（和桌宠颠球共用），取两边较大的那个
+  void host.juggleBest?.load().then((v) => { if (Number.isFinite(v) && v > best) { best = v; sv.hud.set(combo, best); } }).catch(() => undefined);
   let headerNext = false;          // 下一球是"起跳头球"彩蛋
   let stateT = 0;
   let hitstop = 0;
@@ -185,7 +190,6 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   const squashN = new THREE.Vector3(0, 1, 0);
   let legAnim: { t: number; from: number; to: number; dur: number; back: number } | null = null;
   let cheerT = 0, oopsT = 0;
-  let missKick = false;
   const taps: number[] = [];
   let lastWall = performance.now();
 
@@ -244,7 +248,6 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       state = 'miss';
       stateT = 0;
       oopsT = 0;
-      missKick = true;
       plan = null;
       const lx = b.p.clone().sub(C).dot(X), lz = b.p.clone().sub(C).dot(Z);
       const toGoal = (venue.half.x - Math.abs(lx)) < (venue.half.y - Math.abs(lz)) * 1.6;
@@ -280,31 +283,45 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   }
 
   /** 选站位：球在可击点 → 看山该站在哪（球在脚前方、立牌前一点） */
-  function standFor(p: THREE.Vector3, header: boolean) {
+  /**
+   * 选站位。keep = 这一球已经选过朝向（飞行途中隔一会儿重算落点）：除非另一侧近得多，否则不换边。
+   * 以前拿"看山此刻的朝向"做比较——跑起来朝向跟着速度变，最优站位就在球两侧来回翻，看山左右横跳。
+   */
+  function standFor(p: THREE.Vector3, header: boolean, keep: 1 | -1 | null) {
     const { x, n } = axes();
-    const opts: (1 | -1)[] = header ? [ks.facing] : [1, -1];
-    let bestPos = ks.p.clone(), bestF = ks.facing, bestD = 1e9;
+    const base = keep ?? plannedFacing;
+    const opts: (1 | -1)[] = header ? [base] : [1, -1];
+    let bestPos = ks.p.clone(), bestF = base, bestD = 1e9;
     for (const f of opts) {
       const reach = header ? 0 : REACH_IDEAL;
       const q = p.clone().addScaledVector(x, -f * reach).addScaledVector(n, -OFF).setY(gy);
-      const d = q.distanceTo(ks.p) + (f === ks.facing ? 0 : 0.35);
+      const d = q.distanceTo(ks.p) + (f === base ? 0 : keep ? 1.2 : 0.35);
       if (d < bestD) { bestD = d; bestPos = q; bestF = f; }
     }
     return { pos: bestPos, facing: bestF };
   }
 
-  function replan() {
+  function replan(midFlight = false) {
     const header = headerNext;
-    const h = header ? S * (1 - 82 / 320) + JUMP_H + R : H_IDEAL;
+    const h = header ? HEAD_H : H_IDEAL;
     const pr = predict(h);
     if (!pr) { plan = null; return; }
+    const keep = midFlight && plan && plan.header === header ? plannedFacing : null;
     plan = { t: pr.t, p: pr.p, header };
-    const st = standFor(pr.p, header);
+    const st = standFor(pr.p, header, keep);
     target = st.pos;
     plannedFacing = st.facing;
     planAge = 0;
   }
   let plannedFacing: 1 | -1 = 1;
+  let headArmed = false;
+  function headerMissed() {
+    headArmed = false;
+    headerNext = false;
+    if (plan) plan.header = false;
+    sv.hud.hint('');
+    replan();
+  }
 
   /** 发球 / 续球：解初速度，让球在 T 秒后正好以 h 高度到达 dest */
   function launch(dest: THREE.Vector3, apex: number, tier: Tier | 'serve' | 'header') {
@@ -374,6 +391,13 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
 
   /** 尝试用脚触球；成功返回 true（球已贴到脚背上并重新发出去） */
   function tryFoot(serve: boolean): boolean {
+    // 看山可能还在跑（朝向跟着速度），而球在他"身后"那一侧：两个朝向都试，取对得上的那个（顿帧里转身）
+    if (!serve) {
+      const cur = ks.facing;
+      const err = (f: 1 | -1) => { ks.facing = f; const L0 = local(ball.p); const c0 = contactCenter(solveTheta(Math.max(L0.ly, R))); return Math.abs(L0.lx - c0.x); };
+      const e1 = err(cur), e2 = err(cur === 1 ? -1 : 1);
+      ks.facing = e2 + 0.05 < e1 ? (cur === 1 ? -1 : 1) : cur;
+    }
     const L = local(ball.p);
     if (L.ly > H_TOP) return false;
     const theta = serve ? THETA_SERVE : solveTheta(Math.max(L.ly, R));
@@ -433,8 +457,11 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     stateT = 0;
     const milestone = combo > 0 && combo % 10 === 0 && kind !== 'serve';
     const willHeader = milestone && tier === 'perfect' && kind !== 'header';
-    const apex = kind === 'save' ? 1.15 : willHeader ? 2.55 : Math.max(1.2, 1.6 - combo * 0.01);
+    const apex = kind === 'save' ? 1.15 : willHeader ? 2.05 : Math.max(1.2, 1.6 - combo * 0.01);
     headerNext = willHeader;
+    headArmed = false;
+    if (willHeader) sv.hud.hint('头球彩蛋！球落到头顶时点一下');
+    else if (kind === 'header') sv.hud.hint('');
     launch(pickDest(kind === 'header' ? 'header' : kind), apex, kind);
     replan();
     sv.sfx.kick(kind === 'save' ? 0.6 : 0.85, kind === 'serve' ? 'serve' : kind === 'header' ? 'header' : tier);
@@ -459,7 +486,12 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     if (state !== 'play' || cooldown > 0) return;
     const L = local(ball.p);
     const descending = ball.v.y < 0;
-    if (plan?.header && ks.air) { if (tryHead()) return; whiff(); return; }
+    // 头球彩蛋：球到头顶前 HEAD_EARLY 秒内（或看山已经跳起来）点一下就记下，碰头那一刻自动顶
+    if (plan?.header) {
+      if (ks.air || plan.t <= HEAD_EARLY) { headArmed = true; return; }
+      buffered = -1;
+      return; // 还早：不挥空、不惩罚
+    }
     if (descending && L.ly <= H_TOP && !ks.air) { if (tryFoot(false)) return; whiff(); return; }
     // 早了一点点：0.1 秒内就会进可踢区 → 记下，等它进来那一刻出脚
     if (descending && !ks.air && (L.ly - H_TOP) / Math.max(0.1, -ball.v.y) < BUFFER) { buffered = BUFFER + 0.02; return; }
@@ -605,10 +637,16 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     if (plan) {
       plan.t -= dt;
       planAge += dt;
-      if (planAge > 0.25 && plan.t > 0.3) replan(); // 天气变了风也变：隔一会儿重算
+      if (planAge > 0.25 && plan.t > 0.3) replan(true); // 天气变了风也变：隔一会儿重算（不换边）
       // 头球：算好时间起跳，在球到头顶时正好跳到最高
       if (plan.header && !ks.air && plan.t <= JUMP_T && plan.t > JUMP_T - 0.1) { ks.air = true; ks.vy = 2 * JUMP_H / JUMP_T; }
-      if (plan.header && plan.t < -0.25) { headerNext = false; plan.header = false; replan(); }
+      // 头球：玩家提前点过 → 跳到球正好碰头那一刻自动顶出去
+      if (plan.header && headArmed && ks.air && ball.v.y < 0) {
+        puppet.pose.hop = ks.hop;
+        if (ball.p.y - (puppet.headContact().y + R) < 0.02) { headArmed = false; if (!tryHead()) headerMissed(); }
+      }
+      // 没点（或没顶到）：球一过头顶立刻改成脚下接球，别让玩家白白等
+      if (plan && plan.header && plan.t < -0.04) headerMissed();
     }
     if (buffered > 0) {
       buffered -= dt;
@@ -682,7 +720,11 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   function finish() {
     state = 'result';
     const isRecord = combo > best;
-    if (isRecord) { best = combo; try { localStorage.setItem(BEST_KEY, String(best)); } catch { /* 隐私模式 */ } }
+    if (isRecord) {
+      best = combo;
+      try { localStorage.setItem(BEST_KEY, String(best)); } catch { /* 隐私模式 */ }
+      host.juggleBest?.save(best);
+    }
     const r: GameResult = { game: 'soccerJuggle', score: combo, best, isRecord };
     sv.hud.result(combo, best, isRecord);
     sv.result(r);
@@ -747,7 +789,7 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       return { ball: screenOf(ball.p), head: screenOf(puppet.headContact()), feet: screenOf(ks.p), corners };
     },
     /** 脚本用：看山和球离开场心多远（米，场地坐标） */
-    where: () => ({ ks: [+ks.p.clone().sub(C).dot(X).toFixed(2), +ks.p.clone().sub(C).dot(Z).toFixed(2)], ball: [+ball.p.clone().sub(C).dot(X).toFixed(2), +ball.p.clone().sub(C).dot(Z).toFixed(2)], runK: +ks.runK.toFixed(2), legs: [+puppet.pose.legBack.toFixed(3), +puppet.pose.legFront.toFixed(3)], mode: puppet.pose.mode, facing: +puppet.pose.facing.toFixed(2), hop: +puppet.pose.hop.toFixed(3), lean: +puppet.pose.lean.toFixed(3), spd: +Math.hypot(ks.v.x, ks.v.z).toFixed(2), state }),
+    where: () => ({ ks: [+ks.p.clone().sub(C).dot(X).toFixed(2), +ks.p.clone().sub(C).dot(Z).toFixed(2)], ball: [+ball.p.clone().sub(C).dot(X).toFixed(2), +ball.p.clone().sub(C).dot(Z).toFixed(2)], runK: +ks.runK.toFixed(2), legs: [+puppet.pose.legBack.toFixed(3), +puppet.pose.legFront.toFixed(3)], mode: puppet.pose.mode, facing: +puppet.pose.facing.toFixed(2), hop: +puppet.pose.hop.toFixed(3), lean: +puppet.pose.lean.toFixed(3), spd: +Math.hypot(ks.v.x, ks.v.z).toFixed(2), vx: +ks.v.dot(axes().x).toFixed(2), air: ks.air, combo, header: !!plan?.header, armed: headArmed, planT: plan ? +plan.t.toFixed(3) : null, ballH: +(ball.p.y - gy).toFixed(2), state }),
   };
 
   sv.hud.onAgain = again;
@@ -761,6 +803,16 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
     get active() { return active; },
     /** 镜头该看着谁：平时跟看山，漏接后跟着滚走的球 */
     focus() { return state === 'miss' || state === 'result' ? ks.p.clone().lerp(ball.p, 0.65) : ks.p.clone(); },
+    /**
+     * 镜头该装下的东西（动态推拉用）：看山脚底和头顶、球和它的影子、下一个落点。
+     * wide = 捡球 / 漏接 / 结算这类"球可能在远处"的阶段，镜头放宽到整片球场。
+     */
+    framing() {
+      const pts = [ks.p.clone().setY(gy), ks.p.clone().setY(gy + S * 1.05 + ks.hop), ball.p.clone(), ball.p.clone().setY(gy)];
+      if (plan) pts.push(plan.p.clone().setY(gy), plan.p.clone());
+      if (state === 'fetch') pts.push(rest.clone());
+      return { pts, wide: state === 'fetch' || state === 'miss' || state === 'result' || state === 'idle' };
+    },
     /** 球能滚到的最远处（相对场心，含球门网兜）：观赛机位按它取景 */
     bounds() { return new THREE.Vector2(ballLimit(0).x, ballLimit(9).y); },
     /** 上岛 / 离岛：漫游时看山就站在中圈开球点旁边，脚边是球 */

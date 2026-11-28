@@ -44,6 +44,8 @@ export interface Prefs {
   onboardedAt: string | null;
   /** 看山报“全部”的排序：interest = 按本机关注的主题 / 关键词排序；original = 热榜原顺序。 */
   briefOrder: 'interest' | 'original';
+  /** 「谢邀·入戏」水彩小岛窗口上次的位置与大小（小窗状态；展开大窗时不覆盖）。只由主进程写入。 */
+  stageBounds: Rect | null;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -70,9 +72,10 @@ export const DEFAULT_PREFS: Prefs = {
   briefSeenAt: null,
   onboardedAt: null,
   briefOrder: 'interest',
+  stageBounds: null,
 };
 
-export type PrefsPatch = Partial<Omit<Prefs, 'petPosition'>>;
+export type PrefsPatch = Partial<Omit<Prefs, 'petPosition' | 'stageBounds'>>;
 export type PrefsResult = { ok: true; prefs: Prefs } | { ok: false; prefs: Prefs; message: string };
 
 export interface AppInfo {
@@ -165,6 +168,11 @@ export interface JuggleResult {
   best: number;
   combo: number;
   drops: number;
+}
+
+/** 水彩小岛窗口状态（推给小岛页面，切换右上角按钮的文字）。 */
+export interface StageState {
+  expanded: boolean;
 }
 
 export interface LaterCard {
@@ -268,6 +276,17 @@ export interface DesktopBridge {
     arena(): Promise<Rect>;
     onPause(cb: () => void): () => void;
   };
+  /** 「谢邀·入戏」水彩小岛：独立不透明窗口（V3.0 1.2），从桌宠菜单打开。 */
+  stage: {
+    /** 打开（已打开则聚焦）。 */
+    open(): Promise<void>;
+    /** 展开大窗 / 缩回小窗，返回切换后的状态。 */
+    toggleSize(): Promise<StageState>;
+    state(): Promise<StageState>;
+    minimize(): void;
+    close(): void;
+    onState(cb: (s: StageState) => void): () => void;
+  };
   memory: {
     list(): Promise<MemoryResult<KanshanMemory[]>>;
     create(draft: MemoryDraft): Promise<MemoryResult<KanshanMemory>>;
@@ -342,6 +361,12 @@ export const IPC = {
   draftSet: 'draft:set',
   draftClear: 'draft:clear',
   draftClearAll: 'draft:clear-all',
+  stageOpen: 'stage:open',
+  stageToggleSize: 'stage:toggle-size',
+  stageState: 'stage:state',
+  stageStateChanged: 'stage:state-changed',
+  stageMinimize: 'stage:minimize',
+  stageClose: 'stage:close',
   memoryList: 'memory:list',
   memoryCreate: 'memory:create',
   memoryUpdate: 'memory:update',

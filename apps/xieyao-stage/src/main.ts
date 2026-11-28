@@ -23,6 +23,7 @@ import { PaintedPipeline } from './painted/pipeline';
 import { Weather } from './painted/weather';
 import { buildIsland, rimR, topY, type Landmark } from './scene/island';
 import type { Facility } from './scene/sports';
+import { host } from './host';
 import { Kanshan } from './scene/kanshan';
 import { PaperOverlay, type PaperKind } from './ui/paper';
 
@@ -349,13 +350,23 @@ function enterRoom(r: Landmark) {
     done() {
       roomCard.querySelector('h2')!.textContent = r.name;
       roomCard.querySelector('.room__tag')!.textContent = r.tagline;
-      roomCard.querySelector('.room__body')!.textContent = ROOM_BODY[r.id] ?? '';
+      const body = roomCard.querySelector<HTMLElement>('.room__body')!;
+      if (host.mountRoom && (r.id === 'fencha' || r.id === 'tonglu')) {
+        // 桌面端：剧场里直接是真实页面（帮我拿主意 / 看山记得），纸卡放大成整张剧场纸
+        roomCard.classList.add('room--live');
+        body.textContent = '';
+        unmountRoom = host.mountRoom(r.id, body, () => { if (!tween) leaveRoom(); });
+      } else body.textContent = ROOM_BODY[r.id] ?? '';
       roomCard.hidden = false;
     },
   };
 }
+let unmountRoom: (() => void) | null = null;
 function leaveRoom() {
   roomCard.hidden = true;
+  roomCard.classList.remove('room--live');
+  unmountRoom?.();
+  unmountRoom = null;
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
   tween = {
     t0: performance.now(), dur: 1400,
@@ -412,7 +423,6 @@ sitBack.addEventListener('click', leaveSit);
 const venue = island.sports.venue;
 const orbit = island.sports.orbit;
 const facilities = island.sports.facilities;
-const playFocus = new THREE.Vector3();
 let isletView = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
 const MAIN_LIMITS = { min: controls.minDistance, max: controls.maxDistance };
 const MAIN_FALLBACK = { name: '主岛', tagline: '雨里的小镇、热榜码头和听雨亭', hint: '点一下 · 飞回主岛' };
@@ -519,53 +529,85 @@ function leaveIslet() {
 isletBack.addEventListener('click', leaveIslet);
 
 /**
- * 观赛机位：沿场地给的观赛方向，按当前画幅解出最近的距离，让整片球场（两端球门网兜、前后边线）
- * 以及球最远能滚到的地方都装进画面，并把它们在画面里居中（上方让出计分条，下方让出提示）。
- * 竖屏太窄：只装下场地中间一段，镜头左右跟着看山 / 球走。
+ * 观赛机位：沿场地给的观赛方向，按当前画幅解出最近的距离，让给定的点全部装进画面并居中
+ * （上方让出计分条，下方让出提示）。
+ *   wideShot：整片球场（两端球门网兜、前后边线）+ 球最远能滚到的地方——捡球、漏接、结算时用；
+ *   动态机位：只装下看山、球、下一个落点外加一圈余量——颠球时镜头轻轻推近，球飞远了自动拉开，
+ *   但永远不比 wideShot 更远。两者之间平滑过渡（不跳切）。
  */
-let pshot = { pos: new THREE.Vector3(), target: new THREE.Vector3(), span: 0 };
-function playShot() {
-  const C = venue.center, X = venue.axisX, Z = venue.axisZ;
-  const b = game.bounds();
-  const portrait = camera.aspect < 1;
-  const hx = portrait ? 2.7 : b.x + 0.25;
-  const pts: THREE.Vector3[] = [];
-  const P = (x: number, y: number, z: number) => C.clone().addScaledVector(X, x).addScaledVector(Z, z).setY(venue.groundY + y);
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) pts.push(P(sx * hx, 0, sz * (b.y + 0.15)));
-    pts.push(P(sx * (hx - 0.3), 2.15, -b.y));      // 看山站在远边线上：头顶
-    pts.push(P(sx * hx, 2.15, 0));                 // 看山追到球门口：头顶
-  }
+const XM = 0.93, YT = 0.8, YB = -0.78;
+const fitCam = camera.clone();
+function fitShot(pts: THREE.Vector3[], start: THREE.Vector3) {
   const dir = venue.shot.pos.clone().sub(venue.shot.target).normalize();
-  const tgt = venue.shot.target.clone();
-  const cam = camera.clone();
-  const XM = 0.96, YT = 0.8, YB = -0.78;          // 上：计分条；下：开颠提示
+  const tgt = start.clone();
+  const cam = fitCam;
+  cam.fov = camera.fov; cam.aspect = camera.aspect; cam.updateProjectionMatrix();
   const fits = (d: number) => {
     cam.position.copy(tgt).addScaledVector(dir, d);
     cam.lookAt(tgt);
     cam.updateMatrixWorld();
     let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
+    const v = new THREE.Vector3();
     for (const q of pts) {
-      const v = q.clone().project(cam);
+      v.copy(q).project(cam);
       x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
     }
     return { ok: x0 >= -XM && x1 <= XM && y0 >= YB && y1 <= YT, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - (YT + YB) / 2 };
   };
   let d = 20;
   for (let it = 0; it < 4; it++) {
-    let lo = 5, hi = 90;
-    for (let i = 0; i < 26; i++) { const m = (lo + hi) / 2; if (fits(m).ok) hi = m; else lo = m; }
+    let lo = 4, hi = 90;
+    for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (fits(m).ok) hi = m; else lo = m; }
     d = hi;
     const f = fits(d);
-    // 把框住的范围挪到画面正中
     const halfH = Math.tan(THREE.MathUtils.degToRad(cam.fov / 2)) * d;
     const right = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 0);
     const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
     tgt.addScaledVector(right, f.cx * halfH * cam.aspect).addScaledVector(up, f.cy * halfH);
   }
+  return { target: tgt, d, dir };
+}
+
+let wide = { target: new THREE.Vector3(), d: 20 };
+function wideShot() {
+  const C = venue.center, X = venue.axisX, Z = venue.axisZ;
+  const b = game.bounds();
+  const P = (x: number, y: number, z: number) => C.clone().addScaledVector(X, x).addScaledVector(Z, z).setY(venue.groundY + y);
+  const hx = camera.aspect < 1 ? 3.0 : b.x + 0.3; // 竖屏太窄：只要求装下中段，其余靠动态机位跟着走
+  const pts: THREE.Vector3[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) pts.push(P(sx * hx, 0, sz * (b.y + 0.15)));
+    pts.push(P(sx * (hx - 0.3), 2.15, -b.y), P(sx * hx, 2.15, 0));
+  }
+  const f = fitShot(pts, venue.shot.target);
+  wide = { target: f.target, d: f.d };
+  return wide;
+}
+
+/** 当前该用的机位（岛坐标）：颠球时推近，捡球 / 漏接拉到整片球场 */
+const cam = { target: new THREE.Vector3(), d: 20, init: false };
+function wantShot() {
+  const fr = game.framing();
+  if (fr.wide && camera.aspect >= 1) return wide;
+  // 推近时至少留出看山左右各 3 米、前后各 1.6 米，再高一点给球飞
+  const c = fr.pts[0].clone().lerp(fr.pts[2], 0.35).setY(venue.groundY);
+  const pts = [...fr.pts];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) pts.push(c.clone().addScaledVector(venue.axisX, sx * 3.0).addScaledVector(venue.axisZ, sz * 1.6));
+  pts.push(c.clone().setY(venue.groundY + 2.6));
+  const f = fitShot(pts, cam.init ? cam.target : wide.target);
+  if (f.d >= wide.d) return wide;
+  // 只"稍微"推近：最近也保留整场距离的六成，场地和球门始终看得出来
+  return { target: f.target, d: Math.max(f.d, wide.d * 0.6) };
+}
+function shotPose(s: { target: THREE.Vector3; d: number }) {
+  const dir = venue.shot.pos.clone().sub(venue.shot.target).normalize();
   const off = island.root.position;
-  pshot = { pos: tgt.clone().addScaledVector(dir, d).add(off), target: tgt.clone().add(off), span: portrait ? Math.max(0, b.x + 0.25 - hx) : 0 };
-  return pshot;
+  return { pos: s.target.clone().addScaledVector(dir, s.d).add(off), target: s.target.clone().add(off) };
+}
+function playShot() {
+  wideShot();
+  cam.target.copy(wide.target); cam.d = wide.d; cam.init = true;
+  return shotPose(wide);
 }
 
 /** ② 漫游时点了足球场：从当前视角平滑切到观赛机位，看山把球带回中圈 */
@@ -578,7 +620,6 @@ function enterPlay() {
   isletView = { pos: camera.position.clone(), target: controls.target.clone() };
   document.body.classList.add('playing');
   sfx.unlock();
-  playFocus.set(0, 0, 0);
   let started = false;
   glide(playShot(), 1500, undefined, (k) => { if (!started && k > 0.35) { started = true; game.start(); } });
 }
@@ -595,17 +636,16 @@ function leavePlay() {
   });
 }
 
-/** 比赛中镜头：观赛机位不动（横屏整片球场都在画里）；竖屏左右跟着看山 / 漏接的球 */
+/** 比赛中镜头：机位方向不变，距离和中心跟着"该看的东西"慢慢推拉（拉远比推近快，球飞出去不丢） */
 function playCamera(dt: number) {
-  let want = 0;
-  if (pshot.span > 0) {
-    const kx = game.focus().sub(venue.center).dot(venue.axisX);
-    want = THREE.MathUtils.clamp(kx, -pshot.span, pshot.span);
-  }
-  playFocus.x += (want - playFocus.x) * Math.min(1, dt * 2.2);
-  const shift = venue.axisX.clone().multiplyScalar(playFocus.x);
-  camera.position.copy(pshot.pos).add(shift);
-  controls.target.copy(pshot.target).add(shift);
+  const want = wantShot();
+  const out = want.d > cam.d;
+  const k = 1 - Math.exp(-dt * (out ? 2.6 : 1.1));
+  cam.d += (want.d - cam.d) * k;
+  cam.target.lerp(want.target, 1 - Math.exp(-dt * (out ? 2.6 : 1.6)));
+  const s = shotPose(cam);
+  camera.position.copy(s.pos);
+  controls.target.copy(s.target);
   camera.lookAt(controls.target);
 }
 
@@ -635,10 +675,12 @@ canvas.addEventListener('click', () => {
 });
 window.addEventListener('keydown', (e) => {
   const map: Record<string, WeatherId> = { '1': 'drizzle', '2': 'storm', '3': 'dusk', '4': 'night' };
-  const typing = (e.target as HTMLElement)?.tagName === 'TEXTAREA' || (e.target as HTMLElement)?.tagName === 'INPUT';
+  const el = e.target as HTMLElement | null;
+  const typing = el?.tagName === 'TEXTAREA' || el?.tagName === 'INPUT' || el?.tagName === 'SELECT' || el?.isContentEditable === true;
   if (map[e.key] && !typing) setWeather(map[e.key]);
   if (e.key === 'Escape') {
-    if (tween) return;
+    // 真实页面里的确认框 / 抽屉自己处理 Esc（preventDefault）时，小岛不跟着退
+    if (tween || e.defaultPrevented) return;
     if (mode === 'overlay') closeOverlay();
     else if (mode === 'room') leaveRoom();
     else if (mode === 'sit') leaveSit();
@@ -657,7 +699,7 @@ function resize() {
   camera.fov = camera.aspect < 1 ? Math.min(66, (BASE_FOV / camera.aspect) * 0.68) : BASE_FOV;
   camera.updateProjectionMatrix();
   pipeline.setSize(innerWidth, innerHeight);
-  if (mode === 'play' && !tween) playShot();
+  if (mode === 'play' && !tween) wideShot();
 }
 addEventListener('resize', resize);
 resize();
@@ -714,6 +756,9 @@ let fpsAcc = 0, fpsN = 0;
     return { id: f.id, x: Math.round((c.x * 0.5 + 0.5) * innerWidth), y: Math.round((-c.y * 0.5 + 0.5) * innerHeight) };
   }),
   orbitTarget: () => controls.target.toArray().map((v) => +v.toFixed(2)),
+  /** 脚本用：观赛机位当前距离 / 整场距离；camStep 在手动步进时顺带推进镜头 */
+  camDist: () => ({ d: +cam.d.toFixed(2), wide: +wide.d.toFixed(2) }),
+  camStep: (dt: number) => playCamera(dt),
   game: game.debug,
   tap: () => game.tap(performance.now()),
   result: () => lastResult,

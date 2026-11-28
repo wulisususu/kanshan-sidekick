@@ -1,7 +1,7 @@
 import { readFileSync, readdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { matchAssetFiles, NAME_PREFIX } from '../asset-match';
+import { matchAssetFiles, NAME_PREFIX, isStageAssetName } from '../asset-match';
 import { PET_ACTIONS } from '../../shared/pet/animation';
 import { assetUrl, effectiveOutfit, parseAssetPath } from '../../shared/pet/outfit';
 
@@ -74,6 +74,17 @@ describe('仓库里的极光套装素材', () => {
       // 20fps、至少 3 秒；编码器会把连续相同的停顿帧合并，所以按不同画面数检查（原草稿只有 8 张关键帧）
       expect(info.ms, action).toBeGreaterThanOrEqual(3000);
       expect(info.frames, action).toBeGreaterThanOrEqual(40);
+    }
+  });
+});
+
+describe('小岛序列帧协议 kanshan://stage/', () => {
+  it('只放行单层的 .png / .json 文件名，拒绝路径穿越与其他扩展名', () => {
+    expect(isStageAssetName('sheets.json')).toBe(true);
+    expect(isStageAssetName('idle.png')).toBe(true);
+    expect(isStageAssetName('sway-2.png')).toBe(true);
+    for (const bad of ['../prefs.json', '..\\secret.png', 'a/b.png', 'idle.gif', 'IDLE.PNG', '', 'x'.repeat(41) + '.png', 'idle.png?x=1', '%2e%2e/a.png']) {
+      expect(isStageAssetName(bad)).toBe(false);
     }
   });
 });

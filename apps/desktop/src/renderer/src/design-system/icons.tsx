@@ -12,6 +12,8 @@ export const IconChat = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={1
 export const IconScale = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><path d="M12 3v18M5 8h14M7 8l-3 7h6zM17 8l-3 7h6z" /></svg>);
 export const IconNews = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><rect x="4" y="4" width="16" height="16" rx="2" /><path d="M8 9h8M8 13h8M8 17h5" /></svg>);
 export const IconBall = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><circle cx="12" cy="12" r="8" /><path d="M12 4c2.5 2.5 2.5 13.5 0 16M4 12h16" /></svg>);
+/** 浮空小岛：「谢邀·入戏」入口。 */
+export const IconIsland = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={20} height={20} strokeWidth={1.7} {...p}><path d="M3 13c3-1.6 15-1.6 18 0-1.5 3.6-5 6-9 6s-7.5-2.4-9-6z" /><path d="M9 12.4V8l3-3 3 3v4.4" /><path d="M12 19v2" /></svg>);
 export const IconBookmark = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><path d="M6 4h12v16l-6-4-6 4z" /></svg>);
 export const IconGear = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></svg>);
 export const IconImage = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={22} height={22} strokeWidth={1.6} {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 15l5-4 4 3 3-2 6 4" /></svg>);

@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <title>谢邀·入戏</title>
+  </head>
+  <body class="desk">
+    <canvas id="stage"></canvas>
+    <!-- 无边框窗口的标题条：整条可拖动窗口，右上角三个手绘小按钮 -->
+    <div class="win-bar">
+      <div class="win-bar__btns">
+        <button type="button" class="win-btn" data-act="size" aria-label="展开大窗">展开大窗</button>
+        <button type="button" class="win-btn win-btn--icon" data-act="min" aria-label="最小化">—</button>
+        <button type="button" class="win-btn win-btn--icon" data-act="close" aria-label="关闭小岛">✕</button>
+      </div>
+    </div>
+    <header class="brand"><span class="brand__mark">谢邀</span>·入戏 <small>刘看山的水彩小岛</small></header>
+    <nav class="weather" aria-label="天气">
+      <button data-w="drizzle">细雨</button>
+      <button data-w="storm">暴雨</button>
+      <button data-w="dusk">雨停 · 晚霞</button>
+      <button data-w="night">星星出来了</button>
+    </nav>
+    <div class="tip" role="tooltip" hidden><b></b><span></span><em></em></div>
+    <section class="room" hidden aria-live="polite">
+      <h2></h2>
+      <p class="room__tag"></p>
+      <div class="room__body"></div>
+      <button class="room__back">回到岛上</button>
+    </section>
+    <button class="sit-back" hidden>回到主岛</button>
+    <button class="islet-back" hidden>← 回到主岛</button>
+    <p class="hint hint--islet">拖动绕岛<span class="hint__desk"> · 滚轮远近</span> · 点草地足球场开踢 · 点远处主岛飞回</p>
+    <p class="hint">拖动转视角<span class="hint__desk"> · 滚轮远近</span> · 点亮着灯的地方看看<span class="hint__desk"> · 数字键 1–4 换天气</span></p>
+    <script type="module" src="./src/stage/main.tsx"></script>
+  </body>
+</html>

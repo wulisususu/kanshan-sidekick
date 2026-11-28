@@ -27,3 +27,8 @@ export function matchAssetFiles(dir: string, files: string[]): AssetFiles {
   }
   return map;
 }
+
+/** kanshan://stage/<name>：只接受「小写字母数字短横线 + .png/.json」的单层文件名，杜绝路径穿越。 */
+export function isStageAssetName(name: string): boolean {
+  return /^[a-z0-9-]{1,40}\.(png|json)$/.test(name);
+}

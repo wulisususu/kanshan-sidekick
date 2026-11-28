@@ -26,7 +26,7 @@ import { localDay, localDayOf, dueMemories as dueMemoryList, dueReminders, type 
 import { bridge } from '../lib/bridge';
 import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
-import { IconBall, IconBookmark, IconChat, IconGear, IconNews, IconScale } from '../design-system/icons';
+import { IconBall, IconBookmark, IconChat, IconGear, IconIsland, IconNews, IconScale } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
 import { BOX_X, MENU_INSET, PET_BOTTOM_INSET, PET_RIGHT_INSET } from '../../../shared/pet/window-geometry';
 import { PetPointerController } from '../../../shared/pet/pointer-state';
@@ -406,6 +406,11 @@ export function PetApp() {
     await closeMenu();
     await bridge.pet.openPanel({ route });
   };
+  /** 「谢邀·入戏」：打开独立的水彩小岛窗口（老菜单的快捷功能照常在下面）。 */
+  const openStage = async () => {
+    await closeMenu();
+    await bridge.stage.open();
+  };
 
   // ---------- 预览卡 ----------
   const openPreview = useCallback(async (text: PreparedText) => {
@@ -574,6 +579,13 @@ export function PetApp() {
 
       {menuOpen && (
         <div ref={menuRef} className="menu" role="menu" aria-label="看山快捷菜单" style={menuAnchor} onKeyDown={onMenuKey}>
+          <button type="button" role="menuitem" className="menu__item menu__feature" data-testid="menu-stage" onClick={() => void openStage()}>
+            <IconIsland />
+            <span className="menu__feature-text">
+              <b>谢邀·入戏</b>
+              <small>去水彩小岛逛逛</small>
+            </span>
+          </button>
           {MENU_ITEMS.map((m) => (
             <button key={m.route} type="button" role="menuitem" className="menu__item" onClick={() => void choose(m.route)}>
               {m.icon}

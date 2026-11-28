@@ -123,6 +123,7 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   if (p.outfit !== undefined && !['classic', 'aurora'].includes(p.outfit)) return null;
   if (p.briefOrder !== undefined && !['interest', 'original'].includes(p.briefOrder)) return null;
   if (p.useRealService !== undefined && typeof p.useRealService !== 'boolean') return null;
+  if (p.juggleBest !== undefined && (!Number.isInteger(p.juggleBest) || p.juggleBest < 0 || p.juggleBest > 1_000_000)) return null;
   if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
   if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
   if (p.highVoteLeans !== undefined) {

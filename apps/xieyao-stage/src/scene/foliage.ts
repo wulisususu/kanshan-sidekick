@@ -19,8 +19,6 @@ function lcg(seed: number) {
   };
 }
 
-const fr = (x: number) => x - Math.floor(x);
-const h3 = (x: number, y: number, z: number) => fr(Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453);
 /** 柔和蓬松的水彩树冠团：细分二十面体 + 低频起伏 + 上亮下深顶点色渐变 */
 function foliageBlob(r: number, seed: number, bottomHex: string, topHex: string): THREE.BufferGeometry {
   let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(r, 2);

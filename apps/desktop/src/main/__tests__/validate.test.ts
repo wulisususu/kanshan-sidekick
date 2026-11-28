@@ -13,6 +13,12 @@ describe('IPC 入参校验', () => {
   it('拒绝未知设置键和非法取值', () => {
     expect(prefsPatch({ animation: 'normal' })).toEqual({ animation: 'normal' });
     expect(prefsPatch({ petPosition: { displayId: 1 } })).toBeNull();
+    // 小岛窗口几何只由主进程写入；颠球最高分必须是非负整数
+    expect(prefsPatch({ stageBounds: { x: 0, y: 0, width: 800, height: 600 } })).toBeNull();
+    expect(prefsPatch({ juggleBest: 12 })).toEqual({ juggleBest: 12 });
+    expect(prefsPatch({ juggleBest: -1 })).toBeNull();
+    expect(prefsPatch({ juggleBest: 3.5 })).toBeNull();
+    expect(prefsPatch({ juggleBest: '99' })).toBeNull();
     expect(prefsPatch({ animation: 'disco' })).toBeNull();
     expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
     expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });
