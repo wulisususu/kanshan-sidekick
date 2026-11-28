@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
+import { n3 } from './shapes';
 import type { GlowLayer } from '../painted/effects';
 import { PaintKit } from '../painted/kit';
 import { CLS, registerWorldLamp } from '../painted/materials';
@@ -20,19 +21,6 @@ function lcg(seed: number) {
 
 const fr = (x: number) => x - Math.floor(x);
 const h3 = (x: number, y: number, z: number) => fr(Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453);
-function n3(x: number, y: number, z: number) {
-  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
-  const s = (t: number) => t * t * (3 - 2 * t);
-  const u = s(x - xi), v = s(y - yi), w = s(z - zi);
-  const L = (a: number, b: number, t: number) => a + (b - a) * t;
-  const c = (dx: number, dy: number, dz: number) => h3(xi + dx, yi + dy, zi + dz);
-  return L(
-    L(L(c(0, 0, 0), c(1, 0, 0), u), L(c(0, 1, 0), c(1, 1, 0), u), v),
-    L(L(c(0, 0, 1), c(1, 0, 1), u), L(c(0, 1, 1), c(1, 1, 1), u), v),
-    w,
-  );
-}
-
 /** 柔和蓬松的水彩树冠团：细分二十面体 + 低频起伏 + 上亮下深顶点色渐变 */
 function foliageBlob(r: number, seed: number, bottomHex: string, topHex: string): THREE.BufferGeometry {
   let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(r, 2);
@@ -60,7 +48,7 @@ function foliageBlob(r: number, seed: number, bottomHex: string, topHex: string)
   return g;
 }
 
-const TREE_PALETTES: readonly [string, string][] = [
+export const TREE_PALETTES: readonly [string, string][] = [
   ['#457355', '#87B568'], // 暖草绿
   ['#3B6B65', '#6BA585'], // 青绿
   ['#517A50', '#96BC72'], // 嫩芽绿
@@ -77,6 +65,7 @@ export function addPaintedTree(
   z: number,
   idx: number,
   scale = 1,
+  palette?: readonly [string, string],
 ) {
   const rnd = lcg(idx * 173 + 51);
   const leanX = (rnd() - 0.5) * 0.24 * scale;
@@ -125,7 +114,7 @@ export function addPaintedTree(
   }
 
   // 3–4 团错落渐变树冠（随风轻摇）
-  const [cBot, cTop] = TREE_PALETTES[idx % TREE_PALETTES.length];
+  const [cBot, cTop] = palette ?? TREE_PALETTES[idx % TREE_PALETTES.length];
   const cx = x + leanX, cy = y + h + 0.26 * scale, cz = z + leanZ;
   const mainR = (0.72 + rnd() * 0.18) * scale;
   kit.add(foliageBlob(mainR, idx * 3.1, cBot, cTop), '#FFFFFF', [cx, cy, cz], {
@@ -263,4 +252,100 @@ export function addStreetLamp(
   const lp = new THREE.Vector3(...pt(0.46, 1.86, 0));
   if (registerBounce) registerWorldLamp(lp, 4.6);
   glows.add(lp, 1.45, '#FFCE70', 0.98, 0.35);
+}
+
+/** 花树配色：暖粉（樱）、浅黄（桂） */
+export const FLOWER_PALETTES: readonly [string, string][] = [
+  ['#C27A8E', '#F2BCC6'],
+  ['#B8964E', '#EFD98E'],
+];
+
+function shadowDisk(shadows: THREE.BufferGeometry[], x: number, y: number, z: number, sx: number, sz: number) {
+  const sh = new THREE.CircleGeometry(1, 18);
+  sh.rotateX(-Math.PI / 2);
+  sh.scale(sx, 1, sz);
+  sh.translate(x, y + 0.03, z);
+  shadows.push(sh);
+}
+
+/** 一层松针：带噪声起伏的圆锥，底边略翘、上亮下深 */
+function pineTier(r: number, h: number, seed: number, bot: THREE.Color, top: THREE.Color): THREE.BufferGeometry {
+  let g: THREE.BufferGeometry = new THREE.ConeGeometry(r, h, 14, 4, false);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(p.count * 3);
+  const v = new THREE.Vector3();
+  for (let k = 0; k < p.count; k++) {
+    v.fromBufferAttribute(p, k);
+    const a = Math.atan2(v.z, v.x);
+    const rim = Math.max(0, -v.y / h + 0.5); // 0 顶 .. 1 底
+    const n = n3(v.x * 2 + seed, v.y * 2, v.z * 2 - seed);
+    const tuft = 1 + 0.16 * Math.sin(a * 7 + seed) * rim + (n - 0.5) * 0.22;
+    v.x *= tuft;
+    v.z *= tuft;
+    if (rim > 0.95) v.y += 0.08 * h * Math.sin(a * 5 + seed); // 底边参差
+    p.setXYZ(k, v.x, v.y, v.z);
+    const c = bot.clone().lerp(top, 1 - rim * 0.85);
+    cols.set([c.r, c.g, c.b], k * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  return g;
+}
+
+/** 水彩松柏：3–4 层错落松针 + 直挺树干 */
+export function addPineTree(kit: PaintKit, shadows: THREE.BufferGeometry[], x: number, y: number, z: number, idx: number, scale = 1) {
+  const rnd = lcg(idx * 211 + 7);
+  const h = (2.6 + rnd() * 1.4) * scale;
+  const bot = new THREE.Color(rnd() < 0.5 ? '#2F5A55' : '#365F4A'), top = new THREE.Color(rnd() < 0.5 ? '#5E8F72' : '#6E9A6A');
+  kit.cyl(0.07 * scale, 0.12 * scale, h * 0.45, 6, '#6A4C3C', [x, y + h * 0.2, z], { cls: CLS.wash });
+  const tiers = 3 + (idx % 2);
+  for (let t = 0; t < tiers; t++) {
+    const k = t / tiers;
+    const r = (0.95 - k * 0.55) * scale * (0.9 + rnd() * 0.2);
+    const th = (1.25 - k * 0.3) * scale;
+    kit.add(pineTier(r, th, idx * 1.7 + t, bot, top), '#FFFFFF', [x + (rnd() - 0.5) * 0.08, y + h * 0.32 + k * h * 0.62, z + (rnd() - 0.5) * 0.08], {
+      cls: CLS.wash, keepColors: true, sway: 0.35, pigment: 0.9,
+    });
+  }
+  shadowDisk(shadows, x, y, z, 0.8 * scale, 0.75 * scale);
+}
+
+/** 临水垂柳：歪脖树干 + 下垂成条的柳冠（随风摆得最明显） */
+export function addWillowTree(kit: PaintKit, shadows: THREE.BufferGeometry[], x: number, y: number, z: number, idx: number, scale = 1) {
+  const rnd = lcg(idx * 97 + 3);
+  const h = (1.5 + rnd() * 0.4) * scale;
+  const lx = (rnd() - 0.5) * 0.6 * scale, lz = (rnd() - 0.5) * 0.6 * scale;
+  kit.tube([[x, y - 0.05, z], [x + lx * 0.3, y + h * 0.55, z + lz * 0.3], [x + lx, y + h, z + lz]], 0.12 * scale, '#6E5444', { cls: CLS.wash }, 6);
+  const r = 1.0 * scale;
+  let g: THREE.BufferGeometry = new THREE.IcosahedronGeometry(r, 3);
+  g.deleteAttribute('normal');
+  g.deleteAttribute('uv');
+  g = mergeVertices(g);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  const cols = new Float32Array(p.count * 3);
+  const cTop = new THREE.Color('#B9C77C'), cBot = new THREE.Color('#6E9658');
+  const v = new THREE.Vector3();
+  for (let k = 0; k < p.count; k++) {
+    v.fromBufferAttribute(p, k);
+    const a = Math.atan2(v.z, v.x);
+    v.y *= 0.8;
+    if (v.y < 0) {
+      // 柳条：按角度分成一缕一缕往下垂
+      const strand = 0.5 + 0.5 * Math.sin(a * 9 + idx);
+      v.y *= 1.5 + 0.9 * strand;
+      v.x *= 1.05 + 0.1 * strand;
+      v.z *= 1.05 + 0.1 * strand;
+    }
+    v.multiplyScalar(0.92 + 0.12 * n3(v.x * 1.5 + idx, v.y * 1.5, v.z * 1.5));
+    p.setXYZ(k, v.x, v.y, v.z);
+    const c = cBot.clone().lerp(cTop, THREE.MathUtils.smoothstep(v.y, -r * 1.5, r * 0.8));
+    cols.set([c.r, c.g, c.b], k * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  g.computeVertexNormals();
+  kit.add(g, '#FFFFFF', [x + lx, y + h + 0.1 * scale, z + lz], { cls: CLS.wash, keepColors: true, sway: 0.9, pigment: 0.85 });
+  shadowDisk(shadows, x + lx * 0.5, y, z + lz * 0.5, 1.0 * scale, 0.9 * scale);
 }

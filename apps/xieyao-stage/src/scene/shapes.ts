@@ -80,7 +80,7 @@ export function floatingIslet(r: number, seed: number, grassy: boolean): THREE.B
     if (v.y > top) v.y = top + (v.y - top) * 0.18; // 顶面压平成台
     else if (v.y < 0) {
       const k = -v.y / r; // 0..1
-      v.y *= 1.9 + n * 0.5; // 往下拉长
+      v.y *= 1.55 + n * 0.45; // 往下拉长
       const taper = 1 - k * 0.62;
       v.x *= taper;
       v.z *= taper;
@@ -98,12 +98,12 @@ export function floatingIslet(r: number, seed: number, grassy: boolean): THREE.B
 }
 
 /** 一团水彩云：几个起伏的圆团挤在一起，底部压平。颜色由材质的 cloudTint 跟天气走。 */
-export function cloudPuffGeometry(radius: number, seed: number): THREE.BufferGeometry[] {
+export function cloudPuffGeometry(radius: number, seed: number, detail = 2): THREE.BufferGeometry[] {
   const out: THREE.BufferGeometry[] = [];
   const n = 3 + Math.floor(h3(seed, 1, 7) * 3);
   for (let k = 0; k < n; k++) {
     const s = radius * (0.55 + h3(seed, k, 2) * 0.58);
-    const g = sphereBase(1, 2);
+    const g = sphereBase(1, detail);
     const p = g.attributes.position as THREE.BufferAttribute;
     const v = new THREE.Vector3();
     for (let i = 0; i < p.count; i++) {

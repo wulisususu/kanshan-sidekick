@@ -243,9 +243,9 @@ export function makeRainSystem(opts: {
   const shelters = Array.from({ length: MAX_SHELTERS }, (_, i) => opts.shelters?.[i]?.clone() ?? new THREE.Vector4(0, 0, 0, 0));
   const k = low ? 0.5 : 1;
 
-  const near = buildRainLayer({ count: Math.round(520 * k), seed: 31, area: 15, span: 22, top: 14, width: [0.028, 0.042], length: [0.7, 1.05], opacity: 0.55, lift: 0, shelters });
-  const mid = buildRainLayer({ count: Math.round(720 * k), seed: 53, area: 22, span: 25, top: 15, width: [0.024, 0.034], length: [0.55, 0.85], opacity: 0.46, lift: 0.15, shelters });
-  const far = buildRainLayer({ count: Math.round(500 * k), seed: 73, area: 34, span: 28, top: 16, width: [0.02, 0.028], length: [0.45, 0.7], opacity: 0.3, lift: 0.32, shelters });
+  const near = buildRainLayer({ count: Math.round(700 * k), seed: 31, area: 21, span: 24, top: 16, width: [0.028, 0.042], length: [0.7, 1.05], opacity: 0.55, lift: 0, shelters });
+  const mid = buildRainLayer({ count: Math.round(950 * k), seed: 53, area: 30, span: 27, top: 17, width: [0.024, 0.034], length: [0.55, 0.85], opacity: 0.46, lift: 0.15, shelters });
+  const far = buildRainLayer({ count: Math.round(650 * k), seed: 73, area: 44, span: 30, top: 18, width: [0.02, 0.028], length: [0.45, 0.7], opacity: 0.3, lift: 0.32, shelters });
   group.add(far, mid, near);
 
   // 暴雨低空风雾：天气雾色、成片横掠
@@ -267,7 +267,7 @@ export function makeRainSystem(opts: {
   // 水花：落在岛面上，避开檐下
   const pts: THREE.Vector3[] = [];
   const srnd = lcg(911);
-  const want = low ? 28 : 56;
+  const want = low ? 40 : 80;
   for (let tries = 0; pts.length < want && tries < want * 6; tries++) {
     const a = srnd() * Math.PI * 2;
     const r = Math.sqrt(srnd()) * opts.rimR(a) * 0.86;

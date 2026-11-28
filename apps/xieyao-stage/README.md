@@ -4,7 +4,7 @@
 
 ```bash
 npm install
-npm run kanshan   # 从本地刘看山官方素材转序列帧到 public/kanshan/（不进仓库）；没有素材会显示占位轮廓
+npm run kanshan   # 从本地刘看山官方素材转序列帧到 public/kanshan/（不进仓库）；自动找 release/materials/ 或仓库根目录下的素材，ffmpeg 或 Python Pillow 任一即可；没有素材会显示占位轮廓
 npm run dev       # http://127.0.0.1:5190
 npm run shots     # 截图回归：无头 Chrome + SwiftShader，四种天气各一张到 shots/
 ```

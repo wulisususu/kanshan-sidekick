@@ -45,6 +45,9 @@ html, body { margin: 0; height: 100%; overflow: hidden; background: var(--paper)
 /* 暴雨、深夜：标题与提示换奶油色 */
 body[data-tone='dark'] .brand { color: var(--cream); text-shadow: 0 0 10px rgba(28, 33, 73, 0.75); }
 body[data-tone='dark'] .hint { color: rgba(255, 245, 226, 0.9); background: rgba(31, 37, 80, 0.55); }
+/* 进屋后画面是浅纸色：不论天气，文字都回到深墨色 */
+body.in-room .brand { color: var(--ink); text-shadow: 0 0 10px rgba(243, 235, 220, 0.7); }
+body.in-room .hint { color: rgba(43, 34, 51, 0.78); background: rgba(255, 245, 226, 0.62); }
 @media (max-width: 640px) {
   .brand { font-size: 17px; left: 16px; }
   .weather { top: auto; bottom: 40px; right: 16px; left: 16px; justify-content: center; }

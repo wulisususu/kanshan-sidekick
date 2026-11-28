@@ -37,8 +37,11 @@ try {
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 600);
-camera.position.setFromSphericalCoords(30, 1.12, 0.16);
+// 大世界（M2）：默认机位压低一点，让远山从云海里露出来；拉远看全景，推近看街巷
+const BASE_FOV = 34;
+const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.5, 700);
+const HOME_TARGET = new THREE.Vector3(0.6, 2.2, 1.2);
+camera.position.setFromSphericalCoords(53, 1.35, 0.14).add(HOME_TARGET);
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMaterial());
 sky.renderOrder = -1;
@@ -49,14 +52,14 @@ glows.scene.add(makeStars()); // 星星走加法辉光层
 const lightningFx = makeLightningEffect();
 glows.scene.add(lightningFx.group); // 远空分形闪电走加法辉光层
 
-const island = buildIsland(glows);
+const island = buildIsland(glows, { low: quality === 'low' });
 scene.add(island.root);
 
 // 独立后置氛围层：三层雨幕 + 暴雨风雾 + 岛面水花（不走主通道晕边，檐下不下雨）
 const fxScene = new THREE.Scene();
 const rainSystem = makeRainSystem({ quality, topY, rimR, shelters: island.shelters });
 fxScene.add(rainSystem.group);
-const kanshan = new Kanshan(2.55);
+const kanshan = new Kanshan(3.1);
 kanshan.mesh.position.copy(island.kanshanSpot);
 island.root.add(kanshan.mesh);
 void kanshan.load().then((ok) => { if (ok && weather.current === 'night') kanshan.play('sleepy'); });
@@ -66,17 +69,17 @@ if (params.get('boil') === '0') pipeline.composite.uniforms.uWobble.value = 0; /
 if (params.get('boil') === '1') pipeline.composite.uniforms.uBoilOn.value = 1; // 打开原技能的 12 fps 手抖做对比
 
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0.2, 0.9, 0.2);
+controls.target.copy(HOME_TARGET);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.enablePan = false;
-controls.minDistance = 15;
-controls.maxDistance = 44;
-controls.minPolarAngle = 0.68;
-controls.maxPolarAngle = 1.42;
-controls.minAzimuthAngle = -1.35;
-controls.maxAzimuthAngle = 1.35;
-controls.rotateSpeed = 0.55;
+controls.minDistance = 13;   // 推近：看得清檐下灯光和桥头
+controls.maxDistance = 85;   // 拉远：雪山云海大浮岛全景
+controls.minPolarAngle = 0.55;
+controls.maxPolarAngle = 1.43; // 不钻到云海下面去
+controls.rotateSpeed = 0.5;
+controls.zoomSpeed = 0.7;     // 大世界里滚轮一格别跳太远
+// 360° 环视：不限制方位角
 // 不自动旋转：用户不操作时画面完全安静（静止观看时的"震动感"来源之一）
 controls.autoRotate = false;
 
@@ -115,9 +118,24 @@ function roomAt(): Room | null {
   return island.rooms.find((r) => r.id === o?.userData.roomId) ?? null;
 }
 
+// 拖动转视角 ≠ 点击进屋：按下后移动超过 6px 就算拖动，松手不进屋，拖动中也不显示悬停卡片
+const DRAG_PX = 6;
+let downAt: { x: number; y: number } | null = null;
+let dragged = false;
+canvas.addEventListener('pointerdown', (e) => { downAt = { x: e.clientX, y: e.clientY }; dragged = false; });
+addEventListener('pointerup', () => { downAt = null; });
+
 canvas.addEventListener('pointermove', (e) => {
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  if (downAt && !dragged && Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) > DRAG_PX) dragged = true;
   if (inRoom || tween) return;
+  if (downAt) {
+    // 按着鼠标时不做悬停（拖动转视角的过程中卡片不该跟着闪）
+    hovered = null;
+    tip.hidden = true;
+    canvas.style.cursor = dragged ? 'grabbing' : canvas.style.cursor;
+    return;
+  }
   hovered = roomAt();
   canvas.style.cursor = hovered ? 'pointer' : 'grab';
   tip.hidden = !hovered;
@@ -223,7 +241,7 @@ function leaveRoom() {
 }
 
 canvas.addEventListener('click', () => {
-  if (tween || inRoom) return;
+  if (tween || inRoom || dragged) return;
   const r = roomAt();
   if (r) enterRoom(r);
 });
@@ -232,7 +250,8 @@ roomCard.querySelector('.room__back')!.addEventListener('click', leaveRoom);
 // ---------- 循环 ----------
 function resize() {
   camera.aspect = innerWidth / innerHeight;
-  camera.fov = camera.aspect < 1 ? Math.min(68, (32 / camera.aspect) * 0.92) : 32;
+  // 竖屏：放宽竖直视角保住主岛宽度（副岛可以出画）
+  camera.fov = camera.aspect < 1 ? Math.min(66, (BASE_FOV / camera.aspect) * 0.68) : BASE_FOV;
   camera.updateProjectionMatrix();
   pipeline.setSize(innerWidth, innerHeight);
 }
@@ -251,6 +270,24 @@ let fpsAcc = 0, fpsN = 0;
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   },
   holdTween: (k: number | null) => { tweenHold = k; },
+  /** 截图用：把镜头放到 距离 / 俯仰（弧度，0 = 正上方）/ 方位 */
+  view: (dist: number, polar: number, az: number) => {
+    camera.position.setFromSphericalCoords(dist, polar, az).add(controls.target);
+    camera.lookAt(controls.target);
+    controls.update();
+  },
+  stats: () => {
+    let meshes = 0, tris = 0;
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh) return;
+      meshes++;
+      const g = m.geometry as THREE.BufferGeometry;
+      const n = g.index ? g.index.count : g.getAttribute('position').count;
+      tris += (n / 3) * ((g as THREE.InstancedBufferGeometry).instanceCount && Number.isFinite((g as THREE.InstancedBufferGeometry).instanceCount) ? (g as THREE.InstancedBufferGeometry).instanceCount : 1);
+    });
+    return { meshes, tris: Math.round(tris) };
+  },
   busy: () => Boolean(tween || inRoom),
   /** 截图 / 脚本用：三间主屋在屏幕上的像素位置 */
   rooms: () => island.rooms.map((r) => {
@@ -294,6 +331,8 @@ function frame(now: number) {
     r.group.scale.setScalar(s * (1 + 0.035 * k1));
   }
   glows.update((sp) => (hovered && hovered.glows.includes(sp) ? 1.85 : 1));
+  // 进屋收口成浅纸色后，标题换回深墨色（暴雨、深夜时它原本是奶油色）
+  document.body.classList.toggle('in-room', pipeline.composite.uniforms.uWipe.value > 0.5);
   pipeline.render();
   stage.frames++;
   requestAnimationFrame(frame);

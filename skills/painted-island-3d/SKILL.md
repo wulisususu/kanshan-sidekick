@@ -7,7 +7,10 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 
 这套方法让一座**能转、能点、能进屋**的 3D 浮空小岛，看起来像一张纸上手绘的水彩画。几何是真 3D，"画"出来的感觉全靠着色器管线。
 
-- 代码在 `apps/xieyao-stage/`。风格模块是 `src/painted/`，可以单独复用；场景在 `src/scene/`。
+- 代码在 `apps/xieyao-stage/`。风格模块是 `src/painted/`，可以单独复用；场景在 `src/scene/`：
+  - `terrain.ts` 主岛台地、溪流中线、压平垫、岩崖；`water.ts` 溪流、泉池、瀑布、小桥；`mountains.ts` 远山；
+  - `islets.ts` 主题副岛与吊桥；`foliage.ts` 阔叶 / 松 / 垂柳 / 花树、灌木、栅栏、路灯；`buildings.ts` 三间主屋与栈桥；
+  - `shapes.ts` 圆润岩块、浮石、云团；`island.ts` 总装（布局常量、石径、林海分区、云海）。
 - 运行：`cd apps/xieyao-stage && npm install && npm run kanshan && npm run dev`，然后打开 http://127.0.0.1:5190。
   - `npm run kanshan` 会把本地的刘看山官方 GIF 转成序列帧，放进已 gitignore 的 `public/kanshan/`。没有素材时会显示一个占位轮廓。
 - 调试参数：`?w=storm|drizzle|dusk|night` 选初始天气，`?freeze=3.2` 冻结时间，`?q=low` 低画质，`?boil=1` 打开原技能的 12 fps 动态手抖（对比用），`?boil=0` 连静态毛边也关掉。
@@ -49,7 +52,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
    - 素材不进仓库。
 9. **静止时不抖。** 不往合成着色器里加随时间变化的屏幕空间噪声（`uBoilOn` 默认 0）；不给大块静物（主岛、建筑）加持续的亚像素位移或缩放脉动，否则墨线会持续"爬"。悬停反馈用平滑过渡后停住的形式。
 10. **随天气的东西接 `WORLD`，不写死颜色。** 云团、炊烟用 `cloudTint`（PaintKit / paintMesh 选项），雨丝和水花用 `WORLD.uRainCol`，饱和度走 `WORLD.uSat`。在夜里出现一团奶白色，就是有东西写死了颜色。
-11. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。
+11. **远景靠大气透视，不靠细节。** 远山用 `haze`（雾距离乘数）+ `peakClear`（山顶透出云雾）+ `moonlit`（夜里雪面泛银光），颜色全由天气的光、雾驱动。远处的东西只给大块形和色，不加小件。
+12. **先登记平地再放东西。** 建筑、广场用 `addPad()` 压平地面；所有摆放一律 `topY(x, z)` 取高；种树走 `blocked()`，避开屋、路、溪、岛沿，以及**门前视线走廊**（进屋镜头从这里推进）。
+13. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。
    - 这样同一份代码永远是同一座岛，`?freeze=` 截图可以直接对比。
 
 ## 速查
@@ -66,7 +71,12 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 全局光、雾、时间 | `WORLD.*`（所有材质共享） | `painted/materials.ts` |
 | 调画风 | `pipeline.composite.uniforms`：`uWobble` 手抖、`uLineW` 线宽、`uEdgeDark` 晕边、`uGran` 颗粒、`uPaperK` 纸感 | `painted/pipeline.ts` |
 | 转场 | `uWipe` 0→1 收口，`uWipeCenter` 设为屏幕坐标 | `painted/pipeline.ts`、`main.ts` |
-| 地面高度 | `topY(x, z)`：放东西前先取地面高度 | `scene/island.ts` |
+| 地面高度 | `topY(x, z)`：放东西前先取地面高度；`addPad(x, z, r)` 压一块平地；`riverDist(x, z)` 离溪多远 | `scene/terrain.ts` |
+| 水面 | `waterMaterial({ flow, fall, length })`，几何要带 uv（u 横向 0..1，v 顺流长度） | `painted/materials.ts`、`scene/water.ts` |
+| 远山 | `buildMountains({ base })`：两圈山脉面片，每圈一张网格 | `scene/mountains.ts` |
+| 副岛 / 吊桥 | `floatingIslet()` + `isletTopLocal()` 取顶面高度；`ropeBridge(kit, a, b, sag)` | `scene/islets.ts` |
+| 树种 | `addPaintedTree`（可传 `FLOWER_PALETTES` 变花树）、`addPineTree`、`addWillowTree` | `scene/foliage.ts` |
+| 截图机位 | `__stage.view(距离, 俯仰, 方位)`；`__stage.stats()` 网格数与三角面数 | `main.ts` |
 | 可点击的房间 | 往 `rooms` 里加一项（含 `front` 门口朝向和 `box` 包围盒），`group.userData.roomId` 设好；进屋镜头 `roomShot()` 会按体量从门口正前方推进 | `scene/island.ts`、`main.ts` |
 
 ## 工作流：改完一定要"看"
@@ -97,7 +107,8 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 ## 性能预算
 
 - 每个网格每帧要画 4 遍（主通道、法线通道、辉光遮挡、雨雾遮挡），所以**网格总数尽量控制在 250 个以内**，越少越好。静态小件一律进 PaintKit；会整体一起动的东西（整片云海）也合成一张网格再整体转。
-- 当前基线（M1）：主场景 69 个网格（原 201，主要省在云团和树影的合批）。
+- 当前基线（M2 大世界）：主场景 93 个网格、约 22 万三角面（M1 小岛是 69 个网格）。三角面大头是树冠圆团（每团 320 面）和云团；远处的云团已降到低细分。再加东西时先看 `__stage.stats()`。
+- 暖灯回弹上限 `MAX_LAMPS = 16`（现在用了 13 盏），超出的灯只有光晕没有墙面回弹。
 - 像素比上限 1.5；`?q=low` 时为 1。合成着色器大约 20 次采样。
 - 目标：集成显卡、1080p 下 60 fps。**这一条还没在 Windows 真机上测过**，需要在评委同类的机器上实测。
 - 如果要嵌进桌宠，放在单独的不透明窗口里，不要放进透明的桌宠窗口：透明窗口加后期处理，会让开销和兼容性风险都翻倍。
@@ -113,6 +124,8 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - CSS 给元素设了 `display` 后，HTML 的 `hidden` 属性就失效了，样式表里需要 `[hidden] { display: none !important; }`。
 - 雨丝的世界宽度在 30 单位外只有零点几像素，会被光栅化直接丢掉（"细雨看不见"）。顶点着色器里按到相机的距离把线宽保底到 ~1.3 像素；颜色必须比天空深（浅天）或比天空亮（深天）。
 - 墨线轻重如果只看当前像素的类别，物体贴着天空的外轮廓那一圈像素属于天空（权重最重），云和岛体就会被描成粗黑的贴纸边。要取两侧非天空类别里较重的那个。
+- 远山要能被看见：默认镜头的视野上沿要高过地平线一点（现在俯仰 1.35 弧度），山顶才不会被画框切掉；山脚埋进云海，看不见的部分不用做细。
+- 峰的宽度太窄（高斯宽度 < 0.2 个半宽）会长成尖刺石笋；近圈的峰要比远圈更宽更矮。
 - 进屋镜头不能沿直线推到"焦点前 N 米"：建筑一变大就会穿进屋顶。按包围盒算距离、从门口方向进，镜头走球坐标弧线，中途用射线检查有没有别的东西挡住。
 
 ## 与原技能的差异

@@ -22,6 +22,10 @@ export interface KitPartOpts {
   doubleSide?: boolean;
   /** 0..1：随天气换成云色（见 PaintOptions.cloudTint） */
   cloudTint?: number;
+  /** 远景大气透视（见 PaintOptions.haze / peakClear） */
+  haze?: number;
+  peakClear?: number;
+  moonlit?: number;
   /** 顶点色明暗微差幅度（0 = 关闭，默认 0.06） */
   vary?: number;
   /** 保留几何体已有的 color 属性（如自定义渐变草/岩色） */
@@ -51,7 +55,8 @@ export class PaintKit {
     const gk = o.grainKind ?? 0;
     const ds = o.doubleSide ? 1 : 0;
     const ct = Math.round((o.cloudTint ?? 0) * 100);
-    return `${cls}|${flat}|${em}|${emc}|${pig}|${sw}|${gk}|${ds}|${ct}`;
+    const hz = `${Math.round((o.haze ?? 1) * 100)}:${Math.round((o.peakClear ?? 0) * 100)}:${Math.round((o.moonlit ?? 0) * 100)}`;
+    return `${cls}|${flat}|${em}|${emc}|${pig}|${sw}|${gk}|${ds}|${ct}|${hz}`;
   }
 
   add(
@@ -111,6 +116,9 @@ export class PaintKit {
           grainKind: o.grainKind,
           doubleSide: o.doubleSide,
           cloudTint: o.cloudTint,
+          haze: o.haze,
+          peakClear: o.peakClear,
+          moonlit: o.moonlit,
           vertexColors: true,
         },
         geos: [],

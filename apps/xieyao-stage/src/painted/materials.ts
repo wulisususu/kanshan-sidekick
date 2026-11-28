@@ -19,7 +19,7 @@ import { NOISE_GLSL } from './glsl';
 export const CLS = { sky: 0, fill: 0.33, detail: 0.5, wash: 0.66, bare: 1 } as const;
 export type PaintClass = (typeof CLS)[keyof typeof CLS];
 
-export const MAX_LAMPS = 8;
+export const MAX_LAMPS = 16;
 
 /** 全场共享的"世界"uniform：天气切换与局部暖灯只改这里。 */
 export const WORLD = {
@@ -139,6 +139,12 @@ export interface PaintOptions {
   doubleSide?: boolean;
   /** 0..1：固有色换成当前天气的云色（云团、炊烟用）。1 = 完全随天气 */
   cloudTint?: number;
+  /** 远景大气透视：雾距离乘数（远山用 0.5 左右，让 150 米外的山不被雾完全吃掉），默认 1 */
+  haze?: number;
+  /** 0..1：越高处雾越薄（山顶从云雾里透出来），默认 0 */
+  peakClear?: number;
+  /** 0..1：夜里亮色（雪）被月光提亮：月照雪峰。只在有星星的天气生效 */
+  moonlit?: number;
 }
 
 export interface PaintMesh extends THREE.Mesh {
@@ -163,6 +169,10 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uOpacity: { value: o.opacity ?? 1 },
       uGrainKind: { value: o.grainKind ?? 0 },
       uCloudTint: { value: o.cloudTint ?? 0 },
+      uHaze: { value: o.haze ?? 1 },
+      uPeakClear: { value: o.peakClear ?? 0 },
+      uMoonlit: { value: o.moonlit ?? 0 },
+      uStars: WORLD.uStars,
     },
     vertexShader: VERTEX_BODY,
     fragmentShader: /* glsl */ `
@@ -176,6 +186,10 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uniform float uOpacity;
       uniform float uGrainKind;
       uniform float uCloudTint;
+      uniform float uHaze;
+      uniform float uPeakClear;
+      uniform float uMoonlit;
+      uniform float uStars;
       varying vec3 vW;
       varying vec3 vN;
       varying float vDepth;
@@ -242,11 +256,16 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
         // 偶发闪电微弱补光（克制，不把全屏洗白）
         col += baseCol * uFlash * 0.22;
 
+        // 月照雪峰：夜里亮色的固有色（雪）泛冷银光
+        float bright = smoothstep(0.72, 0.92, dot(baseCol, vec3(0.299, 0.587, 0.114)));
+        col += mix(uLightCol, vec3(0.92, 0.94, 1.0), 0.4) * bright * uStars * uMoonlit * 0.42;
+
         // 天气饱和度（在雾和自发光之前：暖窗不被压灰）
         col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, uSat);
 
         // 大气透视
-        float f = smoothstep(uFogNear, uFogFar, vDepth);
+        float f = smoothstep(uFogNear, uFogFar, vDepth * uHaze);
+        f *= 1.0 - uPeakClear * smoothstep(-15.0, 35.0, vW.y);
         col = mix(col, uFogCol, f * 0.9);
         col = mix(col, uEmissiveCol, clamp(uEmissive * (0.58 + 0.42 * min(uGlowK, 1.15)), 0.0, 1.0));
         gl_FragColor = vec4(col, uOpacity);
@@ -320,6 +339,77 @@ export function skyMaterial(): THREE.ShaderMaterial {
         // 偶发闪电让远空微亮
         col += vec3(0.75, 0.80, 0.95) * uFlash * 0.24 * smoothstep(0.32, 0.82, h);
         gl_FragColor = vec4(col, 1.0);
+      }
+    `,
+  });
+}
+
+/**
+ * 水彩水面：溪流、泉池、瀑布共用。
+ * - 颜色 = 天色倒影（随天气）+ 青绿底色；岸边颜料堆积变深（水彩的"水边线"）；
+ * - 顺流的浅色笔触随时间流动（uFlow：每秒流过的距离）；瀑布更快、更白；
+ * - 近处暖灯在水面上留一抹暖色倒影。
+ * 几何需要 uv：u = 横向 0..1，v = 顺流方向的累计长度（米）。
+ */
+export function waterMaterial(o: { flow?: number; fall?: boolean; length?: number; opacity?: number } = {}): THREE.ShaderMaterial {
+  const transparent = (o.opacity ?? 1) < 1 || Boolean(o.fall);
+  return new THREE.ShaderMaterial({
+    transparent,
+    depthWrite: !transparent,
+    side: THREE.DoubleSide,
+    uniforms: { ...WORLD, uFlow: { value: o.flow ?? 0.6 }, uFall: { value: o.fall ? 1 : 0 }, uLen: { value: o.length ?? 1 }, uOpacity: { value: o.opacity ?? 1 } },
+    vertexShader: /* glsl */ `
+      varying vec2 vUv;
+      varying vec3 vW;
+      varying float vDepth;
+      void main() {
+        vUv = uv;
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vW = w.xyz;
+        vec4 mv = viewMatrix * w;
+        vDepth = -mv.z;
+        gl_Position = projectionMatrix * mv;
+      }
+    `,
+    fragmentShader: /* glsl */ `
+      ${WORLD_UNIFORMS_GLSL}
+      ${NOISE_GLSL}
+      uniform float uFlow, uFall, uLen, uOpacity;
+      varying vec2 vUv;
+      varying vec3 vW;
+      varying float vDepth;
+      void main() {
+        float across = abs(vUv.x * 2.0 - 1.0);
+        vec3 sky = mix(uSkyBottom, uSkyTop, 0.45);
+        vec3 deep = mix(vec3(0.16, 0.42, 0.5), uShadowCol, 0.3);
+        vec3 col = mix(deep, sky, mix(0.3, 0.55, uFall)) * mix(0.8, 1.05, uLightK);
+        // 顺流笔触：细长的浅色水纹
+        float v = vUv.y - uTime * uFlow;
+        float streak = vnoise(vec2(vUv.x * mix(7.0, 11.0, uFall), v * mix(0.9, 0.35, uFall)));
+        streak = smoothstep(0.62, 0.9, streak);
+        col = mix(col, mix(sky, vec3(0.96, 0.95, 0.9), 0.5 + 0.4 * uFall), streak * mix(0.45, 0.75, uFall));
+        // 瀑布整体更白、更透（水花与水雾）
+        col = mix(col, vec3(0.93, 0.94, 0.94) * mix(vec3(1.0), uLightCol, 0.4), uFall * 0.45);
+        // 岸边颜料堆积
+        col *= 1.0 - 0.3 * smoothstep(0.55, 0.98, across) * (1.0 - uFall);
+        // 暖灯倒影
+        float warm = 0.0;
+        for (int i = 0; i < ${MAX_LAMPS}; i++) {
+          vec4 lp = uLamps[i];
+          if (lp.w > 0.01) {
+            float dd = length(vec3(lp.x, lp.y + uIslandY, lp.z) - vW);
+            warm += pow(clamp(1.0 - dd / (lp.w * 1.1), 0.0, 1.0), 2.0);
+          }
+        }
+        col += uLampCol * min(warm, 1.0) * 0.35 * uGlowK;
+        col += vec3(0.6) * uFlash * 0.2;
+        col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, uSat);
+        float f = smoothstep(uFogNear, uFogFar, vDepth);
+        col = mix(col, uFogCol, f * 0.9);
+        // 瀑布：两侧与底部羽化，落进云海里
+        float a = uOpacity;
+        a *= mix(1.0, (1.0 - smoothstep(0.55, 1.0, across)) * (1.0 - smoothstep(uLen * 0.7, uLen, vUv.y)) * (0.75 + 0.25 * streak), uFall);
+        gl_FragColor = vec4(col, a);
       }
     `,
   });
