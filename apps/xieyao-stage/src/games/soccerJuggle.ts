@@ -75,9 +75,9 @@ const REACH_IDEAL = contactCenter(THETA_IDEAL).x;
 const THETA_SERVE = solveTheta(R);
 const REACH_SERVE = contactCenter(THETA_SERVE).x;
 
-function soccerBallGeometry(): THREE.BufferGeometry {
+export function soccerBallGeometry(r = R): THREE.BufferGeometry {
   // 截角二十面体的配色：12 块深色五边形（二十面体顶点方向），其余奶油色；顶点色插值出水彩的软边
-  const g = new THREE.IcosahedronGeometry(R, 3);
+  const g = new THREE.IcosahedronGeometry(r, 3);
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const ip = ico.getAttribute('position') as THREE.BufferAttribute;
   const dirs: THREE.Vector3[] = [];
@@ -131,7 +131,7 @@ function ringMaterial() {
 
 interface Ball { p: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; q: THREE.Quaternion; ground: boolean }
 
-export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3; bounds(): THREE.Vector2; present(on: boolean): void; framing(): { pts: THREE.Vector3[]; wide: boolean } } {
+export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3; bounds(): THREE.Vector2; present(on: boolean): void; framing(): { pts: THREE.Vector3[]; wide: boolean }; showBall(on: boolean): void; restart(): void } {
   const group = new THREE.Group();
   const puppet = new KanshanPuppet(S);
   void puppet.load();
@@ -196,7 +196,8 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
   // 看山（立牌根部，地面）
   // runK：跑动权重（0 站 → 1 跑，平滑起跑 / 急停）；turn：立牌朝向的连续值（转身像纸片翻个面）
   const ks = { p: C.clone().setY(gy), v: new THREE.Vector3(), facing: 1 as 1 | -1, phase: 0, hop: 0, vy: 0, air: false, stepAcc: 0, runK: 0, turn: 1 };
-  let presented = false;           // 看山在不在运动岛上（漫游时就站在中圈等你）
+  let presented = false;
+  let ballDecor = true;           // 看山在不在运动岛上（漫游时就站在中圈等你）
   let pushCd = 0;                  // 带球：两次拨球之间的间隔
   let target = ks.p.clone();
   let plan: { t: number; p: THREE.Vector3; header: boolean } | null = null; // 预判：多久后、球在哪儿到达可击高度
@@ -820,6 +821,8 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       presented = on;
       puppet.mesh.visible = on;
       ksShadow.visible = on;
+      ballSquash.visible = on || ballDecor;
+      ballShadow.visible = on || ballDecor;
       if (on) {
         ball.p.copy(rest); ball.v.set(0, 0, 0); ball.w.set(0, 0, 0); ball.ground = true;
         const { x, n } = axes();
@@ -831,11 +834,22 @@ export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & 
       }
       sync(0);
     },
+    /** 场上的那颗球当静物摆着（主岛远远看过来也有）；切去点球大战时收起，免得场上两颗球 */
+    showBall(on: boolean) {
+      ballDecor = on;
+      ballSquash.visible = on || presented;
+      ballShadow.visible = on || presented;
+    },
+    restart: () => again(),
     start() {
       active = true;
       presented = true;
       puppet.mesh.visible = true;
       ksShadow.visible = true;
+      ballSquash.visible = true;
+      ballShadow.visible = true;
+      sv.hud.setLabel('连击');
+      sv.hud.pips(null);
       combo = 0;
       headerNext = false;
       cheerT = 0;

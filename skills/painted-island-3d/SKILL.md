@@ -92,6 +92,8 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 小游戏 | `GameFactory(venue, { camera, hud, fx, sfx, exit, result })` → `SportGame`（`present(on)` 上岛就站在场上、`start()` 先把球带回开球点、`stop()` 退出球局不瞬移）；颠球见 `createSoccerJuggle`；观赛机位由 `main.ts` 的 `playShot()` 按画幅把整片球场 + 球的活动边界装进画面 | `games/types.ts`、`games/soccerJuggle.ts` |
 | 看山纸偶 | `new KanshanPuppet(size)`：`pose`（puppet / frame、腿角、形变、前倾、蹦跳、朝向）→ `apply()`；`footContact()` / `headContact()` 给出世界坐标 | `scene/kanshanPuppet.ts` |
 | 粒子 / 音效 / 计分 | `Particles.burst({ kind: 'star' \| 'grass' \| 'water' })`（fxScene）、`Sfx.kick()`（WebAudio 合成）、`Hud.pop()` / `result()` | `games/fx.ts`、`games/audio.ts`、`games/hud.ts` |
+| 音景 | `soundscape.setWeather / setSport / setPref('ambient'\|'music')`、`update(weather.strike(), t)`；总线在 `audio/hub.ts`（sfx / ambient / music 三路 + 各自受开关控制的混响送出口，`setHidden()` 淡出挂起） | `audio/soundscape.ts`、`audio/hub.ts`、`ui/sound.ts` |
+| 运动公园玩法 | `ParkGame`（`present / start / stop / view() / pointer?() / restart?()`）；`PuppetRig` 共用纸偶身体（跑 / 跳 / 出脚 / 欢呼 / 懊恼）；`AimLine` 手绘虚线弧；足球场 `Venue.netHit()` 撞网鼓起，篮球场 `CourtVenue`（篮筐 / 篮板 / 投篮点 / `netKick()`） | `games/types.ts`、`games/rig.ts`、`games/aim.ts`、`games/penalty.ts`、`games/hoopShot.ts` |
 | 宿主嵌入 | `setHost({ mountPaper, mountRoom, juggleBest, assetBase })`（必须在加载 `main.ts` 之前）：桌面端把真实页面挂进 `.paper__body` / `.room__body`，小岛只负责镜头和收放 | `host.ts`、`apps/desktop/src/renderer/src/stage/` |
 | 脚本调试 | `__stage.open(id)` 触发地标（`sports` 进漫游）、`__stage.facility('soccer')` 漫游时点设施、`__stage.home()`、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.manual = true` + `game.step(1/60, n)` 按固定 60fps 手动推进并返回逐帧姿态（软件渲染机上验步态）；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
 
@@ -155,6 +157,10 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 跑动朝向按横向速度判断时要有死区：纵深方向跑时 x 分量很小，正负来回跳，纸偶会左右狂翻。
 - 飞行途中重算落点时，站位朝向要和"这一球已经选好的朝向"比，不能和看山此刻的朝向比：跑起来朝向跟着速度变，最优站位会在球两侧来回翻，看山左右横跳、玩家点了也踢不到。触球判定也两个朝向都试一下（顿帧里转身）。
 - 头球这类"要卡准时机"的彩蛋必须有预按缓冲和明确提示：只认起跳顶点那一瞬的点击，玩家几乎接不到。
+- 雷声别靠"采样到闪光那一帧"来触发：闪光只亮 0.2 秒，低帧率（软件渲染一帧一两秒）时整道都会被跳过。按 `Weather.strike()` 的时刻表排雷声。
+- 混响要按音轨分送出口：和声垫 / 风铃直接接进同一个混响，会绕过开关，关掉以后还剩 -40 dB 的尾巴。
+- 世界暖灯（`MAX_LAMPS = 20`）已经用满：再加灯塔要么复用现有灯位，要么先确认 `__stage.lamps()` 还有空位；超出的灯 `registerWorldLamp` 会返回 -1（只剩光晕，不照地面）。
+- E2E（Electron + 软件渲染）里小游戏默认每帧最多走 0.1 秒、慢十倍：用 `__stage.setDtMax(1)`（等同 `?dtmax=1`）。
 - 动态推拉机位：拉远要比推近快（球飞出去先保住视野），推近要有下限（不比整场距离的六成更近），否则镜头一直在抽。
 
 ## 与原技能的差异

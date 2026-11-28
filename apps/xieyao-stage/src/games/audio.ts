@@ -4,30 +4,17 @@
  * - 踢球：短促的"嘭"（低频正弦急降 + 一点皮革噪声的"啪"），力度越大越脆；
  * - 完美：再叠一声清亮的木琴音；擦边救球：音高略低、带一点"擦"；
  * - 落地弹跳：闷闷的"咚"，随速度变小；挥空："嗖"。
- * 浏览器要求用户手势后才能出声：第一次 tap 时 unlock()。
+ * 浏览器要求用户手势后才能出声：第一次 tap 时 unlock()。所有声音都走 audio/hub.ts 的共用总线。
  */
+import { unlock as unlockHub, getHub } from '../audio/hub';
+
 export class Sfx {
-  private ctx: AudioContext | null = null;
-  private master: GainNode | null = null;
-  private noise: AudioBuffer | null = null;
   muted = false;
 
-  unlock() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') void this.ctx.resume(); return; }
-    const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-    if (!AC) return;
-    this.ctx = new AC();
-    this.master = this.ctx.createGain();
-    this.master.gain.value = 0.55;
-    this.master.connect(this.ctx.destination);
-    const len = Math.floor(this.ctx.sampleRate * 0.3);
-    this.noise = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
-    const d = this.noise.getChannelData(0);
-    let s = 7;
-    for (let i = 0; i < len; i++) { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; d[i] = (s / 4294967296) * 2 - 1; }
-  }
+  /** 共用全岛的音频总线（hub.ts）：窗口隐藏时和环境音、轻音乐一起淡出 */
+  unlock() { unlockHub(); }
 
-  private ok() { return !this.muted && this.ctx && this.master && this.noise ? { ctx: this.ctx, out: this.master, noise: this.noise } : null; }
+  private ok() { const h = getHub(); return !this.muted && h ? { ctx: h.ctx, out: h.sfx as AudioNode, noise: h.noise } : null; }
 
   private thump(freq0: number, freq1: number, dur: number, gain: number, when = 0) {
     const a = this.ok(); if (!a) return;
@@ -63,6 +50,11 @@ export class Sfx {
     src.start(t);
     src.stop(t + dur + 0.02);
   }
+
+  /** 公开给其他玩法用的基础音色 */
+  tone(freq0: number, freq1: number, dur: number, gain: number, when = 0) { this.thump(freq0, freq1, dur, gain, when); }
+  noiseHit(freq: number, q: number, dur: number, gain: number, when = 0, sweepTo?: number) { this.hiss(freq, q, dur, gain, when, sweepTo); }
+  bell(freq: number, dur: number, gain: number, when = 0) { this.chime(freq, dur, gain, when); }
 
   private chime(freq: number, dur: number, gain: number, when = 0) {
     const a = this.ok(); if (!a) return;

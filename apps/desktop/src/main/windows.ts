@@ -607,6 +607,8 @@ export class WindowManager {
     };
     win.on('resize', queueSave);
     win.on('move', queueSave);
+    // 最小化 / 隐藏 / 恢复：告诉小岛，环境音和轻音乐跟着淡出 / 淡回（不在后台偷放声音）
+    for (const ev of ['minimize', 'restore', 'hide', 'show'] as const) win.on(ev as 'show', () => this.pushStageState());
     // WebGL 渲染进程意外退出（显卡驱动重置、内存紧张）：自动重新加载一次，不留一扇空窗；一分钟内连续崩溃就不再重试
     let lastCrash = 0;
     win.webContents.on('render-process-gone', (_e, d) => {
@@ -627,7 +629,13 @@ export class WindowManager {
   }
 
   stageState(): StageState {
-    return { expanded: this.stageExpanded };
+    const w = this.stage;
+    return { expanded: this.stageExpanded, visible: !!w && !w.isDestroyed() && w.isVisible() && !w.isMinimized() };
+  }
+
+  private pushStageState(): void {
+    const w = this.stage;
+    if (w && !w.isDestroyed()) w.webContents.send(IPC.stageStateChanged, this.stageState());
   }
 
   /** 展开大窗（当前屏工作区约 86%，居中）/ 缩回展开前的小窗。 */
@@ -645,7 +653,7 @@ export class WindowManager {
       this.stageExpanded = true;
       win.setBounds(expandedStageBounds(wa) as Rectangle, true);
     }
-    win.webContents.send(IPC.stageStateChanged, this.stageState());
+    this.pushStageState();
     return this.stageState();
   }
 

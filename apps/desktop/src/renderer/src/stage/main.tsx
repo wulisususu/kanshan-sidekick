@@ -5,7 +5,7 @@
  * 加载小岛之前先 setHost()：
  *   - 第一档宣纸浮层 → 挂真实页面：随手问 QuickAsk / 今日看山报 DailyBrief / 高赞猜猜猜 HighVote；
  *   - 第二档推门剧场 → 分岔剧场挂 Decision，同路人小屋挂「说说心事（QuickAsk）/ 看山记得（Memory）」；
- *   - 颠球最高分 → prefs.juggleBest（和桌宠老颠球共用一份，取较大值）；
+ *   - 颠球最高分 → prefs.juggleBest（和桌宠老颠球共用一份，取较大值）；点球大战 / 红土篮球 → prefs.penaltyBest / hoopBest；
  *   - 看山序列帧 → kanshan://stage/（主进程从本机素材目录提供，素材不进仓库）。
  * 所有数据都走 preload 暴露的 DesktopBridge，Mock 与 Live 后端一样跑。
  */
@@ -50,6 +50,15 @@ setHost({
   assetBase: 'kanshan://stage/',
   mountPaper: (kind, el, close) => mount(el, PAPER_ROUTE[kind], close),
   mountRoom: (id, el, back) => (id === 'fencha' ? mount(el, 'decision', back) : mount(el, 'quick-ask', back, TONGLU_TABS)),
+  bests: {
+    load: async (g) => { const p = await bridge.prefs.get(); return g === 'penalty' ? p.penaltyBest : p.hoopBest; },
+    save: (g, best) => {
+      void bridge.prefs.get().then((p) => {
+        const cur = g === 'penalty' ? p.penaltyBest : p.hoopBest;
+        if (best > cur) void bridge.prefs.set(g === 'penalty' ? { penaltyBest: best } : { hoopBest: best });
+      });
+    },
+  },
   juggleBest: {
     load: async () => (await bridge.prefs.get()).juggleBest,
     save: (best) => {

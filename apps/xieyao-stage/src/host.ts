@@ -7,6 +7,7 @@
  */
 export type PaperKind = 'ask' | 'brief' | 'vote';
 export type RoomId = 'fencha' | 'tonglu';
+export type BestGame = 'penalty' | 'hoop';
 
 export interface StageHost {
   /** 第一档：把真实页面挂进宣纸浮层的内容区；close 让小岛收起浮层（镜头回去）。返回卸载函数。 */
@@ -15,6 +16,8 @@ export interface StageHost {
   mountRoom?(id: RoomId, el: HTMLElement, back: () => void): () => void;
   /** 颠球最高分：桌面端存在 prefs.juggleBest（和桌宠老颠球共用一份）。 */
   juggleBest?: { load(): Promise<number>; save(best: number): void };
+  /** M6：点球大战（5 球进几个）与篮球投篮（一局得分）的最佳成绩；桌面端存在 prefs.penaltyBest / prefs.hoopBest。 */
+  bests?: { load(game: BestGame): Promise<number>; save(game: BestGame, best: number): void };
   /** 看山序列帧的地址前缀（默认 'kanshan/'；桌面端走 kanshan://stage/ 协议）。 */
   assetBase?: string;
 }
@@ -23,4 +26,24 @@ export const host: StageHost = {};
 
 export function setHost(h: StageHost): void {
   Object.assign(host, h);
+}
+
+/** 读写某个玩法的最佳成绩：本机 localStorage 一份，宿主（桌面端 prefs）一份，取较大值 */
+export function bestStore(game: BestGame) {
+  const key = `xieyao.${game}Best`;
+  let v = 0;
+  try { v = Number(localStorage.getItem(key)) || 0; } catch { /* 隐私模式 */ }
+  return {
+    get: () => v,
+    load: (cb: (best: number) => void) => {
+      void host.bests?.load(game).then((h) => { if (Number.isFinite(h) && h > v) { v = h; cb(v); } }).catch(() => undefined);
+    },
+    save: (best: number) => {
+      if (best <= v) return false;
+      v = best;
+      try { localStorage.setItem(key, String(v)); } catch { /* 隐私模式 */ }
+      host.bests?.save(game, v);
+      return true;
+    },
+  };
 }

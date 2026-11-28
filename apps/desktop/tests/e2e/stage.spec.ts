@@ -17,6 +17,14 @@ type StageDebug = {
   back(): void;
   facility(id: string): void;
   holdTween(k: number | null): void;
+  setDtMax(s: number): void;
+  pitch(id: 'juggle' | 'penalty'): void;
+  gid(): string;
+  sound(): { prefs: { ambient: boolean; music: boolean }; mood: string; ctx: string; master: number; ambient: number; music: number };
+  games: {
+    penalty: Record<string, unknown> & { state(): { state: string; shot: number; results: (string | null)[] }; shoot(z: number, y: number, pw?: number): boolean };
+    hoop: Record<string, unknown> & { state(): { state: string; hearts: number; score: number }; shoot(pw?: number, yaw?: number): boolean; perfectPower(): number };
+  };
   game: Record<string, unknown> & { state(): { state: string; combo: number; best: number }; step(dt: number, n: number): unknown[] };
 };
 
@@ -217,6 +225,70 @@ test('进场镜头补间还没停稳时点「← 回到主岛」/「退出球局
   await stage.waitForFunction(() => window.__stage.mode() === 'play', null, { timeout: 30_000 });
   await stage.locator('.islet-back').click();
   await stage.evaluate(() => window.__stage.holdTween(null));
+  await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
+});
+
+test('M6 音景：环境音 / 轻音乐两个独立开关，记住偏好；窗口隐藏时淡出静音、显示后淡回', async () => {
+  const stage = await readyStage();
+  // 第一次用户手势后才出声
+  await stage.keyboard.press('Shift');
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().ctx)).toBe('running');
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().master)).toBeGreaterThan(0.3);
+  const btns = stage.locator('.sound__btn');
+  await expect(btns).toHaveCount(2);
+  await stage.locator('.sound__btn[data-k="music"]').click();
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().music)).toBeLessThan(0.02);
+  expect((await stage.evaluate(() => window.__stage.sound())).prefs).toEqual({ ambient: true, music: false });
+  await stage.locator('.sound__btn[data-k="music"]').click();
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().music)).toBeGreaterThan(0.2);
+  // 隐藏窗口（最小化同理）：主音量淡到 0、音频挂起；再显示时淡回
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stage.html'))!.hide());
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().master), { timeout: 10_000 }).toBeLessThan(0.02);
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().ctx), { timeout: 10_000 }).toBe('suspended');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().find((w) => w.webContents.getURL().includes('stage.html'))!.show());
+  await expect.poll(() => stage.evaluate(() => window.__stage.sound().master), { timeout: 10_000 }).toBeGreaterThan(0.3);
+});
+
+test('M6 运动公园：点球大战 5 球一局、红土篮球 3 颗心，最佳成绩写进 prefs', async () => {
+  // 软件渲染下真实时间踢 5 脚点球、再投几轮篮，要比默认的 90 秒长
+  test.setTimeout(300_000);
+  const stage = await readyStage();
+  await stage.evaluate(() => window.__stage.setDtMax(1)); // 软件渲染一帧要一两秒：让球按真实时间飞
+  await stage.evaluate(() => window.__stage.open('sports'));
+  await stage.waitForFunction(() => window.__stage.mode() === 'islet' && !document.querySelector<HTMLElement>('.islet-back')!.hidden, null, { timeout: 30_000 });
+  // 足球场 → 点球大战（守门员固定扑错，五脚都往角上踢）
+  await stage.evaluate(() => { window.__stage.pitch('penalty'); window.__stage.facility('soccer'); window.__stage.games.penalty.keeperRead = false; });
+  await expect(stage.locator('.hud__modes [aria-selected="true"]')).toHaveText('点球大战', { timeout: 30_000 });
+  for (const [z, y] of [[-1.05, 0.9], [1.05, 0.35], [-1.0, 0.3], [1.0, 0.9], [-1.05, 0.6]]) {
+    await stage.waitForFunction(() => window.__stage.games.penalty.state().state === 'aim', null, { timeout: 60_000 });
+    await stage.evaluate(([zz, yy]) => window.__stage.games.penalty.shoot(zz, yy, 0.5), [z, y]);
+    await stage.waitForFunction(() => ['after', 'result'].includes(window.__stage.games.penalty.state().state), null, { timeout: 60_000 });
+  }
+  await stage.waitForFunction(() => window.__stage.games.penalty.state().state === 'result', null, { timeout: 60_000 });
+  const goals = (await stage.evaluate(() => window.__stage.games.penalty.state().results)).filter((r) => r === 'goal').length;
+  expect(goals).toBeGreaterThanOrEqual(3);
+  await expect.poll(() => stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.penaltyBest))).toBe(goals);
+  await stage.screenshot({ path: join(SHOTS, 'stage-penalty-result.png') });
+  // 结算卡上「切去颠球」
+  await stage.locator('.hud__card [data-act="switch"]').click();
+  await stage.waitForFunction(() => window.__stage.gid() === 'juggle', null, { timeout: 30_000 });
+  // 退出球局 → 红土篮球：先投进一个，再三次投丢用完心
+  await stage.locator('.hud__back').click();
+  await stage.waitForFunction(() => window.__stage.mode() === 'islet', null, { timeout: 30_000 });
+  await stage.waitForFunction(() => !(window.__stage as unknown as { busy(): boolean }).busy() || window.__stage.mode() === 'islet', null, { timeout: 30_000 });
+  await stage.evaluate(() => window.__stage.facility('court'));
+  for (let i = 0; i < 4; i++) {
+    await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
+    const pw = await stage.evaluate(() => window.__stage.games.hoop.perfectPower());
+    await stage.evaluate((p) => window.__stage.games.hoop.shoot(p, 0), i === 0 ? pw : 0.05);
+    await stage.waitForFunction(() => ['after', 'result'].includes(window.__stage.games.hoop.state().state), null, { timeout: 60_000 });
+  }
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'result', null, { timeout: 60_000 });
+  const score = (await stage.evaluate(() => window.__stage.games.hoop.state())).score;
+  expect(score).toBeGreaterThanOrEqual(1);
+  await expect.poll(() => stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.hoopBest))).toBe(score);
+  await stage.screenshot({ path: join(SHOTS, 'stage-hoop-result.png') });
+  await stage.locator('.islet-back').click();
   await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
 });
 

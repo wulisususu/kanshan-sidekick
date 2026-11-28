@@ -65,6 +65,17 @@ export class Weather {
   }
 
   /**
+   * 当前 9 秒时段里那道闪电（若有）：at = 闪的时刻（秒，和 update 的 t 同一时基），k = 当前天气的闪电强度。
+   * 声音按这个时刻表排雷声：帧率很低时就算整道闪光被跳过，雷声也不会漏。
+   */
+  strike(): { slot: number; at: number; k: number } | null {
+    const slot = Math.floor(this.now / 9);
+    if (hash(slot + 91) >= 0.42) return null;
+    const k = this.sample(this.now).lightning;
+    return k > 0.05 ? { slot, at: slot * 9 + 1.4 + hash(slot) * 5.2, k } : null;
+  }
+
+  /**
    * 每帧调用：t 为秒。
    * 闪电克制为每 9 秒一个时段、约 40% 时段偶发一道远空双闪，全屏补光上限柔和（<= 0.35）。
    */

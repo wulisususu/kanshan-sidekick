@@ -16,6 +16,9 @@ import { Sfx } from './games/audio';
 import { Particles } from './games/fx';
 import { Hud } from './games/hud';
 import { createSoccerJuggle } from './games/soccerJuggle';
+import { createPenalty } from './games/penalty';
+import { createHoop } from './games/hoopShot';
+import type { ParkGame } from './games/types';
 import { GlowLayer, makeLightningEffect, makeRainSystem, makeStars } from './painted/effects';
 import { skyMaterial, WORLD } from './painted/materials';
 import { WEATHER, type WeatherId } from './painted/palette';
@@ -24,6 +27,9 @@ import { Weather } from './painted/weather';
 import { buildIsland, rimR, topY, type Landmark } from './scene/island';
 import type { Facility } from './scene/sports';
 import { host } from './host';
+import { soundscape } from './audio/soundscape';
+import { getHub } from './audio/hub';
+import { mountSoundToggles } from './ui/sound';
 import { Kanshan } from './scene/kanshan';
 import { PaperOverlay, type PaperKind } from './ui/paper';
 
@@ -34,7 +40,7 @@ const quality = params.get('q') === 'low' ? 'low' : 'high';
 const initialWeather = (params.get('w') as WeatherId) in WEATHER ? (params.get('w') as WeatherId) : 'drizzle';
 let frozen: number | null = params.has('freeze') ? Number(params.get('freeze')) : null;
 // 无 GPU 的截图机（软件渲染一帧要一两秒）用 ?dtmax=1 让小游戏按真实时间推进；真机保持 0.1 秒的保护上限
-const DT_MAX = Math.min(2, Math.max(0.05, Number(params.get('dtmax')) || 0.1));
+let DT_MAX = Math.min(2, Math.max(0.05, Number(params.get('dtmax')) || 0.1));
 
 const canvas = document.getElementById('stage') as HTMLCanvasElement;
 let renderer: THREE.WebGLRenderer;
@@ -84,14 +90,68 @@ const fx = new Particles();
 fxScene.add(fx.mesh);
 const sfx = new Sfx();
 const hud = new Hud();
-const game = createSoccerJuggle(island.sports.venue, {
-  camera, hud, fx, sfx,
-  exit: () => leavePlay(),
-  result: (r) => { lastResult = r; },
-});
-island.root.add(game.group);
+const services = { camera, hud, fx, sfx, exit: () => leavePlay(), result: (r: unknown) => { lastResult = r; } };
+const juggle = createSoccerJuggle(island.sports.venue, services);
+const penalty = createPenalty(island.sports.venue, services, fxScene);
+const hoop = createHoop(island.sports.court, services, fxScene);
 let lastResult: unknown = null;
+
+/**
+ * 颠球的观赛机位（M4.1 的动态推拉）：整场 = 两端球门网兜 + 球最远能滚到的地方；
+ * 颠球时只装下看山、球、下一个落点外加一圈余量（稍微推近）。
+ */
+function juggleView() {
+  const v = island.sports.venue;
+  const C = v.center, X = v.axisX, Z = v.axisZ;
+  const b = juggle.bounds();
+  const P = (x: number, y: number, z: number) => C.clone().addScaledVector(X, x).addScaledVector(Z, z).setY(v.groundY + y);
+  const hx = camera.aspect < 1 ? 3.0 : b.x + 0.3; // 竖屏太窄：只要求装下中段，其余靠推拉跟着走
+  const wide: THREE.Vector3[] = [];
+  for (const sx of [-1, 1]) {
+    for (const sz of [-1, 1]) wide.push(P(sx * hx, 0, sz * (b.y + 0.15)));
+    wide.push(P(sx * (hx - 0.3), 2.15, -b.y), P(sx * hx, 2.15, 0));
+  }
+  const fr = juggle.framing();
+  const c = fr.pts[0].clone().lerp(fr.pts[2], 0.35).setY(v.groundY);
+  const focus = [...fr.pts];
+  for (const sx of [-1, 1]) for (const sz of [-1, 1]) focus.push(c.clone().addScaledVector(X, sx * 3.0).addScaledVector(Z, sz * 1.6));
+  focus.push(c.clone().setY(v.groundY + 2.6));
+  return { dir: v.shot.pos.clone().sub(v.shot.target).normalize(), wide, focus, zoom: (fr.wide && camera.aspect >= 1 ? 'wide' : 'near') as 'wide' | 'near' };
+}
+const juggleGame: ParkGame = Object.assign(juggle, { view: juggleView });
+
+type GameId = 'juggle' | 'penalty' | 'hoop';
+const games: Record<GameId, ParkGame> = { juggle: juggleGame, penalty, hoop };
+for (const g of Object.values(games)) island.root.add(g.group);
+/** 当前（或最近一次）玩的项目；足球场上颠球 / 点球大战之间切换 */
+let gid: GameId = 'juggle';
+let pitchMode: 'juggle' | 'penalty' = 'juggle';
+const game = () => games[gid];
+const PITCH_MODES = [{ id: 'juggle', label: '看山颠球' }, { id: 'penalty', label: '点球大战' }];
+const shown = new Set<GameId>();
+/** 只让一个项目的看山站在场上（另外两只收起），避免园子里同时出现两只看山 */
+function presentOnly(id: GameId | null) {
+  for (const k of Object.keys(games) as GameId[]) {
+    if (k === id) { if (!shown.has(k)) { games[k].present(true); shown.add(k); } }
+    else if (shown.has(k)) { games[k].present(false); shown.delete(k); }
+  }
+  juggle.showBall(id !== 'penalty');
+}
 hud.onExit = () => leavePlay();
+hud.onAgain = () => { game().restart?.(); syncModes(); };
+hud.onAction = (act) => { if (act === 'switch') switchPitch(gid === 'penalty' ? 'juggle' : 'penalty'); };
+hud.onMode = (id) => switchPitch(id as 'juggle' | 'penalty');
+function syncModes() { hud.modes(gid === 'hoop' ? null : PITCH_MODES, gid); }
+/** 足球场上切换玩法：停掉当前的，另一只看山上场，镜头平滑转到新机位 */
+function switchPitch(id: 'juggle' | 'penalty') {
+  if (mode !== 'play' || gid === 'hoop' || id === gid) return;
+  game().stop();
+  pitchMode = id;
+  gid = id;
+  presentOnly(gid);
+  game().start();
+  syncModes();
+}
 
 const pipeline = new PaintedPipeline(renderer, scene, camera, glows.scene, fxScene, { quality });
 if (params.get('boil') === '0') pipeline.composite.uniforms.uWobble.value = 0;
@@ -120,11 +180,14 @@ function kanshanMood(id: WeatherId) {
 }
 function setWeather(id: WeatherId, dur?: number) {
   weather.set(id, dur);
+  soundscape.setWeather(id);
   buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.w === id)));
   kanshan.play(kanshanMood(id));
   document.body.dataset.tone = id === 'storm' || id === 'night' ? 'dark' : 'light';
 }
 document.body.dataset.tone = initialWeather === 'storm' || initialWeather === 'night' ? 'dark' : 'light';
+soundscape.setWeather(initialWeather);
+mountSoundToggles(soundscape);
 buttons.forEach((b) => b.addEventListener('click', () => setWeather(b.dataset.w as WeatherId)));
 buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.w === initialWeather)));
 
@@ -171,12 +234,28 @@ function landmarkAt(): Landmark | null {
 const DRAG_PX = 6;
 let downAt: { x: number; y: number } | null = null;
 let dragged = false;
+/** 小游戏的拖动瞄准：屏幕点 → 射线（岛坐标） */
+function gameRay(e: PointerEvent) {
+  const ndc = new THREE.Vector2((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(ndc, camera);
+  return ray.ray.clone().applyMatrix4(new THREE.Matrix4().makeTranslation(-island.root.position.x, -island.root.position.y, -island.root.position.z));
+}
+let aiming = false;
 canvas.addEventListener('pointerdown', (e) => {
   downAt = { x: e.clientX, y: e.clientY };
   dragged = false;
-  if (mode === 'play' && !tween) { e.preventDefault(); game.tap(e.timeStamp); }
+  if (mode === 'play' && !tween) {
+    e.preventDefault();
+    const g = game();
+    if (g.pointer) { aiming = true; canvas.setPointerCapture?.(e.pointerId); g.pointer('down', gameRay(e), { x: e.clientX, y: e.clientY }); }
+    else g.tap(e.timeStamp);
+  }
 });
-addEventListener('pointerup', () => { downAt = null; });
+canvas.addEventListener('pointermove', (e) => { if (aiming && mode === 'play') game().pointer?.('move', gameRay(e), { x: e.clientX, y: e.clientY }); });
+addEventListener('pointerup', (e) => {
+  downAt = null;
+  if (aiming) { aiming = false; if (mode === 'play') game().pointer?.('up', gameRay(e), { x: e.clientX, y: e.clientY }); }
+});
 
 canvas.addEventListener('pointermove', (e) => {
   pointer.set((e.clientX / innerWidth) * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
@@ -434,7 +513,6 @@ function leaveSit() {
 sitBack.addEventListener('click', leaveSit);
 
 // ---------- 第三档：跳岛自由漫游 → 点设施开玩 ----------
-const venue = island.sports.venue;
 const orbit = island.sports.orbit;
 const facilities = island.sports.facilities;
 let isletView = { pos: new THREE.Vector3(), target: new THREE.Vector3() };
@@ -501,7 +579,7 @@ function enterIslet() {
     step(k) {
       fly(ease(k));
       // 镜头离开小镇后，看山"已经先一步到了球场"，站在中圈等你
-      if (!swapped && k > 0.5) { swapped = true; kanshan.mesh.visible = false; game.present(true); }
+      if (!swapped && k > 0.5) { swapped = true; kanshan.mesh.visible = false; presentOnly(gid); }
     },
     done() {
       controls.target.copy(orbit.target).add(off);
@@ -519,7 +597,8 @@ function leaveIslet() {
   // 可以打断上岛 / 进球场 / 退出球局的补间：从当前机位直接飞回主岛
   if ((mode !== 'islet' && mode !== 'play') || leaving('home')) return;
   const fromPlay = mode === 'play';
-  if (fromPlay) game.stop();
+  if (fromPlay) game().stop();
+  soundscape.setSport(false);
   tip.hidden = true;
   hoveredFac = null;
   controls.enabled = false;
@@ -531,7 +610,7 @@ function leaveIslet() {
     t0: performance.now(), dur: 2500,
     step(k) {
       fly(ease(k));
-      if (!swapped && k > 0.45) { swapped = true; game.present(false); kanshan.mesh.visible = true; }
+      if (!swapped && k > 0.45) { swapped = true; presentOnly(null); juggle.showBall(true); kanshan.mesh.visible = true; }
     },
     done() {
       mode = 'home';
@@ -553,17 +632,17 @@ isletBack.addEventListener('click', leaveIslet);
  */
 const XM = 0.93, YT = 0.8, YB = -0.78;
 const fitCam = camera.clone();
-function fitShot(pts: THREE.Vector3[], start: THREE.Vector3) {
-  const dir = venue.shot.pos.clone().sub(venue.shot.target).normalize();
+interface Shot { target: THREE.Vector3; d: number; dir: THREE.Vector3 }
+function fitShot(pts: THREE.Vector3[], start: THREE.Vector3, dir: THREE.Vector3): Shot {
   const tgt = start.clone();
   const cam = fitCam;
   cam.fov = camera.fov; cam.aspect = camera.aspect; cam.updateProjectionMatrix();
+  const v = new THREE.Vector3();
   const fits = (d: number) => {
     cam.position.copy(tgt).addScaledVector(dir, d);
     cam.lookAt(tgt);
     cam.updateMatrixWorld();
     let x0 = 9, x1 = -9, y0 = 9, y1 = -9;
-    const v = new THREE.Vector3();
     for (const q of pts) {
       v.copy(q).project(cam);
       x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
@@ -572,7 +651,7 @@ function fitShot(pts: THREE.Vector3[], start: THREE.Vector3) {
   };
   let d = 20;
   for (let it = 0; it < 4; it++) {
-    let lo = 4, hi = 90;
+    let lo = 3, hi = 90;
     for (let i = 0; i < 22; i++) { const m = (lo + hi) / 2; if (fits(m).ok) hi = m; else lo = m; }
     d = hi;
     const f = fits(d);
@@ -581,54 +660,40 @@ function fitShot(pts: THREE.Vector3[], start: THREE.Vector3) {
     const up = new THREE.Vector3().setFromMatrixColumn(cam.matrixWorld, 1);
     tgt.addScaledVector(right, f.cx * halfH * cam.aspect).addScaledVector(up, f.cy * halfH);
   }
-  return { target: tgt, d, dir };
+  return { target: tgt, d, dir: dir.clone() };
 }
+const centroid = (pts: THREE.Vector3[]) => pts.reduce((a, p) => a.add(p), new THREE.Vector3()).divideScalar(Math.max(1, pts.length));
 
-let wide = { target: new THREE.Vector3(), d: 20 };
-function wideShot() {
-  const C = venue.center, X = venue.axisX, Z = venue.axisZ;
-  const b = game.bounds();
-  const P = (x: number, y: number, z: number) => C.clone().addScaledVector(X, x).addScaledVector(Z, z).setY(venue.groundY + y);
-  const hx = camera.aspect < 1 ? 3.0 : b.x + 0.3; // 竖屏太窄：只要求装下中段，其余靠动态机位跟着走
-  const pts: THREE.Vector3[] = [];
-  for (const sx of [-1, 1]) {
-    for (const sz of [-1, 1]) pts.push(P(sx * hx, 0, sz * (b.y + 0.15)));
-    pts.push(P(sx * (hx - 0.3), 2.15, -b.y), P(sx * hx, 2.15, 0));
-  }
-  const f = fitShot(pts, venue.shot.target);
-  wide = { target: f.target, d: f.d };
-  return wide;
-}
-
-/** 当前该用的机位（岛坐标）：颠球时推近，捡球 / 漏接拉到整片球场 */
-const cam = { target: new THREE.Vector3(), d: 20, init: false };
-function wantShot() {
-  const fr = game.framing();
-  if (fr.wide && camera.aspect >= 1) return wide;
-  // 推近时至少留出看山左右各 3 米、前后各 1.6 米，再高一点给球飞
-  const c = fr.pts[0].clone().lerp(fr.pts[2], 0.35).setY(venue.groundY);
-  const pts = [...fr.pts];
-  for (const sx of [-1, 1]) for (const sz of [-1, 1]) pts.push(c.clone().addScaledVector(venue.axisX, sx * 3.0).addScaledVector(venue.axisZ, sz * 1.6));
-  pts.push(c.clone().setY(venue.groundY + 2.6));
-  const f = fitShot(pts, cam.init ? cam.target : wide.target);
+/** 当前机位（岛坐标，平滑跟随）与整场机位 */
+const cam: Shot & { init: boolean } = { target: new THREE.Vector3(), d: 20, dir: new THREE.Vector3(0, 0.5, 1).normalize(), init: false };
+let wide: Shot = { target: new THREE.Vector3(), d: 20, dir: cam.dir.clone() };
+/** 此刻该用的机位：玩法说"整场"就整场；说"推近"就只装下要紧的东西（不比整场远、不近于整场的六成） */
+function wantShot(): Shot {
+  const v = game().view();
+  wide = fitShot(v.wide, cam.init ? cam.target : centroid(v.wide), v.dir);
+  if (v.zoom === 'wide') return wide;
+  const f = fitShot(v.focus, cam.init ? cam.target : wide.target, v.dir);
   if (f.d >= wide.d) return wide;
-  // 只"稍微"推近：最近也保留整场距离的六成，场地和球门始终看得出来
-  return { target: f.target, d: Math.max(f.d, wide.d * 0.6) };
+  return { target: f.target, d: Math.max(f.d, wide.d * 0.6), dir: v.dir };
 }
-function shotPose(s: { target: THREE.Vector3; d: number }) {
-  const dir = venue.shot.pos.clone().sub(venue.shot.target).normalize();
+function wideShot() { return wantShot(); }
+function shotPose(s: Shot) {
   const off = island.root.position;
-  return { pos: s.target.clone().addScaledVector(dir, s.d).add(off), target: s.target.clone().add(off) };
+  return { pos: s.target.clone().addScaledVector(s.dir, s.d).add(off), target: s.target.clone().add(off) };
 }
 function playShot() {
-  wideShot();
-  cam.target.copy(wide.target); cam.d = wide.d; cam.init = true;
+  cam.init = false;
+  const v = game().view();
+  wide = fitShot(v.wide, centroid(v.wide), v.dir);
+  cam.target.copy(wide.target); cam.d = wide.d; cam.dir.copy(wide.dir); cam.init = true;
   return shotPose(wide);
 }
 
-/** ② 漫游时点了足球场：从当前视角平滑切到观赛机位，看山把球带回中圈 */
-function enterPlay() {
+/** ② 漫游时点了球场：从当前视角平滑切到这块场地的观赛机位开玩（足球场：颠球 / 点球大战；红土场：投篮） */
+function enterPlay(where: Facility['id'] = 'soccer') {
   if (mode !== 'islet' || tween) return;
+  gid = where === 'court' ? 'hoop' : pitchMode;
+  presentOnly(gid);
   mode = 'play';
   tip.hidden = true;
   hoveredFac = null;
@@ -637,13 +702,14 @@ function enterPlay() {
   document.body.classList.add('playing');
   sfx.unlock();
   let started = false;
-  glide(playShot(), 1500, undefined, (k) => { if (!started && k > 0.35) { started = true; game.start(); } });
+  glide(playShot(), 1500, undefined, (k) => { if (!started && k > 0.35) { started = true; game().start(); syncModes(); soundscape.setSport(true); } });
 }
 /** 退出球局：回到副岛漫游（刚才的视角），看山和球留在原地 */
 function leavePlay() {
   // 进场补间还没停稳（游戏可能已就绪）时点「退出球局」：打断它，从当前机位飞回漫游视角
   if (mode !== 'play' || leaving('play')) return;
-  game.stop();
+  game().stop();
+  soundscape.setSport(false);
   glide(isletView, 1300, () => {
     mode = 'islet';
     controls.target.copy(isletView.target);
@@ -654,13 +720,17 @@ function leavePlay() {
   tween!.id = 'play';
 }
 
-/** 比赛中镜头：机位方向不变，距离和中心跟着"该看的东西"慢慢推拉（拉远比推近快，球飞出去不丢） */
+/**
+ * 比赛中镜头：方向、距离、中心都跟着"该看的东西"慢慢走（拉远比推近快，球飞出去不丢；
+ * 篮球换投篮点、足球场切玩法时镜头平滑转过去，不跳切）。
+ */
 function playCamera(dt: number) {
   const want = wantShot();
   const out = want.d > cam.d;
   const k = 1 - Math.exp(-dt * (out ? 2.6 : 1.1));
   cam.d += (want.d - cam.d) * k;
   cam.target.lerp(want.target, 1 - Math.exp(-dt * (out ? 2.6 : 1.6)));
+  cam.dir.lerp(want.dir, 1 - Math.exp(-dt * 1.8)).normalize();
   const s = shotPose(cam);
   camera.position.copy(s.pos);
   controls.target.copy(s.target);
@@ -675,7 +745,7 @@ function activate(l: Landmark) {
   else enterIslet();
 }
 function activateFacility(f: Facility) {
-  if (f.id === 'soccer') enterPlay();
+  if (f.ready) enterPlay(f.id);
   // 预留空地：只出提示（"敬请期待"），不进任何状态
 }
 canvas.addEventListener('click', () => {
@@ -707,7 +777,7 @@ window.addEventListener('keydown', (e) => {
   }
   if ((e.code === 'Space' || e.key === ' ') && mode === 'play' && !tween && !typing) {
     e.preventDefault();
-    if (!e.repeat) game.tap(e.timeStamp);
+    if (!e.repeat) game().tap(e.timeStamp);
   }
 });
 
@@ -734,6 +804,8 @@ let fpsAcc = 0, fpsN = 0;
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   },
   holdTween: (k: number | null) => { tweenHold = k; },
+  /** 脚本用：软件渲染机上让小游戏按真实时间走（同 ?dtmax=1；真机 60fps 不受影响） */
+  setDtMax: (s: number) => { DT_MAX = Math.min(2, Math.max(0.05, s)); },
   view: (dist: number, polar: number, az: number, tx?: number, ty?: number, tz?: number) => {
     if (tx !== undefined) controls.target.set(tx, ty ?? 1, tz ?? 0);
     camera.position.setFromSphericalCoords(dist, polar, az).add(controls.target);
@@ -754,6 +826,8 @@ let fpsAcc = 0, fpsN = 0;
     return { meshes, tris: Math.round(tris) };
   },
   busy: () => Boolean(tween || mode !== 'home'),
+  /** 脚本用：已登记的世界灯（上限 MAX_LAMPS）与当前亮着的盏数 */
+  lamps: () => ({ used: WORLD.uLamps.value.filter((v) => v.x !== 0 || v.y !== 0 || v.z !== 0).length, lit: WORLD.uLamps.value.filter((v) => v.w > 0.01).length }),
   mode: () => mode,
   /** 脚本用：地标在屏幕上的像素位置 */
   landmarks: () => landmarks.map((l) => {
@@ -777,8 +851,28 @@ let fpsAcc = 0, fpsN = 0;
   /** 脚本用：观赛机位当前距离 / 整场距离；camStep 在手动步进时顺带推进镜头 */
   camDist: () => ({ d: +cam.d.toFixed(2), wide: +wide.d.toFixed(2) }),
   camStep: (dt: number) => playCamera(dt),
-  game: game.debug,
-  tap: () => game.tap(performance.now()),
+  game: juggle.debug,
+  /** 脚本用：点球大战 / 篮球的调试接口、当前项目、足球场切玩法 */
+  games: { penalty: penalty.debug, hoop: hoop.debug },
+  gid: () => gid,
+  pitch: (id: 'juggle' | 'penalty') => { if (mode === 'play') switchPitch(id); else pitchMode = id; },
+  /** 脚本用：主输出电平（dBFS，RMS，取 0.1 秒） */
+  audioLevel: () => {
+    const h = getHub();
+    if (!h) return -200;
+    const an = (h as unknown as { _an?: AnalyserNode })._an ?? ((h as unknown as { _an?: AnalyserNode })._an = (() => { const a = h.ctx.createAnalyser(); a.fftSize = 4096; h.master.connect(a); return a; })());
+    const buf = new Float32Array(an.fftSize);
+    an.getFloatTimeDomainData(buf);
+    let sum = 0, peak = 0;
+    for (const v of buf) { sum += v * v; peak = Math.max(peak, Math.abs(v)); }
+    return { rms: +(10 * Math.log10(sum / buf.length + 1e-12)).toFixed(1), peak: +peak.toFixed(3) };
+  },
+  /** 脚本用：音景状态（开关、调式、总线增益、最近事件） */
+  sound: () => {
+    const h = getHub();
+    return { prefs: soundscape.prefs, mood: soundscape.moodName, ctx: h?.ctx.state ?? 'none', master: h ? +h.master.gain.value.toFixed(3) : 0, ambient: h ? +h.ambient.gain.value.toFixed(3) : 0, music: h ? +h.music.gain.value.toFixed(3) : 0, log: soundscape.log.slice(-12) };
+  },
+  tap: () => game().tap(performance.now()),
   result: () => lastResult,
   frames: 0,
 };
@@ -809,9 +903,10 @@ function frame(now: number) {
 
   island.update(t);
   island.sports.update(t, dts);
-  game.update(frozen !== null && !game.active ? 0 : dtGame, now);
+  for (const g of Object.values(games)) g.update(frozen !== null && !g.active ? 0 : dtGame, now);
   rainSystem.update(t);
   lightningFx.update(weather.lightning, weather.lightningSlot);
+  soundscape.update(weather.strike(), t);
   glows.scene.position.copy(island.root.position);
   kanshan.update(t, camera);
   for (const l of landmarks) {

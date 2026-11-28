@@ -107,7 +107,7 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 
 const PREF_KEYS = new Set([
   'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'outfit', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
-  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder',
+  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'penaltyBest', 'hoopBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder',
 ]);
 
 export function prefsPatch(v: unknown): PrefsPatch | null {
@@ -124,6 +124,8 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   if (p.briefOrder !== undefined && !['interest', 'original'].includes(p.briefOrder)) return null;
   if (p.useRealService !== undefined && typeof p.useRealService !== 'boolean') return null;
   if (p.juggleBest !== undefined && (!Number.isInteger(p.juggleBest) || p.juggleBest < 0 || p.juggleBest > 1_000_000)) return null;
+  if (p.penaltyBest !== undefined && (!Number.isInteger(p.penaltyBest) || p.penaltyBest < 0 || p.penaltyBest > 5)) return null;
+  if (p.hoopBest !== undefined && (!Number.isInteger(p.hoopBest) || p.hoopBest < 0 || p.hoopBest > 1_000_000)) return null;
   if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
   if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
   if (p.highVoteLeans !== undefined) {

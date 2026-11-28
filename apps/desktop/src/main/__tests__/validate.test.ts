@@ -19,6 +19,11 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ juggleBest: -1 })).toBeNull();
     expect(prefsPatch({ juggleBest: 3.5 })).toBeNull();
     expect(prefsPatch({ juggleBest: '99' })).toBeNull();
+    // 运动公园：点球大战 5 球一局（0–5），篮球得分非负整数
+    expect(prefsPatch({ penaltyBest: 4 })).toEqual({ penaltyBest: 4 });
+    expect(prefsPatch({ penaltyBest: 6 })).toBeNull();
+    expect(prefsPatch({ hoopBest: 17 })).toEqual({ hoopBest: 17 });
+    expect(prefsPatch({ hoopBest: -2 })).toBeNull();
     expect(prefsPatch({ animation: 'disco' })).toBeNull();
     expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
     expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });

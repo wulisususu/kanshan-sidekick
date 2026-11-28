@@ -199,3 +199,44 @@ body[data-tone='dark'] .hud__back { color: var(--cream); background: rgba(31, 37
 .room--live .room__tag { margin: 2px 0 0; font-size: 12px; }
 .room--live .room__body { flex: 1; min-height: 0; margin: 8px 0; overflow: hidden; display: flex; flex-direction: column; font-size: inherit; line-height: normal; }
 .room--live .room__back { align-self: center; }
+
+/* ---------- 声音：右下角两枚手绘小开关 ---------- */
+.sound { position: fixed; right: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 6; }
+.sound__btn {
+  font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
+  padding: 4px 10px; background: rgba(255, 245, 226, 0.72); border: 1.3px solid rgba(43, 34, 51, 0.55);
+  border-radius: 12px 9px 13px 8px / 8px 13px 9px 12px; transition: transform 0.15s, opacity 0.2s, background 0.2s;
+}
+.sound__btn i { font-style: normal; font-size: 13px; }
+.sound__btn:hover { transform: translateY(-1px) rotate(-0.6deg); }
+.sound__btn[aria-pressed='false'] { opacity: 0.5; text-decoration: line-through; text-decoration-thickness: 1px; background: rgba(255, 245, 226, 0.35); }
+body[data-tone='dark'] .sound__btn { color: var(--cream); background: rgba(31, 37, 80, 0.45); border-color: rgba(255, 245, 226, 0.6); }
+body.playing .sound { bottom: 14px; }
+@media (max-width: 640px) {
+  .sound { bottom: auto; top: 54px; right: 14px; }
+  .sound__btn span { display: none; }
+}
+
+/* ---------- M6：计分条的小格子 / 小爱心、足球场模式标签、多行结算卡 ---------- */
+.hud__pips { display: inline-flex; gap: 4px; align-items: center; }
+.hud__pips:empty { display: none; }
+.pip { width: 11px; height: 11px; border-radius: 50%; border: 1.4px solid rgba(43, 34, 51, 0.6); display: inline-block; }
+.pip--hit { background: #6f9f5a; border-color: #4e7a40; }
+.pip--miss { background: transparent; border-color: #c0643f; position: relative; }
+.pip--miss::after { content: '✕'; position: absolute; inset: -4px 0 0; font-size: 10px; line-height: 16px; text-align: center; color: #c0643f; font-style: normal; }
+.pip--now { border-color: #d99a3a; box-shadow: 0 0 0 2px rgba(217, 154, 58, 0.3); }
+.heart { font-style: normal; color: #d0573f; font-size: 16px; line-height: 1; transition: opacity 0.3s, transform 0.3s; }
+.heart--gone { opacity: 0.22; transform: scale(0.85); color: #8a7a74; }
+.hud__modes {
+  position: absolute; top: 64px; left: 50%; transform: translateX(-50%); display: flex; gap: 6px; pointer-events: auto;
+}
+.hud__modes button {
+  font-family: var(--serif); font-size: 13px; color: var(--ink); cursor: pointer; padding: 4px 12px;
+  background: rgba(255, 245, 226, 0.7); border: 1.3px solid rgba(43, 34, 51, 0.5); border-radius: 12px 9px 13px 8px / 8px 13px 9px 12px;
+}
+.hud__modes button[aria-selected='true'] { background: var(--ink); color: var(--cream); border-color: var(--ink); }
+body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: var(--cream); background: rgba(31, 37, 80, 0.45); border-color: rgba(255, 245, 226, 0.6); }
+.hud__lines:empty { display: none; }
+@media (max-width: 640px) { .hud__modes { top: 100px; } }
+.hud__actions { flex-wrap: wrap; }
+.hud__actions button { white-space: nowrap; }

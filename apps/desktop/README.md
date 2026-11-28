@@ -44,7 +44,7 @@ src/
               动画状态机、命中图、面板几何、文本长度、游戏规则、Mock 数据
 ```
 
-- **「谢邀·入戏」水彩小岛（V3.0 M5）**：桌宠菜单最上面的入口打开 `stage.html`——独立的**不透明**无边框窗口（WebGL 后期管线绝不放进透明桌宠窗），默认约 760×520（按工作区缩放、挨着桌宠）、最小 460×340，原生拖边缩放，记住位置与大小（`prefs.stageBounds`，只由主进程写），右上角「展开大窗 / 缩回小窗」、最小化、关闭，窗口拖小后界面自动紧凑。小岛本体直接复用 `apps/xieyao-stage/src`（Vite 别名 `@xieyao`，`three` 只打一份桌面端自己的依赖）；`src/renderer/src/stage/` 在加载小岛前 `setHost()`，把第一档宣纸浮层挂成真实的 `QuickAsk` / `DailyBrief` / `HighVote`，第二档剧场挂 `Decision` 和同路人小屋（说说心事 `QuickAsk` / 看山记得 `Memory`），全部走同一个 `DesktopBridge`（Mock 与 Live 一样跑）；颠球最高分写 `prefs.juggleBest`（和桌宠老颠球共用，取较大值）。几何规则见 `src/shared/geometry/stage.ts`，E2E 见 `tests/e2e/stage.spec.ts`。
+- **「谢邀·入戏」水彩小岛（V3.0 M5）**：桌宠菜单最上面的入口打开 `stage.html`——独立的**不透明**无边框窗口（WebGL 后期管线绝不放进透明桌宠窗），默认约 760×520（按工作区缩放、挨着桌宠）、最小 460×340，原生拖边缩放，记住位置与大小（`prefs.stageBounds`，只由主进程写），右上角「展开大窗 / 缩回小窗」、最小化、关闭，窗口拖小后界面自动紧凑。小岛本体直接复用 `apps/xieyao-stage/src`（Vite 别名 `@xieyao`，`three` 只打一份桌面端自己的依赖）；`src/renderer/src/stage/` 在加载小岛前 `setHost()`，把第一档宣纸浮层挂成真实的 `QuickAsk` / `DailyBrief` / `HighVote`，第二档剧场挂 `Decision` 和同路人小屋（说说心事 `QuickAsk` / 看山记得 `Memory`），全部走同一个 `DesktopBridge`（Mock 与 Live 一样跑）；颠球最高分写 `prefs.juggleBest`（和桌宠老颠球共用，取较大值），M6 的点球大战 / 红土篮球写 `prefs.penaltyBest / hoopBest`；小岛窗口最小化 / 隐藏时主进程推送可见状态，环境音和轻音乐淡出静音、恢复后淡回。几何规则见 `src/shared/geometry/stage.ts`，E2E 见 `tests/e2e/stage.spec.ts`。
 - **安全边界**：所有窗口 `contextIsolation: true`、`nodeIntegration: false`、`sandbox: true`；渲染进程没有 Node、不直接联网；会话 token 只在主进程；构建产物注入严格 CSP；只允许打开知乎 https 链接。
 - **任务在主进程**：`TaskRuntime` 按 `task_id` 持有 SSE 订阅，面板关闭、窗口隐藏、组件卸载都不会取消任务；只有用户点“取消分析 / 停止生成”才调用 API-12。断线只改 Stream State，按 `Last-Event-ID` 重连，游标过期改为快照轮询。
 - **三组任务状态**：Task / Stream / Result（`src/shared/task/model.ts`），动画状态机只读不写（`src/shared/pet/animation.ts`，优先级沿用 V1.2 第 10 章）。

@@ -392,8 +392,8 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     front: new THREE.Vector3(1, 0, 0), box: new THREE.Box3().setFromObject(rainPick),
   });
   rooms.push({
-    id: 'sports', tier: 'play', name: '看山运动公园', tagline: '飞过吊桥上岛逛逛：球场、灯塔、红土空地', pick: sports.pick, glows: sports.glows,
-    front: new THREE.Vector3(0, 0, 1), box: new THREE.Box3().setFromCenterAndSize(sports.venue.center.clone().add(new THREE.Vector3(0, 1, -1)), new THREE.Vector3(18, 3, 12)),
+    id: 'sports', tier: 'play', name: '看山运动公园', tagline: '飞过吊桥上岛逛逛：足球场、红土篮球场、看台与松林', pick: sports.pick, glows: sports.glows,
+    front: new THREE.Vector3(0, 0, 1), box: new THREE.Box3().setFromCenterAndSize(sports.venue.center.clone().add(new THREE.Vector3(1, 1, -6.4)), new THREE.Vector3(22, 3, 27)),
   });
 
   // ---- 林海：按区域成片，避开屋、路、溪、岛沿 ----
