@@ -471,6 +471,12 @@ export class GlowLayer {
     return sp;
   }
 
+  /** 改一盏光晕的基础亮度（会开关的灯：夜场灯塔） */
+  setBase(sp: THREE.Sprite, base: number) {
+    const it = this.items.find((i) => i.sprite === sp);
+    if (it) it.base = base;
+  }
+
   /** boost：悬停的房间亮一点 */
   update(boost: (sp: THREE.Sprite) => number = () => 1) {
     const k = WORLD.uGlowK.value, t = WORLD.uTime.value;

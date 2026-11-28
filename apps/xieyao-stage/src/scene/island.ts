@@ -20,6 +20,7 @@ import { buildMountains } from './mountains';
 import { cloudPuffGeometry, roundRock } from './shapes';
 import { buildCat, buildWalkers } from './life';
 import { addPad, BOTTOM, CLIFF_DEPTH, cliffGeometry, pads, R, rimR, river, riverDist, slopeAt, terraceGeometry, topY, waterY } from './terrain';
+import { buildSportsIslet, type SportsIslet } from './sports';
 import { buildTown } from './town';
 import { buildWater } from './water';
 
@@ -36,23 +37,41 @@ function lcg(seed: number) {
 /** 云海海面高度：主岛岩尖、瀑布、远山山脚都没入这里 */
 export const CLOUD_Y = -16;
 
-export interface Room {
-  id: 'tonglu' | 'fencha' | 'matou';
+/**
+ * 可点的功能地标（M4 三档交互）：
+ *   overlay 第一档：不转场，轻滑镜 + 半透明宣纸浮层（随手问 / 今日看山报 / 高赞猜猜猜）
+ *   room    第二档：推门 + 毛边转场进剧场（分岔剧场 / 同路人小屋）
+ *   sit     静谧陪坐：滑镜去听雨亭，不弹任何窗
+ *   play    第三档：飞渡吊桥直入 3D 球场
+ */
+export type Tier = 'overlay' | 'room' | 'sit' | 'play';
+export type LandmarkId = 'tonglu' | 'fencha' | 'matou' | 'book' | 'rain' | 'sports' | 'kanshan';
+export interface Landmark {
+  id: LandmarkId;
+  tier: Tier;
   name: string;
   tagline: string;
-  group: THREE.Group;
+  /** 射线检测对象（含不渲染的点选代理） */
+  pick: THREE.Object3D[];
+  /** 悬停时"站起来"一点的那组（建筑） */
+  group?: THREE.Group;
   glows: THREE.Sprite[];
-  focus: THREE.Vector3;
   /** 门口朝向（水平单位向量，岛坐标） */
   front: THREE.Vector3;
-  /** 建筑包围盒（岛坐标）：进屋镜头按体量推进，不穿屋顶 */
+  /** 包围盒（岛坐标）：镜头按体量推进，不穿屋顶 */
   box: THREE.Box3;
 }
+/** 兼容旧名 */
+export type Room = Landmark;
 
 export interface Island {
   root: THREE.Group;
-  rooms: Room[];
+  /** 岛上自带的 6 处地标（广场刘看山由 main 补上：它是立牌，归 main 管） */
+  landmarks: Landmark[];
   kanshanSpot: THREE.Vector3;
+  sports: SportsIslet;
+  /** 听雨亭座位 */
+  rainSeat: THREE.Vector3;
   /** 屋檐避雨区（xyz 檐口中心，w 半径）：雨系统据此在檐下不下雨 */
   shelters: THREE.Vector4[];
   update(t: number): void;
@@ -174,15 +193,12 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     g.children.forEach((c) => { if ((c as THREE.Mesh).isMesh && c.userData.normalMat) box.expandByObject(c); });
     return { front: new THREE.Vector3(Math.sin(g.rotation.y), 0, Math.cos(g.rotation.y)), box };
   };
-  const rooms: Room[] = [
-    { id: 'tonglu', name: '同路人小屋', tagline: '想被理解：听听经历过的人怎么说', group: r1.group, glows: r1.glows, focus: r1.group.position.clone(), ...meta(r1.group) },
-    { id: 'fencha', name: '分岔剧场', tagline: '想想清楚：每条路背后是一派真实回答', group: r2.group, glows: r2.glows, focus: r2.group.position.clone(), ...meta(r2.group) },
-    { id: 'matou', name: '热榜码头', tagline: '想透口气：看看岛外发生了什么', group: r3.group, glows: r3.glows, focus: r3.group.position.clone(), ...meta(r3.group) },
+  const rooms: Landmark[] = [
+    { id: 'tonglu', tier: 'room', name: '同路人小屋', tagline: '谢邀·入戏：说说心事，看山记得', group: r1.group, pick: [r1.group], glows: r1.glows, ...meta(r1.group) },
+    { id: 'fencha', tier: 'room', name: '分岔剧场', tagline: '帮我拿主意：每条路背后是一派真实回答', group: r2.group, pick: [r2.group], glows: r2.glows, ...meta(r2.group) },
+    { id: 'matou', tier: 'overlay', name: '热榜码头', tagline: '今日看山报：不离岛，摊开一张纸看看岛外', group: r3.group, pick: [r3.group], glows: r3.glows, ...meta(r3.group) },
   ];
-  for (const r of rooms) {
-    r.group.userData.roomId = r.id;
-    root.add(r.group);
-  }
+  for (const r of rooms) root.add(r.group!);
   const shelters = rooms.map((r) => {
     const c = r.box.getCenter(new THREE.Vector3()), sz = r.box.getSize(new THREE.Vector3());
     return new THREE.Vector4(c.x, r.box.min.y + sz.y * 0.45, c.z, Math.max(sz.x, sz.z) * 0.55);
@@ -269,7 +285,10 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
 
   // ---- 陪衬屋群：依山傍水，自动避开主屋、路、溪、门前视线走廊 ----
   const viewLanes = rooms.map((r) => [door(r, 1.5), door(r, 9)] as [THREE.Vector2, THREE.Vector2]);
-  const keepClear = [westHead, pierStart];
+  // 去运动副岛的吊桥桥头（东北高台岛沿）
+  const SPORTS_A = -0.36;
+  const sportsHead = (() => { const rr = rimR(SPORTS_A) - 0.75; return new THREE.Vector2(Math.cos(SPORTS_A) * rr, Math.sin(SPORTS_A) * rr); })();
+  const keepClear = [westHead, pierStart, sportsHead];
   const nearestOnPaths = (x: number, z: number) => {
     const p = new THREE.Vector2(x, z);
     let best = p.clone(), bd = 1e9;
@@ -305,6 +324,17 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   }, arch.far);
   root.add(town.group);
   for (const [a, b] of town.links) if (a.distanceTo(b) > 0.4) stonePath([a, b], 0.7);
+  if (town.book) {
+    const g = town.book.group;
+    const box = new THREE.Box3();
+    g.children.forEach((c) => box.expandByObject(c));
+    rooms.push({ id: 'book', tier: 'overlay', name: '旧书店 · 高赞猜猜猜', tagline: '猜猜哪一条回答收获了高赞', group: g, pick: [g], glows: town.book.glows, front: town.book.front, box });
+  }
+  // 运动副岛桥头 → 接进镇上的路
+  {
+    const to = nearestOnPaths(sportsHead.x, sportsHead.y);
+    if (to.distanceTo(sportsHead) < 7) stonePath([sportsHead.clone().add(sportsHead.clone().normalize().multiplyScalar(-0.6)), to], 0.75);
+  }
 
   // ---- 街灯（只有光晕，不占墙面回弹名额）+ 广场上空的灯串 ----
   const softLamp = (p: THREE.Vector2, yaw: number) => addStreetLamp(env, glows, p.x, topY(p.x, p.y), p.y, yaw, false);
@@ -316,6 +346,7 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   softLamp(mid(arch.far, door(rooms[1]), 0.5, -0.9), 0.2);
   softLamp(mid(door(rooms[2], -0.2).add(new THREE.Vector2(1.6, 0.6)), pierStart, 0.6), -0.6);
   softLamp(mid(plank.far, westHead, 0.5), 2.2);
+  softLamp(sportsHead.clone().add(new THREE.Vector2(-0.9, -0.9)), -0.4);
   {
     const p1 = new THREE.Vector2(PLAZA.x - 2.3, PLAZA.y - 1.6), p2 = new THREE.Vector2(PLAZA.x + 2.4, PLAZA.y - 2.0);
     const y1 = topY(p1.x, p1.y), y2 = topY(p2.x, p2.y);
@@ -345,10 +376,25 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   // ---- 副岛与吊桥 ----
   const islets = buildIslets(glows, shadows);
   root.add(islets.group);
+  const sports = buildSportsIslet(glows, shadows);
+  root.add(sports.group);
   const bridgeKit = new PaintKit();
   ropeBridge(bridgeKit, new THREE.Vector3(westHead.x, topY(westHead.x, westHead.y), westHead.y), islets.ends.rain, 1.1);
   ropeBridge(bridgeKit, pierEnd, islets.ends.chime, 1.4);
+  ropeBridge(bridgeKit, new THREE.Vector3(sportsHead.x, topY(sportsHead.x, sportsHead.y), sportsHead.y), sports.bridgeEnd, 1.0);
   bridgeKit.finish(root);
+  // 听雨亭副岛：点选代理（不渲染）
+  const rainPick = new THREE.Mesh(new THREE.BoxGeometry(8.4, 4.5, 8.4), new THREE.MeshBasicMaterial({ visible: false }));
+  rainPick.position.set(islets.defs.rain.x, islets.defs.rain.y + 1.4, islets.defs.rain.z);
+  rainPick.updateMatrixWorld();
+  rooms.push({
+    id: 'rain', tier: 'sit', name: '听雨亭', tagline: '屋檐下：什么也不做，陪看山看一会儿雨', pick: [rainPick], glows: [],
+    front: new THREE.Vector3(1, 0, 0), box: new THREE.Box3().setFromObject(rainPick),
+  });
+  rooms.push({
+    id: 'sports', tier: 'play', name: '看山运动公园', tagline: '飞过吊桥，去草地上颠颠球', pick: sports.pick, glows: sports.glows,
+    front: new THREE.Vector3(0, 0, 1), box: new THREE.Box3().setFromCenterAndSize(sports.venue.center.clone().add(new THREE.Vector3(0, 1, -1)), new THREE.Vector3(18, 3, 12)),
+  });
 
   // ---- 林海：按区域成片，避开屋、路、溪、岛沿 ----
   const blocked = (x: number, z: number, riverGap = 1.5) => {
@@ -360,6 +406,7 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     // 门前视线走廊：进屋镜头从这里推进，不能有树挡在前面
     if (viewLanes.some(([a, b]) => segDist(p, a, b) < 2.4)) return true;
     if (town.lots.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 0.45)) return true;
+    if (Math.hypot(x - sportsHead.x, z - sportsHead.y) < 2.2) return true;
     return Math.hypot(x - river.source.x, z - river.source.y) < 2.0;
   };
   let treeId = 1;
@@ -479,8 +526,10 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
 
   return {
     root,
-    rooms,
+    landmarks: rooms,
     kanshanSpot,
+    sports,
+    rainSeat: islets.rainSeat,
     shelters,
     update(t: number) {
       const wind = WORLD.uWind.value;

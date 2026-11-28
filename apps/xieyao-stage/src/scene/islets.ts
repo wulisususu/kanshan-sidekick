@@ -102,6 +102,8 @@ export interface IsletsBuilt {
   /** 副岛桥头（世界 = 岛坐标），给主岛那头接桥 */
   ends: { rain: THREE.Vector3; chime: THREE.Vector3 };
   defs: Record<'rain' | 'pine' | 'chime' | 'flower', IsletDef>;
+  /** 听雨亭里的座位（亭子地面中心）：静谧陪坐时看山坐这儿 */
+  rainSeat: THREE.Vector3;
 }
 
 export function buildIslets(glows: GlowLayer, shadows: THREE.BufferGeometry[]): IsletsBuilt {
@@ -114,6 +116,7 @@ export function buildIslets(glows: GlowLayer, shadows: THREE.BufferGeometry[]): 
     flower: { x: -18, y: -5.5, z: 19, r: 2.5, seed: 41 },
   } satisfies Record<string, IsletDef>;
   const top = (d: IsletDef, dx: number, dz: number) => d.y + isletTopLocal(d.r, dx, dz) - 0.05;
+  const rainSeat = new THREE.Vector3();
   for (const d of Object.values(defs)) {
     kit.add(floatingIslet(d.r, d.seed, true), '#FFFFFF', [d.x, d.y, d.z], { cls: CLS.fill, keepColors: true, grainKind: 2 });
   }
@@ -123,6 +126,7 @@ export function buildIslets(glows: GlowLayer, shadows: THREE.BufferGeometry[]): 
     const d = defs.rain;
     const lamp = pavilion(kit, glows, d.x + 0.6, top(d, 0.6, -0.4), d.z - 0.4, { sides: 6, r: 1.05, roof: '#4F6F78' });
     registerWorldLamp(lamp, 3.4);
+    rainSeat.set(lamp.x, lamp.y - 1.35 + 0.22, lamp.z);
     addWillowTree(kit, shadows, d.x - 2.2, top(d, -2.2, 1.2), d.z + 1.2, 301, 1.05);
     addWillowTree(kit, shadows, d.x + 2.6, top(d, 2.6, 1.6), d.z + 1.6, 302, 0.85);
     kit.add(roundRock(0.4, 3.1, '#9E9386'), '#FFFFFF', [d.x - 1.0, top(d, -1, -2.2) + 0.1, d.z - 2.2], { cls: CLS.detail, keepColors: true });
@@ -192,6 +196,7 @@ export function buildIslets(glows: GlowLayer, shadows: THREE.BufferGeometry[]): 
   return {
     group,
     defs,
+    rainSeat,
     ends: { rain: edge(defs.rain, new THREE.Vector2(0, 0)), chime: edge(defs.chime, new THREE.Vector2(14, 5)) },
     update(t: number) {
       for (const r of drift) {

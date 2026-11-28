@@ -19,7 +19,7 @@ import { NOISE_GLSL } from './glsl';
 export const CLS = { sky: 0, fill: 0.33, detail: 0.5, wash: 0.66, bare: 1 } as const;
 export type PaintClass = (typeof CLS)[keyof typeof CLS];
 
-export const MAX_LAMPS = 16;
+export const MAX_LAMPS = 20;
 
 /** 全场共享的"世界"uniform：天气切换与局部暖灯只改这里。 */
 export const WORLD = {
@@ -60,9 +60,11 @@ export function resetWorldLamps() {
   lampCursor = 0;
   for (let i = 0; i < MAX_LAMPS; i++) WORLD.uLamps.value[i].set(0, 0, 0, 0);
 }
-export function registerWorldLamp(pos: THREE.Vector3, radius: number) {
-  if (lampCursor >= MAX_LAMPS) return;
-  WORLD.uLamps.value[lampCursor++].set(pos.x, pos.y, pos.z, radius);
+/** 返回槽位下标（满了返回 -1）：会开关的灯（夜场灯塔）靠它改半径 */
+export function registerWorldLamp(pos: THREE.Vector3, radius: number): number {
+  if (lampCursor >= MAX_LAMPS) return -1;
+  WORLD.uLamps.value[lampCursor].set(pos.x, pos.y, pos.z, radius);
+  return lampCursor++;
 }
 
 const WORLD_UNIFORMS_GLSL = /* glsl */ `

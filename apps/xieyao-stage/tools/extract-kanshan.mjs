@@ -30,8 +30,10 @@ console.log(`素材目录：${src}`);
 const out = resolve('public/kanshan');
 mkdirSync(out, { recursive: true });
 
-const want = { idle: '待机', greet: '打招呼', sleepy: '瞌睡' };
-const FPS = 10, CELL = 256, COLS = 10;
+// 名字 → [文件名前缀, 帧率]。晃悠（sway）给运动副岛的跑动用：步子细，按 20 fps 抽帧。
+// 注意：故意不转「运球」——那张 GIF 里画着一颗粘在肚子上的假球，颠球改用无球素材做纸偶驱动。
+const want = { idle: ['待机', 10], greet: ['打招呼', 10], sleepy: ['瞌睡', 10], sway: ['晃悠', 20] };
+const CELL = 256, COLS = 10;
 
 const has = (cmd, args = ['-version']) => {
   try { return spawnSync(cmd, args, { stdio: 'ignore' }).status === 0; } catch { return false; }
@@ -74,7 +76,7 @@ print(n)
 
 const files = readdirSync(src);
 const meta = {};
-for (const [name, key] of Object.entries(want)) {
+for (const [name, [key, FPS]] of Object.entries(want)) {
   const f = files.find((x) => x.startsWith(key) && x.toLowerCase().endsWith('.gif'));
   if (!f) { console.warn(`缺少 ${key}*.gif，跳过`); continue; }
   const inFile = join(src, f), outFile = join(out, `${name}.png`);

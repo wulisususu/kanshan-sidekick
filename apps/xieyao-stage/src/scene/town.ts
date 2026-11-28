@@ -12,7 +12,7 @@
 import * as THREE from 'three';
 import type { GlowLayer } from '../painted/effects';
 import { PaintKit, type KitPartOpts } from '../painted/kit';
-import { CLS } from '../painted/materials';
+import { CLS, registerWorldLamp } from '../painted/materials';
 import { PAL } from '../painted/palette';
 import { pavilion } from './islets';
 
@@ -202,15 +202,28 @@ function greenhouse(l: Lot) {
 }
 
 /** 旧书店：窄高两层 + 凸窗 + 条纹雨棚 + 门口书架小摊 */
-function bookshop(l: Lot, glows: GlowLayer, rnd: () => number) {
-  const top = house(l, { w: 1.8, d: 1.6, floors: 2, wall: '#E2D2BC', roof: '#5A6884', hip: false, litP: 0.6, chimney: false, awning: '#8A6A7E' }, rnd);
+/**
+ * 旧书店（M4 升级为「高赞猜猜猜」功能地标）：橱窗点亮、门口挂一盏书灯 + 无字吊牌，
+ * 暖光照亮门前石径——全岛只有 6 处地标这样亮，其余陪衬屋保持暗一档。
+ */
+function bookshop(l: Lot, glows: GlowLayer, rnd: () => number): THREE.Sprite[] {
+  house(l, { w: 1.8, d: 1.6, floors: 2, wall: '#E2D2BC', roof: '#5A6884', hip: false, litP: 0.9, chimney: false, awning: '#8A6A7E' }, rnd);
   l.box(0.9, 0.7, 0.3, '#5C4A5E', [-0.3, 0.75, 0.95], { cls: CLS.detail });
-  l.box(0.78, 0.58, 0.05, PAL.ochre, [-0.3, 0.75, 1.11], { cls: CLS.bare, emissive: 0.85, emissiveColor: LIT });
+  l.box(0.78, 0.58, 0.05, PAL.ochre, [-0.3, 0.75, 1.11], { cls: CLS.bare, emissive: 1, emissiveColor: '#FFDDA0' });
   // 门口小书架
   l.box(0.7, 0.5, 0.25, '#7A5B47', [0.55, 0.25, 1.1], { cls: CLS.detail });
   for (let k = 0; k < 5; k++) l.box(0.1, 0.18, 0.16, [PAL.clay, PAL.teal, PAL.ochre, '#7A5E8C', PAL.cream][k], [0.35 + k * 0.1, 0.42, 1.12], { cls: CLS.detail });
-  glows.add(l.world([-0.3, 0.75, 1.2]), 0.7, '#FFC870', 0.5);
-  return top;
+  // 书灯：铁臂 + 方灯笼；无字木吊牌（一本打开的书的形状，只有色块）
+  l.box(0.05, 0.05, 0.5, '#3D3548', [0.62, 1.55, 1.05], { cls: CLS.detail });
+  l.box(0.2, 0.26, 0.2, PAL.ochre, [0.62, 1.36, 1.28], { cls: CLS.bare, emissive: 1, emissiveColor: '#FFE4A0' });
+  l.box(0.5, 0.32, 0.04, '#8A6A7E', [-0.25, 1.62, 1.12], { cls: CLS.detail, r: [0, 0, 0.04] });
+  l.box(0.2, 0.24, 0.02, PAL.cream, [-0.36, 1.62, 1.15], { cls: CLS.detail, r: [0, 0.25, 0] });
+  l.box(0.2, 0.24, 0.02, PAL.cream, [-0.14, 1.62, 1.15], { cls: CLS.detail, r: [0, -0.25, 0] });
+  registerWorldLamp(l.world([0.2, 1.1, 1.5]), 4.2);
+  return [
+    glows.add(l.world([-0.3, 0.75, 1.2]), 0.85, '#FFC870', 0.75),
+    glows.add(l.world([0.62, 1.36, 1.3]), 0.7, '#FFD490', 0.8, 0.25),
+  ];
 }
 
 /** 小钟楼：方塔 + 钟楼开口 + 无字钟面（只有两根指针） + 尖顶 */
@@ -278,6 +291,8 @@ export interface TownSite {
 
 export interface TownBuilt {
   group: THREE.Group;
+  /** 点亮的旧书店（高赞猜猜猜地标）：单独一组，悬停 / 点击用 */
+  book: { group: THREE.Group; glows: THREE.Sprite[]; front: THREE.Vector3 } | null;
   lots: { x: number; z: number; r: number }[];
   /** 每栋屋门口到最近路上的一小段踏石（交给总装去铺） */
   links: [THREE.Vector2, THREE.Vector2][];
@@ -309,6 +324,8 @@ export function buildTown(glows: GlowLayer, site: TownSite, bridgeHead: THREE.Ve
   const lots: TownBuilt['lots'] = [];
   const links: TownBuilt['links'] = [];
   const wheels: THREE.Group[] = [];
+  const bookKit = new PaintKit();
+  let book: TownBuilt['book'] = null;
   const free = (x: number, z: number, r: number) => lots.every((o) => Math.hypot(o.x - x, o.z - z) > o.r + r + 0.5);
 
   PLAN.forEach((p, idx) => {
@@ -334,13 +351,13 @@ export function buildTown(glows: GlowLayer, site: TownSite, bridgeHead: THREE.Ve
     const c = Math.cos(yaw), s = Math.sin(yaw), hw = p.r * 0.75;
     const ys = [[-hw, -hw], [hw, -hw], [-hw, hw], [hw, hw], [0, 0]].map(([lx, lz]) => site.topY(spot!.x + lx * c + lz * s, spot!.y - lx * s + lz * c));
     const yTop = Math.max(...ys), drop = yTop - Math.min(...ys) + 0.25;
-    const l = new Lot(kit, spot.x, (p.kind === 'tea' ? site.topY(spot.x, spot.y) : yTop) + 0.1, spot.y, yaw);
+    const l = new Lot(p.kind === 'book' ? bookKit : kit, spot.x, (p.kind === 'tea' ? site.topY(spot.x, spot.y) : yTop) + 0.1, spot.y, yaw);
     if (p.kind !== 'tea') plinth(l, p.r * 1.35, p.r * 1.2, drop);
     switch (p.kind) {
       case 'tea': teaHouse(l, glows); break;
       case 'mill': wheels.push(millHouse(l, rnd)); break;
       case 'green': greenhouse(l); break;
-      case 'book': bookshop(l, glows, rnd); break;
+      case 'book': book = { group: new THREE.Group(), glows: bookshop(l, glows, rnd), front: new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw)) }; break;
       case 'clock': clockTower(l); break;
       default: {
         const spec: HouseSpec = {
@@ -376,8 +393,10 @@ export function buildTown(glows: GlowLayer, site: TownSite, bridgeHead: THREE.Ve
 
   kit.finish(group);
   for (const w of wheels) group.add(w);
+  if (book) { bookKit.finish((book as NonNullable<TownBuilt['book']>).group); group.add((book as NonNullable<TownBuilt['book']>).group); }
   return {
     group,
+    book,
     lots,
     links,
     update(t: number) {

@@ -1,0 +1,722 @@
+/**
+ * 看山足球颠球（M4 核心）。
+ *
+ * 一切动作都由物理状态驱动，不循环播放任何"自带球"的动画：
+ *   1. 球：240 Hz 定步长积分（重力 + 旋转马格努斯 + 风偏 + 空气阻力），落地弹两下、滚开、停住。
+ *   2. 预判：每次出脚后用同一个积分器把球"快进"到可击球高度，得到确切落点 → 看山按需要的速度跑过去
+ *      （晃悠里的迈步帧 + 前倾 + 颠步，脚下碎草），提前站定、微蹲、把脚往后收（蓄力）。落点圈同时泛起提示环。
+ *   3. 触球：玩家按下那一刻（按事件时间戳落到对应的子步，不受帧率影响），解出前腿该转的角度，
+ *      让"脚背 + 球半径"正好落在球心上——球心严格从脚尖的世界坐标起飞。随后 35 ms 顿帧、球压扁回弹、
+ *      看山微微拉伸、星芒 + 碎草（雨天水花）+ 合成踢球声。
+ *   4. 时机分层：完美（球在膝前，高而稳，连击里程碑触发起跳头球 + 场边灯塔微闪）/ 刚好 / 擦边救球
+ *      （贴地救起，球带大角度飞向另一侧，下一拍得冲刺）。太早挥空，太晚漏接——球真的砸在草上弹走。
+ */
+import * as THREE from 'three';
+import { PaintKit } from '../painted/kit';
+import { CLS, paintMaterial, WORLD } from '../painted/materials';
+import { KanshanPuppet } from '../scene/kanshanPuppet';
+import type { GameResult, GameServices, SportGame, Venue } from './types';
+
+// ---------- 尺寸与物理参数 ----------
+const S = 2.0;          // 看山身高（米，纸偶画幅边长）
+const R = 0.16;         // 球半径
+const G = 5.4;          // 重力：比真实小，球飘一点，颠起来有节奏
+const SUB = 1 / 240;    // 物理子步
+const H_IDEAL = 0.5;    // 最佳触球高度（球心离地）：膝前
+const H_TOP = 0.74;     // 脚够得着的最高球心
+const PERFECT: [number, number] = [0.36, 0.64];
+const GOOD_LO = 0.25;   // 低于它就是"擦边救球"
+const OFF = R + 0.05;   // 球在看山立牌前方多远（球在脚前，不和纸片相交）
+const HITSTOP = 0.035;
+const BUFFER = 0.1;     // 早按缓冲：球 0.1 秒内就进可踢区时，先记下这一下
+const BEST_KEY = 'xieyao.juggleBest';
+const JUMP_H = 0.42, JUMP_T = 0.3;
+
+type Tier = 'perfect' | 'good' | 'save';
+type State = 'idle' | 'fetch' | 'ready' | 'play' | 'miss' | 'result';
+
+/** 前腿转 θ 时，球心（贴在脚背上）相对看山原点的局部位置（素材朝右、未形变） */
+function contactCenter(theta: number) {
+  const hip = KanshanPuppet.hip(S);
+  const d = KanshanPuppet.footOffset(S, theta);
+  const toe = hip.clone().add(d);
+  const n = new THREE.Vector2(-d.y, d.x).normalize();
+  if (n.y < 0) n.negate();
+  return toe.add(n.multiplyScalar(R));
+}
+/** 给定球心高度，解前腿角（-0.6..1.75 区间内单调） */
+function solveTheta(h: number) {
+  let lo = -0.6, hi = 1.75;
+  for (let i = 0; i < 26; i++) {
+    const m = (lo + hi) / 2;
+    if (contactCenter(m).y < h) lo = m; else hi = m;
+  }
+  return (lo + hi) / 2;
+}
+const THETA_IDEAL = solveTheta(H_IDEAL);
+const REACH_IDEAL = contactCenter(THETA_IDEAL).x;
+const THETA_SERVE = solveTheta(R);
+const REACH_SERVE = contactCenter(THETA_SERVE).x;
+
+function soccerBallGeometry(): THREE.BufferGeometry {
+  // 截角二十面体的配色：12 块深色五边形（二十面体顶点方向），其余奶油色；顶点色插值出水彩的软边
+  const g = new THREE.IcosahedronGeometry(R, 3);
+  const ico = new THREE.IcosahedronGeometry(1, 0);
+  const ip = ico.getAttribute('position') as THREE.BufferAttribute;
+  const dirs: THREE.Vector3[] = [];
+  for (let i = 0; i < ip.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(ip, i).normalize();
+    if (!dirs.some((d) => d.distanceTo(v) < 1e-3)) dirs.push(v);
+  }
+  const p = g.getAttribute('position') as THREE.BufferAttribute;
+  const cols = new Float32Array(p.count * 3);
+  const dark = new THREE.Color('#3B3446'), light = new THREE.Color('#F2EADB');
+  for (let i = 0; i < p.count; i++) {
+    const v = new THREE.Vector3().fromBufferAttribute(p, i).normalize();
+    let best = -1;
+    for (const d of dirs) best = Math.max(best, v.dot(d));
+    const c = light.clone().lerp(dark, THREE.MathUtils.smoothstep(best, 0.905, 0.94));
+    cols.set([c.r, c.g, c.b], i * 3);
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(cols, 3));
+  return g;
+}
+
+/** 落点提示环：一圈带毛边的水彩环（不描墨线） */
+function ringMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true,
+    depthWrite: false,
+    uniforms: { uK: { value: 0 }, uHot: { value: 0 }, uTime: WORLD.uTime },
+    vertexShader: /* glsl */ `
+      varying vec2 vP;
+      void main() { vP = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }
+    `,
+    fragmentShader: /* glsl */ `
+      uniform float uK, uHot, uTime;
+      varying vec2 vP;
+      void main() {
+        float r = length(vP);
+        float ang = atan(vP.y, vP.x);
+        float wob = 0.035 * sin(ang * 5.0 + 1.3) + 0.02 * sin(ang * 11.0 + uTime * 0.5);
+        float ring = smoothstep(0.16, 0.04, abs(r - 0.78 - wob));
+        float pulse = 0.5 + 0.5 * sin(uTime * 9.0);
+        float a = ring * uK * (0.42 + uHot * (0.3 + 0.28 * pulse));
+        // 外圈一圈更淡的水痕
+        a += smoothstep(0.2, 0.0, abs(r - 1.05 - wob * 1.4)) * uHot * uK * 0.16;
+        if (a < 0.01) discard;
+        vec3 col = mix(vec3(0.96, 0.92, 0.80), vec3(1.0, 0.86, 0.55), uHot);
+        gl_FragColor = vec4(col, a);
+      }
+    `,
+  });
+}
+
+interface Ball { p: THREE.Vector3; v: THREE.Vector3; w: THREE.Vector3; q: THREE.Quaternion; ground: boolean }
+
+export function createSoccerJuggle(venue: Venue, sv: GameServices): SportGame & { puppet: KanshanPuppet; debug: Record<string, unknown>; focus(): THREE.Vector3 } {
+  const group = new THREE.Group();
+  const puppet = new KanshanPuppet(S);
+  void puppet.load();
+  puppet.mesh.visible = false;
+  group.add(puppet.mesh);
+
+  // ---- 球：压扁层（朝接触法线）→ 自转层 ----
+  const kit = new PaintKit();
+  kit.add(soccerBallGeometry(), '#FFFFFF', [0, 0, 0], { cls: CLS.wash, keepColors: true, pigment: 0.55 });
+  const ballSpin = kit.finish();
+  const ballSquash = new THREE.Group();
+  ballSquash.add(ballSpin);
+  group.add(ballSquash);
+
+  const shadowMat = paintMaterial({ color: '#34304B', cls: CLS.bare, opacity: 0.3, pigment: 0.2 });
+  const ballShadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24), shadowMat);
+  ballShadow.rotation.x = -Math.PI / 2;
+  ballShadow.renderOrder = 1;
+  group.add(ballShadow);
+  const ksShadow = new THREE.Mesh(new THREE.CircleGeometry(1, 24), paintMaterial({ color: '#34304B', cls: CLS.bare, opacity: 0.22, pigment: 0.2 }));
+  ksShadow.rotation.x = -Math.PI / 2;
+  ksShadow.renderOrder = 1;
+  ksShadow.visible = false;
+  group.add(ksShadow);
+  const ring = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 2.4), ringMaterial());
+  ring.rotation.x = -Math.PI / 2;
+  ring.renderOrder = 2;
+  ring.scale.setScalar(0.42);
+  group.add(ring);
+
+  const C = venue.center.clone();
+  const gy = venue.groundY;
+  const X = venue.axisX.clone(), Z = venue.axisZ.clone();
+  const rest = C.clone().setY(gy + R);
+
+  const ball: Ball = { p: rest.clone(), v: new THREE.Vector3(), w: new THREE.Vector3(), q: new THREE.Quaternion(), ground: true };
+
+  // ---- 状态 ----
+  let state: State = 'idle';
+  let active = false;
+  let combo = 0;
+  let best = 0;
+  try { best = Number(localStorage.getItem(BEST_KEY)) || 0; } catch { /* 隐私模式 */ }
+  let headerNext = false;          // 下一球是"起跳头球"彩蛋
+  let stateT = 0;
+  let hitstop = 0;
+  let cooldown = 0;
+  let buffered = -1;               // 早按缓冲的剩余时间
+  let squashT = 9, stretchT = 9;
+  const squashN = new THREE.Vector3(0, 1, 0);
+  let legAnim: { t: number; from: number; to: number; dur: number; back: number } | null = null;
+  let cheerT = 0, oopsT = 0;
+  let missKick = false;
+  const taps: number[] = [];
+  let lastWall = performance.now();
+
+  // 看山（立牌根部，地面）
+  const ks = { p: C.clone().setY(gy), v: new THREE.Vector3(), facing: 1 as 1 | -1, phase: 0, hop: 0, vy: 0, air: false, stepAcc: 0 };
+  let target = ks.p.clone();
+  let plan: { t: number; p: THREE.Vector3; header: boolean } | null = null; // 预判：多久后、球在哪儿到达可击高度
+  let planAge = 0;
+
+  const axes = () => puppet.axes();
+  const wind = () => {
+    const k = WORLD.uWind.value;
+    return new THREE.Vector3(0.9 * k, 0, 0.22 * k); // 和雨丝同一个风向（+x 斜落）
+  };
+
+  /** 球一步积分（预判与真实共用同一套，保证预判 = 实际） */
+  function step(b: Ball, dt: number, windA: THREE.Vector3, live: boolean) {
+    if (!b.ground) {
+      const a = new THREE.Vector3(0, -G, 0).add(windA);
+      a.add(new THREE.Vector3().crossVectors(b.w, b.v).multiplyScalar(0.0035)); // 马格努斯：旋转让球微微拐弯
+      b.v.addScaledVector(a, dt);
+      b.v.multiplyScalar(Math.exp(-0.06 * dt));
+      b.p.addScaledVector(b.v, dt);
+      if (b.p.y <= gy + R) {
+        b.p.y = gy + R;
+        if (live) onGround(b);
+        else { b.v.set(0, 0, 0); b.ground = true; }
+      }
+    } else {
+      // 草上滚：摩擦减速，转速跟上滚动
+      const vh = new THREE.Vector3(b.v.x, 0, b.v.z);
+      vh.multiplyScalar(Math.exp(-1.25 * dt));
+      if (vh.length() < 0.03) vh.set(0, 0, 0);
+      b.v.set(vh.x, 0, vh.z);
+      b.p.addScaledVector(b.v, dt);
+      b.w.copy(new THREE.Vector3(0, 1, 0).cross(vh).multiplyScalar(-1 / R));
+    }
+    // 不滚出副岛：球门里停在网上，边线外几米是岛沿
+    const lx = b.p.clone().sub(C).dot(X), lz = b.p.clone().sub(C).dot(Z);
+    const lim = venue.half.clone().add(new THREE.Vector2(Math.abs(lz) < 1.5 ? 0.75 : 1.6, 1.25));
+    if (Math.abs(lx) > lim.x) { b.p.addScaledVector(X, (Math.sign(lx) * lim.x - lx)); b.v.addScaledVector(X, -1.6 * b.v.dot(X)); }
+    if (Math.abs(lz) > lim.y) { b.p.addScaledVector(Z, (Math.sign(lz) * lim.y - lz)); b.v.addScaledVector(Z, -1.6 * b.v.dot(Z)); }
+    // 自转
+    const wl = b.w.length();
+    if (wl > 1e-4) b.q.premultiply(new THREE.Quaternion().setFromAxisAngle(b.w.clone().divideScalar(wl), wl * dt));
+  }
+
+  function onGround(b: Ball) {
+    const sp = -b.v.y;
+    if (state === 'play') {
+      // 漏接：第一次落地，往最近的边线或球门方向弹走
+      state = 'miss';
+      stateT = 0;
+      oopsT = 0;
+      missKick = true;
+      plan = null;
+      const lx = b.p.clone().sub(C).dot(X), lz = b.p.clone().sub(C).dot(Z);
+      const toGoal = (venue.half.x - Math.abs(lx)) < (venue.half.y - Math.abs(lz)) * 1.6;
+      const dir = toGoal ? X.clone().multiplyScalar(Math.sign(lx) || 1) : Z.clone().multiplyScalar(Math.sign(lz) || 1);
+      const vh = new THREE.Vector3(b.v.x, 0, b.v.z).multiplyScalar(0.5).addScaledVector(dir, 2.3);
+      b.v.set(vh.x, sp, vh.z);
+    }
+    if (sp > 0.9) {
+      b.v.y = sp * 0.5;
+      b.v.x *= 0.82; b.v.z *= 0.82;
+      sv.sfx.bounce(sp);
+      const wet = WORLD.uRain.value > 0.3;
+      sv.fx.burst({ at: b.p.clone().setY(gy + 0.03), kind: wet ? 'water' : 'grass', count: wet ? 10 : 7, dir: new THREE.Vector3(0, 1, 0), spread: 1.1, speed: [0.8, 1.8], size: [0.03, 0.06], ground: gy + 0.02, life: [0.35, 0.7] });
+      if (wet) sv.sfx.splash();
+    } else {
+      b.v.y = 0;
+      b.ground = true;
+    }
+  }
+
+  /** 把一颗球快进到"下落穿过 h"的那一刻（或落地） */
+  function predict(h: number): { t: number; p: THREE.Vector3 } | null {
+    const b: Ball = { p: ball.p.clone(), v: ball.v.clone(), w: ball.w.clone(), q: new THREE.Quaternion(), ground: ball.ground };
+    if (b.ground) return null;
+    const wa = wind();
+    for (let t = 0; t < 4; t += SUB) {
+      const prevY = b.p.y;
+      step(b, SUB, wa, false);
+      if (b.v.y < 0 && prevY >= gy + h && b.p.y < gy + h) return { t, p: b.p.clone() };
+      if (b.ground) return { t, p: b.p.clone() };
+    }
+    return null;
+  }
+
+  /** 选站位：球在可击点 → 看山该站在哪（球在脚前方、立牌前一点） */
+  function standFor(p: THREE.Vector3, header: boolean) {
+    const { x, n } = axes();
+    const opts: (1 | -1)[] = header ? [ks.facing] : [1, -1];
+    let bestPos = ks.p.clone(), bestF = ks.facing, bestD = 1e9;
+    for (const f of opts) {
+      const reach = header ? 0 : REACH_IDEAL;
+      const q = p.clone().addScaledVector(x, -f * reach).addScaledVector(n, -OFF).setY(gy);
+      const d = q.distanceTo(ks.p) + (f === ks.facing ? 0 : 0.35);
+      if (d < bestD) { bestD = d; bestPos = q; bestF = f; }
+    }
+    return { pos: bestPos, facing: bestF };
+  }
+
+  function replan() {
+    const header = headerNext;
+    const h = header ? S * (1 - 82 / 320) + JUMP_H + R : H_IDEAL;
+    const pr = predict(h);
+    if (!pr) { plan = null; return; }
+    plan = { t: pr.t, p: pr.p, header };
+    const st = standFor(pr.p, header);
+    target = st.pos;
+    plannedFacing = st.facing;
+    planAge = 0;
+  }
+  let plannedFacing: 1 | -1 = 1;
+
+  /** 发球 / 续球：解初速度，让球在 T 秒后正好以 h 高度到达 dest */
+  function launch(dest: THREE.Vector3, apex: number, tier: Tier | 'serve' | 'header') {
+    const y0 = ball.p.y - gy;
+    const ya = Math.max(y0 + 0.3, H_IDEAL + apex);
+    const vy0 = Math.sqrt(2 * G * (ya - y0));
+    const tDown = Math.sqrt((2 * (ya - H_IDEAL)) / G);
+    const T = vy0 / G + tDown;
+    const wa = wind();
+    const dh = dest.clone().sub(ball.p).setY(0);
+    const vh = dh.addScaledVector(wa, -0.5 * T * T).divideScalar(T);
+    ball.v.set(vh.x, vy0, vh.z);
+    ball.ground = false;
+    // 旋转：顺着飞行方向的上旋 + 一点侧旋（救球侧旋更大，飞得更歪）
+    const fwd = new THREE.Vector3(vh.x, 0, vh.z);
+    const axis = fwd.lengthSq() > 1e-4 ? new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), fwd).normalize() : X.clone();
+    const side = tier === 'save' ? 7 : 2.5;
+    ball.w.copy(axis.multiplyScalar(-(5 + Math.random() * 6))).add(new THREE.Vector3(0, (Math.random() - 0.5) * 2 * side, 0));
+  }
+
+  /** 在颠球区里挑下一个落点 */
+  function pickDest(tier: Tier | 'serve' | 'header') {
+    const lx = ks.p.clone().sub(C).dot(X), lz = ks.p.clone().sub(C).dot(Z);
+    const zone = { x: 3.4, z0: -1.5, z1: 1.3 };
+    let dx: number, dz: number;
+    const r = Math.random();
+    if (tier === 'save') {
+      // 擦边救球：大角度飞向另一侧，逼看山冲刺
+      const side = lx > 0 ? -1 : 1;
+      dx = side * (2.4 + r * 0.9);
+      dz = (Math.random() - 0.5) * 1.4;
+    } else {
+      const far = tier === 'perfect' || tier === 'header' ? 0.35 + r * 0.6 : tier === 'serve' ? 0.2 + r * 0.3 : 0.9 + r * 0.9;
+      const a = Math.random() * Math.PI * 2;
+      dx = Math.cos(a) * far * 1.4;
+      dz = Math.sin(a) * far * 0.55;
+      // 往场心收一点，别越颠越偏
+      dx -= lx * 0.18;
+      dz -= lz * 0.25;
+    }
+    const nx = THREE.MathUtils.clamp(lx + REACH_IDEAL * ks.facing + dx, -zone.x, zone.x);
+    const nz = THREE.MathUtils.clamp(lz + OFF + dz, zone.z0, zone.z1);
+    return C.clone().addScaledVector(X, nx).addScaledVector(Z, nz);
+  }
+
+  // ---- 判定与触球 ----
+  const TIER_TEXT: Record<Tier | 'header', string> = { perfect: '完美！', good: '刚好', save: '擦边救球！', header: '头球！' };
+
+  function screenOf(p: THREE.Vector3) {
+    const v = p.clone().project(sv.camera);
+    return { x: (v.x * 0.5 + 0.5) * innerWidth, y: (-v.y * 0.5 + 0.5) * innerHeight };
+  }
+
+  function contactFx(at: THREE.Vector3, normal: THREE.Vector3, tier: Tier | 'serve' | 'header') {
+    const wet = WORLD.uRain.value > 0.3;
+    sv.fx.burst({ at, kind: 'star', count: tier === 'perfect' || tier === 'header' ? 9 : 6, speed: [1.6, 3.2], size: [0.07, tier === 'perfect' ? 0.16 : 0.12], life: [0.22, 0.42] });
+    if (wet) sv.fx.burst({ at, kind: 'water', count: 12, dir: normal.clone().add(new THREE.Vector3(0, 0.6, 0)), spread: 1.2, speed: [1.2, 2.6], size: [0.025, 0.05], ground: gy + 0.02, life: [0.3, 0.6] });
+    else sv.fx.burst({ at: at.clone().setY(Math.min(at.y, gy + 0.25)), kind: 'grass', count: tier === 'save' || tier === 'serve' ? 10 : 5, dir: new THREE.Vector3(0, 1, 0).addScaledVector(normal, 0.4), spread: 0.9, speed: [0.9, 2.0], size: [0.02, 0.045], ground: gy + 0.02, life: [0.35, 0.7] });
+  }
+
+  /** 立牌局部（含朝向）里球的位置：lx = 沿面朝方向，ly = 离地，ld = 离立牌平面（朝镜头为正） */
+  function local(p: THREE.Vector3) {
+    const { x, n } = axes();
+    const rel = p.clone().sub(ks.p);
+    return { lx: rel.dot(x) * ks.facing, ly: p.y - gy, ld: rel.dot(n) };
+  }
+
+  /** 尝试用脚触球；成功返回 true（球已贴到脚背上并重新发出去） */
+  function tryFoot(serve: boolean): boolean {
+    const L = local(ball.p);
+    if (L.ly > H_TOP) return false;
+    const theta = serve ? THETA_SERVE : solveTheta(Math.max(L.ly, R));
+    const cc = contactCenter(theta);
+    const ex = L.lx - cc.x, ed = L.ld - OFF;
+    if (Math.abs(ex) > 0.5 || Math.abs(ed) > 0.55) return false;
+    // 看山顺势一小步对正（顿帧里完成），球心严格贴到脚背：从脚尖世界坐标起飞
+    const { x, n } = axes();
+    ks.p.addScaledVector(x, ex * ks.facing).addScaledVector(n, ed);
+    puppet.mesh.position.copy(ks.p);
+    puppet.pose.mode = 'puppet';
+    puppet.pose.legFront = theta;
+    puppet.pose.legBack = -0.08;
+    puppet.pose.hop = 0;
+    puppet.pose.lean = 0;
+    puppet.pose.sx = 1;
+    puppet.pose.sy = 1;
+    puppet.pose.facing = ks.facing;
+    puppet.face(sv.camera);
+    puppet.apply();
+    const foot = puppet.footContact(theta);
+    ball.p.copy(foot.point).addScaledVector(foot.normal, R).addScaledVector(axes().n, OFF);
+    const tier: Tier = serve ? 'good' : L.ly >= PERFECT[0] && L.ly <= PERFECT[1] ? 'perfect' : L.ly >= GOOD_LO ? 'good' : 'save';
+    hit(serve ? 'serve' : tier, foot.point, foot.normal, theta);
+    return true;
+  }
+
+  function tryHead(): boolean {
+    puppet.pose.hop = ks.hop;
+    const head = puppet.headContact().addScaledVector(axes().n, OFF);
+    const d = ball.p.clone().sub(head);
+    const dy = d.y - R;
+    if (Math.abs(dy) > 0.38 || Math.hypot(d.x, d.z) > 0.55) return false;
+    ks.p.add(new THREE.Vector3(d.x, 0, d.z));
+    puppet.mesh.position.copy(ks.p).setY(gy);
+    puppet.pose.hop = ks.hop;
+    puppet.pose.sx = puppet.pose.sy = 1;
+    puppet.pose.lean = 0;
+    puppet.apply();
+    const h2 = puppet.headContact().addScaledVector(axes().n, OFF);
+    ball.p.copy(h2).add(new THREE.Vector3(0, R, 0));
+    hit('header', h2, new THREE.Vector3(0, 1, 0), puppet.pose.legFront, Math.abs(dy) < 0.16 ? 'perfect' : 'good');
+    return true;
+  }
+
+  function hit(kind: Tier | 'serve' | 'header', at: THREE.Vector3, normal: THREE.Vector3, theta: number, headTier?: Tier) {
+    const tier: Tier = kind === 'serve' ? 'good' : kind === 'header' ? (headTier ?? 'good') : kind;
+    hitstop = HITSTOP;
+    squashT = 0;
+    stretchT = 0;
+    squashN.copy(normal);
+    legAnim = { t: 0, from: theta, to: theta + (kind === 'header' ? 0 : 0.38), dur: 0.1, back: 0.26 };
+    if (kind !== 'serve') combo++;
+    else sv.hud.hint('');
+    state = 'play';
+    stateT = 0;
+    const milestone = combo > 0 && combo % 10 === 0 && kind !== 'serve';
+    const willHeader = milestone && tier === 'perfect' && kind !== 'header';
+    const apex = kind === 'save' ? 1.15 : willHeader ? 2.55 : Math.max(1.2, 1.6 - combo * 0.01);
+    headerNext = willHeader;
+    launch(pickDest(kind === 'header' ? 'header' : kind), apex, kind);
+    replan();
+    sv.sfx.kick(kind === 'save' ? 0.6 : 0.85, kind === 'serve' ? 'serve' : kind === 'header' ? 'header' : tier);
+    contactFx(at, normal, kind);
+    if (kind !== 'serve') {
+      const s = screenOf(puppet.headContact().add(new THREE.Vector3(0, 0.35, 0)));
+      sv.hud.pop(kind === 'header' ? TIER_TEXT.header : TIER_TEXT[tier], kind === 'header' ? 'perfect' : tier, s.x, s.y);
+    }
+    if (milestone) { sv.sfx.milestone(); venue.flash(1); cheerT = 0.75; }
+    if (kind === 'header') venue.flash(0.8);
+    sv.hud.set(combo, Math.max(best, combo));
+    const sc = screenOf(at), sb = screenOf(ball.p);
+    // contactGap：球心到脚背接触点的距离（= 球半径 + 球在立牌前的偏移，恒定即"贴脚"）；screenGap：屏幕上球的边缘离脚背的像素
+    debug.lastHit = { kind, tier, height: +(at.y - gy).toFixed(3), contactGap: +ball.p.distanceTo(at).toFixed(4), foot: [Math.round(sc.x), Math.round(sc.y)], ball: [Math.round(sb.x), Math.round(sb.y)] };
+    if (debug.freezeOnHit) debug.frozen = true;
+  }
+
+  function onTap() {
+    sv.sfx.unlock();
+    if (state === 'result') return;
+    if (state === 'ready') { if (!tryFoot(true)) whiff(); return; }
+    if (state !== 'play' || cooldown > 0) return;
+    const L = local(ball.p);
+    const descending = ball.v.y < 0;
+    if (plan?.header && ks.air) { if (tryHead()) return; whiff(); return; }
+    if (descending && L.ly <= H_TOP && !ks.air) { if (tryFoot(false)) return; whiff(); return; }
+    // 早了一点点：0.1 秒内就会进可踢区 → 记下，等它进来那一刻出脚
+    if (descending && !ks.air && (L.ly - H_TOP) / Math.max(0.1, -ball.v.y) < BUFFER) { buffered = BUFFER + 0.02; return; }
+    whiff();
+  }
+
+  function whiff() {
+    cooldown = 0.28;
+    legAnim = { t: 0, from: puppet.pose.legFront, to: 1.15, dur: 0.11, back: 0.22 };
+    sv.sfx.whiff();
+  }
+
+  // ---- 看山的动作（由状态推出来，不播放循环） ----
+  function animate(dt: number, t: number) {
+    const p = puppet.pose;
+    // 顿帧：整只看山停在触球那一帧（脚背贴着球）
+    if (hitstop > 0) { p.facing = ks.facing; return; }
+    const speed = Math.hypot(ks.v.x, ks.v.z);
+    const { x } = axes();
+    p.sx = 1; p.sy = 1; p.lean = 0; p.legBack = 0;
+    if (!legAnim) p.legFront = 0;
+    p.hop = ks.hop;
+    const running = speed > 0.35 && !ks.air;
+    if (running) {
+      ks.facing = ks.v.dot(x) >= 0 ? 1 : -1;
+      ks.phase += speed * dt * 4.6;
+      p.lean = 0.12 * Math.min(1, speed / 3);
+      p.hop = ks.hop + Math.abs(Math.sin(ks.phase * Math.PI)) * 0.05 * Math.min(1, speed / 2);
+      if (puppet.has('sway')) {
+        p.mode = 'frame'; p.sheet = 'sway';
+        p.frame = 4 + (Math.floor(ks.phase * 6) % 12);
+      } else {
+        p.mode = 'puppet';
+        p.legBack = Math.sin(ks.phase * Math.PI) * 0.5;
+        p.legFront = -Math.sin(ks.phase * Math.PI) * 0.5;
+      }
+      // 脚下碎草 / 水花
+      ks.stepAcc += speed * dt;
+      if (ks.stepAcc > 0.45) {
+        ks.stepAcc = 0;
+        const wet = WORLD.uRain.value > 0.3;
+        sv.fx.burst({ at: ks.p.clone().setY(gy + 0.03), kind: wet ? 'water' : 'grass', count: 3, dir: new THREE.Vector3(-ks.v.x, 1.2, -ks.v.z), spread: 0.7, speed: [0.5, 1.1], size: [0.018, 0.035], ground: gy + 0.02, life: [0.25, 0.45] });
+      }
+    } else {
+      p.mode = 'puppet';
+      p.frame = t * 10;
+      if (state === 'play' || state === 'ready') ks.facing = state === 'ready' ? ks.facing : plannedFacing;
+      // 球快到了：微蹲、前腿往后收（蓄力）
+      const tc = plan ? plan.t : 9;
+      if (state === 'play' && !plan?.header && tc < 0.5 && !legAnim) {
+        const k = 1 - tc / 0.5;
+        p.sy = 1 - 0.045 * k;
+        p.sx = 1 + 0.025 * k;
+        p.legFront = -0.22 * k;
+        p.legBack = 0.06 * k;
+        p.lean = 0.03 * k;
+      }
+      if (state === 'ready') { p.sy = 0.985 + 0.01 * Math.sin(t * 3); p.legFront = -0.1; }
+      if (ks.air) { p.legBack = 0.35; p.legFront = Math.max(p.legFront, 0.55); }
+    }
+    if (cheerT > 0 && !running && !ks.air && puppet.has('greet')) {
+      p.mode = 'frame'; p.sheet = 'greet';
+      p.frame = 14 + (0.75 - cheerT) * 22;
+    }
+    if (state === 'miss' || state === 'result') {
+      // 漏接：停住、身子一塌、轻轻摇头（晃悠第 0 帧是闭眼的那一下）
+      oopsT += dt;
+      if (!running) {
+        if (puppet.has('sway') && oopsT < 2.2) { p.mode = 'frame'; p.sheet = 'sway'; p.frame = 0; }
+        p.sy = 0.955; p.sx = 1.02;
+        p.lean = -0.04 + Math.sin(oopsT * 11) * 0.025 * Math.max(0, 1 - oopsT / 0.9);
+      }
+    }
+    // 出脚：从接触角继续抽上去，再收回
+    if (legAnim) {
+      const a = legAnim;
+      a.t += dt;
+      if (a.t < a.dur) p.legFront = THREE.MathUtils.lerp(a.from, a.to, a.t / a.dur);
+      else if (a.t < a.dur + a.back) p.legFront = THREE.MathUtils.lerp(a.to, 0, THREE.MathUtils.smoothstep(a.t - a.dur, 0, a.back));
+      else legAnim = null;
+      p.mode = 'puppet';
+    }
+    // 触球时整只看山微微拉伸
+    if (stretchT < 0.5) {
+      const k = Math.exp(-stretchT * 13) * Math.cos(stretchT * 34);
+      p.sy *= 1 + 0.065 * k;
+      p.sx *= 1 - 0.04 * k;
+    }
+    p.facing = ks.facing;
+  }
+
+  function moveKanshan(dt: number) {
+    const to = target.clone().sub(ks.p).setY(0);
+    const dist = to.length();
+    let want = new THREE.Vector3();
+    if (state === 'play' || state === 'fetch') {
+      const tLeft = plan ? Math.max(0.12, plan.t - 0.18) : 0.6;
+      const need = dist / tLeft;
+      const sp = state === 'fetch' ? Math.min(2.4, Math.max(dist / 0.6, 1.2)) : Math.min(5.8, Math.max(need, dist > 0.08 ? 1.5 : 0));
+      if (dist > 0.03) want = to.clone().normalize().multiplyScalar(Math.min(sp, dist / Math.max(dt, 1e-3)));
+    }
+    if (state === 'miss' || state === 'result' || ks.air) want.set(0, 0, 0);
+    const dv = want.sub(ks.v);
+    const acc = 16 * dt;
+    if (dv.length() > acc) dv.setLength(acc);
+    ks.v.add(dv);
+    ks.p.addScaledVector(ks.v, dt);
+    // 跳（头球彩蛋）
+    if (ks.air) {
+      ks.vy -= (2 * JUMP_H / (JUMP_T * JUMP_T)) * dt;
+      ks.hop += ks.vy * dt;
+      if (ks.hop <= 0) { ks.hop = 0; ks.air = false; ks.vy = 0; stretchT = 0.12; }
+    }
+  }
+
+  // ---- 每个子步 ----
+  function substep(dt: number, t: number) {
+    if (hitstop > 0) { hitstop -= dt; return; }
+    stateT += dt;
+    cooldown = Math.max(0, cooldown - dt);
+    squashT += dt; stretchT += dt;
+    cheerT = Math.max(0, cheerT - dt);
+    const wa = wind();
+    step(ball, dt, wa, true);
+    if (plan) {
+      plan.t -= dt;
+      planAge += dt;
+      if (planAge > 0.25 && plan.t > 0.3) replan(); // 天气变了风也变：隔一会儿重算
+      // 头球：算好时间起跳，在球到头顶时正好跳到最高
+      if (plan.header && !ks.air && plan.t <= JUMP_T && plan.t > JUMP_T - 0.1) { ks.air = true; ks.vy = 2 * JUMP_H / JUMP_T; }
+      if (plan.header && plan.t < -0.25) { headerNext = false; plan.header = false; replan(); }
+    }
+    if (buffered > 0) {
+      buffered -= dt;
+      if (local(ball.p).ly <= H_TOP && ball.v.y < 0) { buffered = 0; if (!tryFoot(false)) whiff(); }
+    }
+    if (debug.auto && state === 'play' && ball.v.y < 0 && cooldown <= 0) {
+      const L = local(ball.p);
+      if (plan?.header) puppet.pose.hop = ks.hop;
+      if (plan?.header ? ks.air && Math.abs(ball.p.y - puppet.headContact().y - R) < 0.04 : L.ly <= (debug.autoH as number) && !ks.air) onTap();
+    }
+    if (debug.auto && state === 'ready' && stateT > 0.6) onTap();
+    moveKanshan(dt);
+    if (state === 'fetch' && ks.p.distanceTo(target) < 0.06 && Math.hypot(ks.v.x, ks.v.z) < 0.3) {
+      ks.facing = fetchFacing;
+      state = 'ready';
+      stateT = 0;
+      sv.hud.hint(matchMedia('(pointer: coarse)').matches ? '轻点屏幕：挑球开颠' : '点击 / 空格：挑球开颠');
+    }
+    if (state === 'miss' && ball.ground && ball.v.length() < 0.05 && stateT > 1.4) finish();
+    void t;
+  }
+
+  let fetchFacing: 1 | -1 = 1;
+  function fetch() {
+    // 走到球边，摆好挑球的位置
+    const { x, n } = axes();
+    const fx: 1 | -1 = ball.p.clone().sub(C).dot(X) > 0 ? -1 : 1; // 面朝场心挑球
+    fetchFacing = fx;
+    target = ball.p.clone().addScaledVector(x, -fx * REACH_SERVE).addScaledVector(n, -OFF).setY(gy);
+    plan = null;
+    state = 'fetch';
+    stateT = 0;
+    sv.hud.hint('');
+  }
+
+  function finish() {
+    state = 'result';
+    const isRecord = combo > best;
+    if (isRecord) { best = combo; try { localStorage.setItem(BEST_KEY, String(best)); } catch { /* 隐私模式 */ } }
+    const r: GameResult = { game: 'soccerJuggle', score: combo, best, isRecord };
+    sv.hud.result(combo, best, isRecord);
+    sv.result(r);
+  }
+
+  function again() {
+    sv.hud.hideResult();
+    combo = 0;
+    headerNext = false;
+    sv.hud.set(0, best);
+    fetch();
+  }
+
+  // ---- 渲染同步 ----
+  function sync(t: number) {
+    // 球
+    ballSquash.position.copy(ball.p);
+    const sq = squashT < 0.4 ? 1 - 0.3 * Math.exp(-squashT * 26) * Math.cos(squashT * 48) : 1;
+    ballSquash.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), squashN);
+    ballSquash.scale.set(1 + (1 - sq) * 0.55, sq, 1 + (1 - sq) * 0.55);
+    ballSpin.quaternion.copy(ballSquash.quaternion.clone().invert().multiply(ball.q));
+    const h = ball.p.y - gy - R;
+    ballShadow.position.copy(ball.p).setY(gy + 0.03);
+    ballShadow.scale.setScalar(R * (1.05 + h * 0.16));
+    shadowMat.uniforms.uOpacity.value = 0.34 * Math.max(0.25, 1 - h / 4.5);
+    // 落点提示环：在下落时出现，进可踢区时泛起暖色
+    const rm = ring.material as THREE.ShaderMaterial;
+    const show = active && state === 'play' && plan && ball.v.y < 0 ? 1 : 0;
+    rm.uniforms.uK.value += (show - rm.uniforms.uK.value) * 0.18;
+    rm.uniforms.uHot.value += ((plan && plan.t < 0.35 ? 1 : 0) - rm.uniforms.uHot.value) * 0.25;
+    if (plan) ring.position.copy(plan.p).setY(gy + 0.035);
+    ring.scale.setScalar(plan?.header ? 0.6 : 0.42);
+    // 看山
+    puppet.mesh.position.copy(ks.p).setY(gy);
+    puppet.face(sv.camera);
+    puppet.apply();
+    puppet.lamp = venue.lampK();
+    ksShadow.position.copy(ks.p).setY(gy + 0.025);
+    ksShadow.scale.set(0.55 * (1 - ks.hop * 0.5), 0.3 * (1 - ks.hop * 0.5), 1);
+    void t;
+  }
+
+  const debug: Record<string, unknown> = {
+    auto: false, autoH: H_IDEAL, freezeOnHit: false, frozen: false, lastHit: null,
+    state: () => ({ state, combo, best, ballH: +(ball.p.y - gy).toFixed(3), plan: plan ? +plan.t.toFixed(3) : null, ks: ks.p.toArray().map((v) => +v.toFixed(2)) }),
+    THETA_IDEAL, REACH_IDEAL,
+  };
+
+  sv.hud.onAgain = again;
+
+  return {
+    id: 'soccerJuggle',
+    title: '看山足球颠球',
+    group,
+    puppet,
+    debug,
+    get active() { return active; },
+    /** 镜头该看着谁：平时跟看山，漏接后跟着滚走的球 */
+    focus() { return state === 'miss' || state === 'result' ? ks.p.clone().lerp(ball.p, 0.65) : ks.p.clone(); },
+    start() {
+      active = true;
+      combo = 0;
+      headerNext = false;
+      puppet.mesh.visible = true;
+      ksShadow.visible = true;
+      // 看山从桥那头小跑进场：站在球旁边
+      ks.p.copy(C).addScaledVector(X, -3.2).addScaledVector(Z, 0.4).setY(gy);
+      ks.v.set(0, 0, 0);
+      ks.facing = 1;
+      sv.hud.show(true);
+      sv.hud.set(0, best);
+      fetch();
+    },
+    stop() {
+      active = false;
+      state = 'idle';
+      plan = null;
+      puppet.mesh.visible = false;
+      ksShadow.visible = false;
+      sv.hud.show(false);
+      sv.fx.clear();
+      // 场地复位成静止陈设：球回到中点（镜头已经离开球场）
+      ball.p.copy(rest);
+      ball.v.set(0, 0, 0);
+      ball.w.set(0, 0, 0);
+      ball.ground = true;
+      debug.frozen = false;
+      sync(0);
+    },
+    tap(at: number) { if (active) taps.push(at); },
+    update(dt: number, now: number) {
+      if (!active) { sync(now / 1000); return; }
+      if (debug.frozen) { sync(now / 1000); return; }
+      // 子步与墙钟对齐：按下的时间戳落到对应子步里判定（低帧率也准）
+      const start = Math.max(lastWall, now - dt * 1000);
+      let wall = start;
+      const n = Math.max(1, Math.round(dt / SUB));
+      const sub = dt / n;
+      taps.sort((a, b) => a - b);
+      for (let i = 0; i < n; i++) {
+        wall += sub * 1000;
+        while (taps.length && taps[0] <= wall) { taps.shift(); onTap(); }
+        substep(sub, now / 1000);
+        if (debug.frozen) break;
+      }
+      while (taps.length) { taps.shift(); onTap(); }
+      lastWall = now;
+      animate(dt, now / 1000);
+      sv.fx.update(debug.frozen ? 0 : dt);
+      sync(now / 1000);
+    },
+  };
+}
