@@ -5,12 +5,12 @@
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { makeRain, makeStars, GlowLayer } from './painted/effects';
-import { WORLD, skyMaterial } from './painted/materials';
+import { GlowLayer, makeLightningEffect, makeRainSystem, makeStars } from './painted/effects';
+import { skyMaterial, WORLD } from './painted/materials';
 import { WEATHER, type WeatherId } from './painted/palette';
 import { PaintedPipeline } from './painted/pipeline';
 import { Weather } from './painted/weather';
-import { buildIsland, type Room } from './scene/island';
+import { buildIsland, rimR, topY, type Room } from './scene/island';
 import { Kanshan } from './scene/kanshan';
 
 THREE.ColorManagement.enabled = false; // 像画家一样直接在显示色里调色，不做线性/伽马换算
@@ -25,7 +25,6 @@ let renderer: THREE.WebGLRenderer;
 try {
   renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 } catch (err) {
-  // 显卡加速被关掉（远程桌面、部分虚拟机、浏览器禁用 WebGL）：说清楚，不留白屏
   const card = document.querySelector<HTMLElement>('.room')!;
   card.querySelector('h2')!.textContent = '小岛暂时浮不起来';
   card.querySelector('.room__tag')!.textContent = '这台电脑的图形加速（WebGL）没有开启。';
@@ -39,38 +38,46 @@ renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 
 const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(32, 1, 0.5, 600);
-camera.position.setFromSphericalCoords(31, 1.13, 0.22);
+camera.position.setFromSphericalCoords(30, 1.12, 0.16);
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMaterial());
 sky.renderOrder = -1;
-scene.add(sky, makeRain());
+scene.add(sky);
 
 const glows = new GlowLayer();
-glows.scene.add(makeStars()); // 星星是光：走加法层，不被颜料晕边压暗
+glows.scene.add(makeStars()); // 星星走加法辉光层
+const lightningFx = makeLightningEffect();
+glows.scene.add(lightningFx.group); // 远空分形闪电走加法辉光层
+
+// 独立后置氛围层：双层细雨丝 + 暴雨飘动雨雾 + 岛面水花（不被主通道晕边和起笔抖动糊成黑丝）
+const fxScene = new THREE.Scene();
+const rainSystem = makeRainSystem({ quality, topY, rimR });
+fxScene.add(rainSystem.group);
+
 const island = buildIsland(glows);
 scene.add(island.root);
-const kanshan = new Kanshan(2.6);
+const kanshan = new Kanshan(2.55);
 kanshan.mesh.position.copy(island.kanshanSpot);
 island.root.add(kanshan.mesh);
 void kanshan.load().then((ok) => { if (ok && weather.current === 'night') kanshan.play('sleepy'); });
 
-const pipeline = new PaintedPipeline(renderer, scene, camera, glows.scene, { quality });
+const pipeline = new PaintedPipeline(renderer, scene, camera, glows.scene, fxScene, { quality });
 if (params.get('boil') === '0') pipeline.composite.uniforms.uWobble.value = 0;
 
 const controls = new OrbitControls(camera, canvas);
-controls.target.set(0, 0.8, 0);
+controls.target.set(0.2, 0.9, 0.2);
 controls.enableDamping = true;
 controls.dampingFactor = 0.07;
 controls.enablePan = false;
-controls.minDistance = 17;
+controls.minDistance = 15;
 controls.maxDistance = 44;
-controls.minPolarAngle = 0.72;
-controls.maxPolarAngle = 1.4;
-controls.minAzimuthAngle = -1.15;
-controls.maxAzimuthAngle = 1.15;
+controls.minPolarAngle = 0.68;
+controls.maxPolarAngle = 1.42;
+controls.minAzimuthAngle = -1.35;
+controls.maxAzimuthAngle = 1.35;
 controls.rotateSpeed = 0.55;
 controls.autoRotate = true;
-controls.autoRotateSpeed = 0.25;
+controls.autoRotateSpeed = 0.22;
 let lastInput = -1e9;
 controls.addEventListener('start', () => { lastInput = performance.now(); controls.autoRotate = false; });
 controls.addEventListener('end', () => { lastInput = performance.now(); });
@@ -139,11 +146,11 @@ function enterRoom(r: Room) {
   controls.enabled = false;
   controls.autoRotate = false;
   home = { pos: camera.position.clone(), target: controls.target.clone() };
-  const focus = r.focus.clone().add(new THREE.Vector3(0, 1.4, 0)).add(island.root.position);
+  const focus = r.focus.clone().add(new THREE.Vector3(0, 1.5, 0)).add(island.root.position);
   const dir = camera.position.clone().sub(focus).normalize();
-  const toPos = focus.clone().add(dir.multiplyScalar(9));
+  const toPos = focus.clone().add(dir.multiplyScalar(9.5));
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
-  pipeline.composite.uniforms.uWipeCenter.value.copy(screenOf(r.focus.clone().add(new THREE.Vector3(0, 1.2, 0))));
+  pipeline.composite.uniforms.uWipeCenter.value.copy(screenOf(r.focus.clone().add(new THREE.Vector3(0, 1.3, 0))));
   tween = {
     t0: performance.now(), dur: 1500,
     step(k) {
@@ -185,7 +192,6 @@ roomCard.querySelector('.room__back')!.addEventListener('click', leaveRoom);
 // ---------- 循环 ----------
 function resize() {
   camera.aspect = innerWidth / innerHeight;
-  // 竖屏：放宽竖直视角，让整座岛的宽度留在画面里
   camera.fov = camera.aspect < 1 ? Math.min(68, (32 / camera.aspect) * 0.92) : 32;
   camera.updateProjectionMatrix();
   pipeline.setSize(innerWidth, innerHeight);
@@ -199,6 +205,7 @@ let fpsAcc = 0, fpsN = 0;
   setWeather: (id: WeatherId, dur = 0.001) => { weather.set(id, dur); buttons.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.w === id))); },
   freeze: (t: number | null) => { frozen = t; },
   fps: () => (fpsN ? Math.round((1000 * fpsN) / fpsAcc) : 0),
+  meshes: () => { let n = 0; scene.traverse((o) => { if ((o as THREE.Mesh).isMesh) n++; }); return n; },
   gpu: () => {
     const gl = renderer.getContext(), ext = gl.getExtension('WEBGL_debug_renderer_info');
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
@@ -224,12 +231,14 @@ function frame(now: number) {
   } else if (!inRoom) {
     if (!controls.autoRotate && now - lastInput > 8000) controls.autoRotate = true;
     const az = controls.getAzimuthalAngle();
-    if (az > 0.85) controls.autoRotateSpeed = -0.25;
-    if (az < -0.85) controls.autoRotateSpeed = 0.25;
+    if (az > 0.95) controls.autoRotateSpeed = -0.22;
+    if (az < -0.95) controls.autoRotateSpeed = 0.22;
     controls.update();
   }
 
   island.update(t);
+  rainSystem.update(t);
+  lightningFx.update(weather.lightning, weather.lightningSlot);
   glows.scene.position.copy(island.root.position);
   kanshan.update(t, camera);
   for (const r of island.rooms) {
@@ -237,7 +246,7 @@ function frame(now: number) {
     const s = r.group.userData.baseScale ?? (r.group.userData.baseScale = r.group.scale.x);
     r.group.scale.setScalar(s * (on ? 1 + 0.025 * (1 + Math.sin(t * 6)) : 1));
   }
-  glows.update((sp) => (hovered && hovered.glows.includes(sp) ? 1.9 : 1));
+  glows.update((sp) => (hovered && hovered.glows.includes(sp) ? 1.85 : 1));
   pipeline.render();
   stage.frames++;
   requestAnimationFrame(frame);

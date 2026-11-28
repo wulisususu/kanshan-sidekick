@@ -1,6 +1,6 @@
 /**
- * 天气 = 色彩弧。切换时在 2.5 秒内把光、天、雾、阴影色缓缓混过去（原技能："cold night → warm dawn as mood lifts"）。
- * 雨、星、闪电是强度值，同样渐变，不会"啪"地出现。
+ * 天气 = 色彩弧。切换时在 2.5 秒内把光、天、雾、阴影色缓缓混过去。
+ * 雨、风、星、闪电是强度值，同样渐变，不会"啪"地出现。
  */
 import * as THREE from 'three';
 import { WORLD } from './materials';
@@ -9,7 +9,7 @@ import { WEATHER, type WeatherId, type WeatherPreset } from './palette';
 interface Snapshot {
   skyTop: THREE.Color; skyBottom: THREE.Color; fog: THREE.Color; light: THREE.Color; shadow: THREE.Color; cloud: THREE.Color;
   lightDir: THREE.Vector3; fogNear: number; fogFar: number; lightK: number; cloudAmt: number;
-  rain: number; stars: number; glow: number; lightning: number;
+  rain: number; wind: number; stars: number; glow: number; lightning: number;
 }
 
 function snap(p: WeatherPreset): Snapshot {
@@ -17,7 +17,7 @@ function snap(p: WeatherPreset): Snapshot {
     skyTop: new THREE.Color(p.skyTop), skyBottom: new THREE.Color(p.skyBottom), fog: new THREE.Color(p.fog),
     light: new THREE.Color(p.light), shadow: new THREE.Color(p.shadow), cloud: new THREE.Color(p.cloud),
     lightDir: new THREE.Vector3(...p.lightDir).normalize(), fogNear: p.fogNear, fogFar: p.fogFar,
-    lightK: p.lightIntensity, cloudAmt: p.cloudAmount, rain: p.rain, stars: p.stars, glow: p.glow, lightning: p.lightning,
+    lightK: p.lightIntensity, cloudAmt: p.cloudAmount, rain: p.rain, wind: p.wind, stars: p.stars, glow: p.glow, lightning: p.lightning,
   };
 }
 
@@ -32,6 +32,7 @@ export class Weather {
   private dur = 2.5;
   private now = 0;
   lightning = 0;
+  lightningSlot = 0;
 
   constructor(id: WeatherId) {
     this.current = id;
@@ -56,17 +57,27 @@ export class Weather {
       skyTop: c(a.skyTop, b.skyTop), skyBottom: c(a.skyBottom, b.skyBottom), fog: c(a.fog, b.fog), light: c(a.light, b.light),
       shadow: c(a.shadow, b.shadow), cloud: c(a.cloud, b.cloud), lightDir: a.lightDir.clone().lerp(b.lightDir, k).normalize(),
       fogNear: n(a.fogNear, b.fogNear), fogFar: n(a.fogFar, b.fogFar), lightK: n(a.lightK, b.lightK), cloudAmt: n(a.cloudAmt, b.cloudAmt),
-      rain: n(a.rain, b.rain), stars: n(a.stars, b.stars), glow: n(a.glow, b.glow), lightning: n(a.lightning, b.lightning),
+      rain: n(a.rain, b.rain), wind: n(a.wind, b.wind), stars: n(a.stars, b.stars), glow: n(a.glow, b.glow), lightning: n(a.lightning, b.lightning),
     };
   }
 
-  /** 每帧调用：t 为秒。闪电是 t 的纯函数（每 4 秒一个时段，部分时段打一次双闪）。 */
+  /**
+   * 每帧调用：t 为秒。
+   * 闪电克制为每 9 秒一个时段、约 40% 时段偶发一道远空双闪，全屏补光上限柔和（<= 0.35）。
+   */
   update(t: number) {
     this.now = t;
     const s = this.sample(t);
-    const slot = Math.floor(t / 4), local = t - slot * 4, at = 0.6 + hash(slot) * 2.2;
-    const strike = hash(slot + 91) < 0.45 ? Math.exp(-Math.max(0, local - at) * 9) * (local > at ? 1 : 0) + 0.6 * Math.exp(-Math.max(0, local - at - 0.18) * 12) * (local > at + 0.18 ? 1 : 0) : 0;
-    this.lightning = strike * s.lightning;
+    const slot = Math.floor(t / 9);
+    const local = t - slot * 9;
+    const at = 1.4 + hash(slot) * 5.2;
+    const hasStrike = hash(slot + 91) < 0.42;
+    const strike = hasStrike
+      ? (local > at ? Math.exp(-(local - at) * 10) : 0) + (local > at + 0.17 ? 0.58 * Math.exp(-(local - at - 0.17) * 13) : 0)
+      : 0;
+    this.lightningSlot = slot;
+    this.lightning = Math.min(1, strike) * s.lightning;
+
     WORLD.uSkyTop.value.copy(s.skyTop);
     WORLD.uSkyBottom.value.copy(s.skyBottom);
     WORLD.uFogCol.value.copy(s.fog);
@@ -79,8 +90,9 @@ export class Weather {
     WORLD.uCloudCol.value.copy(s.cloud);
     WORLD.uCloudAmt.value = s.cloudAmt;
     WORLD.uRain.value = s.rain;
+    WORLD.uWind.value = s.wind;
     WORLD.uStars.value = s.stars;
     WORLD.uGlowK.value = s.glow;
-    WORLD.uFlash.value = this.lightning * 0.8;
+    WORLD.uFlash.value = this.lightning * 0.42;
   }
 }

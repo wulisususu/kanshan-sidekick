@@ -1,23 +1,27 @@
 /**
  * 手绘材质。
  *
- * painted-animation 有两种上色：角色和道具用"平涂 wash"加墨线，背景用"水彩 fill"（晕边、颜料肌理、细线或无线）。
- * 3D 里对应成"类别"，写进法线通道的 alpha，交给合成着色器决定墨线粗细和晕染程度：
- *   CLS.wash  实体：房子、树、道具、角色。整块平涂，墨线清楚。
- *   CLS.fill  背景：岩体、云海、远山。更晕、颗粒更重，墨线淡。
- *   CLS.bare  不描线：雨、刘看山序列帧（素材自带墨线，不要描两遍）。
- *   天空：法线通道清空处（alpha 0）。
+ * 类别写进法线通道 alpha，交给合成着色器决定墨线粗细和晕染程度：
+ *   CLS.sky    (0.00) 天空：法线通道清空处
+ *   CLS.fill   (0.33) 背景/地形：草地、岩体、云海。更晕、颗粒更重，墨线淡
+ *   CLS.detail (0.50) 精细构件：瓦片、窗棂、栏杆、花草、小道具。保留水彩感，但墨线细而轻，避免细部糊黑
+ *   CLS.wash   (0.66) 实体主廓：墙体、大屋顶、树干、船身。整块平涂，轮廓墨线清楚
+ *   CLS.bare   (1.00) 不描线：刘看山序列帧、贴地柔影、发光玻璃芯
  *
- * 光照：两段柔和色阶（亮面 / 暗面），暗面是带色的，不是变黑；没有高光、没有 PBR。
- * 深度：远处褪向雾色（远 = 更淡、更偏天色），对应原技能"farther = smaller, bluer, paler"。
+ * 新增表现力（仍保持 100% 纸上水彩感，无 PBR 高光）：
+ * - 顶点色支持（配合 PaintKit 合批，使每块瓦片/木板/岩石带微妙手绘色差）
+ * - 局部暖光回弹（窗灯/门灯/路灯柔和照亮周围墙面、檐下与石径，雨夜氛围更立体）
+ * - 程序化纸面笔触肌理（木纹/石层/草触），零外部贴图
  */
 import * as THREE from 'three';
 import { NOISE_GLSL } from './glsl';
 
-export const CLS = { sky: 0, fill: 0.33, wash: 0.66, bare: 1 } as const;
+export const CLS = { sky: 0, fill: 0.33, detail: 0.5, wash: 0.66, bare: 1 } as const;
 export type PaintClass = (typeof CLS)[keyof typeof CLS];
 
-/** 全场共享的"世界"uniform：天气切换只改这里。 */
+export const MAX_LAMPS = 8;
+
+/** 全场共享的"世界"uniform：天气切换与局部暖灯只改这里。 */
 export const WORLD = {
   uTime: { value: 0 },
   /** 线条"抖动"的帧号：每秒 12 次重新起笔（BOIL = 12） */
@@ -35,9 +39,25 @@ export const WORLD = {
   uCloudAmt: { value: 0.7 },
   uStars: { value: 0 },
   uRain: { value: 0 },
+  uWind: { value: 0.25 },
   uGlowK: { value: 1 },
   uFlash: { value: 0 },
+  /** 岛上暖光源：xyz = 位置（随岛偏移自动加 uIslandY），w = 半径（0 表示未启用） */
+  uLamps: { value: Array.from({ length: MAX_LAMPS }, () => new THREE.Vector4(0, 0, 0, 0)) },
+  uLampCol: { value: new THREE.Color('#FFCB78') },
+  uIslandY: { value: 0 },
 };
+
+/** 登记一盏会影响周围墙面/地面水彩暖色回弹的局部暖灯（最多 MAX_LAMPS 盏）。 */
+let lampCursor = 0;
+export function resetWorldLamps() {
+  lampCursor = 0;
+  for (let i = 0; i < MAX_LAMPS; i++) WORLD.uLamps.value[i].set(0, 0, 0, 0);
+}
+export function registerWorldLamp(pos: THREE.Vector3, radius: number) {
+  if (lampCursor >= MAX_LAMPS) return;
+  WORLD.uLamps.value[lampCursor++].set(pos.x, pos.y, pos.z, radius);
+}
 
 const WORLD_UNIFORMS_GLSL = /* glsl */ `
 uniform float uTime;
@@ -53,22 +73,34 @@ uniform vec3 uSkyTop;
 uniform vec3 uSkyBottom;
 uniform float uGlowK;
 uniform float uFlash;
+uniform float uWind;
+uniform vec4 uLamps[${MAX_LAMPS}];
+uniform vec3 uLampCol;
+uniform float uIslandY;
 `;
 
-/** 顶点：可选风吹摇摆（树冠、草）。主通道和法线通道共用，保证两遍几何一致。 */
+/** 顶点：可选风吹摇摆（树冠、草、挂旗）与顶点色传递。主通道和法线通道共用。 */
 const VERTEX_BODY = /* glsl */ `
 uniform float uTime;
 uniform float uSway;
+uniform float uWind;
 varying vec3 vW;
 varying vec3 vN;
 varying vec3 vV;
 varying vec3 vVN;
 varying float vDepth;
+varying vec3 vColor;
 void main() {
+  #ifdef USE_COLOR
+    vColor = color;
+  #else
+    vColor = vec3(1.0);
+  #endif
   vec4 w = modelMatrix * vec4(position, 1.0);
+  float windK = 0.7 + uWind * 1.15;
   float lift = max(position.y, 0.0);
-  w.x += sin(uTime * 1.3 + w.z * 0.7) * uSway * lift * 0.08;
-  w.z += cos(uTime * 1.1 + w.x * 0.6) * uSway * lift * 0.05;
+  w.x += sin(uTime * (1.3 + uWind * 0.9) + w.z * 0.75 + w.x * 0.35) * uSway * lift * 0.065 * windK;
+  w.z += cos(uTime * (1.1 + uWind * 0.7) + w.x * 0.65) * uSway * lift * 0.042 * windK;
   vW = w.xyz;
   vN = normalize(mat3(modelMatrix) * normal);
   vVN = normalize(normalMatrix * normal);
@@ -91,6 +123,12 @@ export interface PaintOptions {
   pigment?: number;
   sway?: number;
   opacity?: number;
+  /** 是否乘算几何体顶点色（PaintKit 合批开启） */
+  vertexColors?: boolean;
+  /** 表面程序化手绘笔触：0=标准水彩，1=木纹/砖瓦细笔，2=岩壁水平层理，3=草坡笔触 */
+  grainKind?: 0 | 1 | 2 | 3;
+  /** 双面渲染（如旗帜、窗帘、船帆） */
+  doubleSide?: boolean;
 }
 
 export interface PaintMesh extends THREE.Mesh {
@@ -102,6 +140,8 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
     transparent,
     depthWrite: !transparent,
+    side: o.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+    vertexColors: Boolean(o.vertexColors),
     uniforms: {
       ...WORLD,
       uAlbedo: { value: new THREE.Color(o.color) },
@@ -111,6 +151,7 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uPigment: { value: o.pigment ?? 1 },
       uSway: { value: o.sway ?? 0 },
       uOpacity: { value: o.opacity ?? 1 },
+      uGrainKind: { value: o.grainKind ?? 0 },
     },
     vertexShader: VERTEX_BODY,
     fragmentShader: /* glsl */ `
@@ -122,27 +163,74 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uniform vec3 uEmissiveCol;
       uniform float uPigment;
       uniform float uOpacity;
+      uniform float uGrainKind;
       varying vec3 vW;
       varying vec3 vN;
       varying float vDepth;
+      varying vec3 vColor;
       void main() {
         vec3 n = normalize(vN);
         if (uFlat > 0.5) n = normalize(cross(dFdx(vW), dFdy(vW)));
+        if (!gl_FrontFacing) n = -n;
+
+        vec3 baseCol = uAlbedo * vColor;
         float ndl = dot(n, normalize(uLightDir));
-        // 两段柔和色阶：像水彩先铺暗面、再留出亮面
-        float b = smoothstep(-0.08, 0.08, ndl) * 0.62 + smoothstep(0.42, 0.58, ndl) * 0.38;
-        vec3 shadowTint = mix(uShadowCol, vec3(1.0), 0.38);
-        vec3 col = uAlbedo * mix(shadowTint, uLightCol * uLightK, b);
+
+        // 三段柔和手绘色阶：深影 / 半调 / 亮面，让小建筑结构转折更清晰
+        float b1 = smoothstep(-0.18, 0.08, ndl) * 0.56;
+        float b2 = smoothstep(0.32, 0.62, ndl) * 0.44;
+        float b = b1 + b2;
+        // 底部/檐下环境遮蔽感：朝下的面自然沉一点
+        float hemi = 0.86 + 0.14 * clamp(n.y * 0.5 + 0.5, 0.0, 1.0);
+        vec3 shadowTint = mix(uShadowCol, vec3(1.0), 0.34);
+        vec3 col = baseCol * mix(shadowTint, uLightCol * uLightK, b) * hemi;
+
         // 天光回填：朝上的面略带天色
-        col += uAlbedo * uSkyTop * 0.07 * (n.y * 0.5 + 0.5);
-        // 颜料不匀：世界空间低频噪声，固定不抖（纸上的一块颜料，不随帧变）
-        float p = fbm3(vW * 0.45);
-        col *= 1.0 + (p - 0.5) * 0.36 * uPigment;
-        col += uAlbedo * uFlash * 0.35;
+        col += baseCol * uSkyTop * 0.08 * (n.y * 0.5 + 0.5);
+
+        // 局部暖光水彩回弹：窗灯、门灯、灯笼柔柔照亮附近墙面与石径
+        float warmAcc = 0.0;
+        for (int i = 0; i < ${MAX_LAMPS}; i++) {
+          vec4 lp = uLamps[i];
+          if (lp.w > 0.01) {
+            vec3 lpos = vec3(lp.x, lp.y + uIslandY, lp.z);
+            vec3 d = lpos - vW;
+            float dist = length(d);
+            float att = clamp(1.0 - dist / lp.w, 0.0, 1.0);
+            att = att * att;
+            float facing = 0.38 + 0.62 * max(dot(n, normalize(d + vec3(1e-4))), 0.0);
+            warmAcc += att * facing;
+          }
+        }
+        col += baseCol * uLampCol * min(warmAcc, 1.25) * 0.52 * uGlowK;
+
+        // 颜料不匀 + 材质笔触（世界空间固定，不随帧闪烁）
+        vec3 wp = vW - vec3(0.0, uIslandY, 0.0);
+        float p = fbm3(wp * 0.52);
+        col *= 1.0 + (p - 0.5) * 0.30 * uPigment;
+
+        if (uGrainKind > 0.5 && uGrainKind < 1.5) {
+          // 木板 / 灰泥 / 瓦片细笔触
+          float stroke = vnoise(vec2(wp.x * 6.5 + wp.z * 6.5, wp.y * 16.0));
+          col *= 0.94 + stroke * 0.12;
+        } else if (uGrainKind >= 1.5 && uGrainKind < 2.5) {
+          // 岩壁水平层理 + 苔痕
+          float strata = vnoise(vec2(wp.y * 2.8 + fbm2(wp.xz * 0.4) * 1.4, (wp.x + wp.z) * 0.55));
+          col *= 0.86 + strata * 0.28;
+        } else if (uGrainKind >= 2.5) {
+          // 草坡笔触：柔和的明暗草斑
+          float patchN = fbm2(wp.xz * 0.85);
+          float tuft = vnoise(wp.xz * 5.2);
+          col *= (0.91 + patchN * 0.18) * (0.96 + tuft * 0.08);
+        }
+
+        // 偶发闪电微弱补光（克制，不把全屏洗白）
+        col += baseCol * uFlash * 0.22;
+
         // 大气透视
         float f = smoothstep(uFogNear, uFogFar, vDepth);
-        col = mix(col, uFogCol, f * 0.92);
-        col = mix(col, uEmissiveCol, clamp(uEmissive * (0.55 + 0.45 * uGlowK), 0.0, 1.0));
+        col = mix(col, uFogCol, f * 0.9);
+        col = mix(col, uEmissiveCol, clamp(uEmissive * (0.58 + 0.42 * min(uGlowK, 1.15)), 0.0, 1.0));
         gl_FragColor = vec4(col, uOpacity);
       }
     `,
@@ -150,8 +238,9 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
 }
 
 /** 法线通道：rgb = 视空间法线，a = 类别。给合成着色器找轮廓、分材质。 */
-export function normalMaterial(cls: PaintClass, sway = 0, flat = false): THREE.ShaderMaterial {
+export function normalMaterial(cls: PaintClass, sway = 0, flat = false, doubleSide = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide,
     uniforms: { ...WORLD, uSway: { value: sway }, uCls: { value: cls }, uFlat: { value: flat ? 1 : 0 } },
     vertexShader: VERTEX_BODY,
     fragmentShader: /* glsl */ `
@@ -175,7 +264,7 @@ export function paintMesh(geo: THREE.BufferGeometry, o: PaintOptions): PaintMesh
   const paintMat = paintMaterial(o);
   const mesh = new THREE.Mesh(geo, paintMat) as unknown as PaintMesh;
   // 法线通道一律用平滑法线：分面只影响上色（水彩的块面），不让每个三角面都出墨线
-  mesh.userData = { cls, paintMat, normalMat: normalMaterial(cls, o.sway ?? 0, false) };
+  mesh.userData = { cls, paintMat, normalMat: normalMaterial(cls, o.sway ?? 0, false, o.doubleSide ?? false) };
   return mesh;
 }
 
@@ -202,16 +291,17 @@ export function skyMaterial(): THREE.ShaderMaterial {
       varying vec3 vDir;
       void main() {
         float h = clamp(vDir.y * 0.5 + 0.5, 0.0, 1.0);
-        vec3 col = mix(uSkyBottom, uSkyTop, smoothstep(0.2, 0.78, h)); // 俯视镜头也看得到渐变
+        vec3 col = mix(uSkyBottom, uSkyTop, smoothstep(0.2, 0.78, h));
         // 云：水彩团块，边缘软、内部有深浅
         vec2 q = vec2(atan(vDir.z, vDir.x) * 2.2, vDir.y * 5.0);
         float c = fbm2(q * 1.3 + vec2(uTime * 0.012, 0.0));
-        float m = smoothstep(0.52, 0.72, c) * uCloudAmt * smoothstep(0.12, 0.45, h);
-        col = mix(col, uCloudCol, m * 0.75);
+        float m = smoothstep(0.50, 0.72, c) * uCloudAmt * smoothstep(0.10, 0.46, h);
+        col = mix(col, uCloudCol, m * 0.78);
         // 横向干笔：天空不是数码渐变
         float streak = vnoise(vec2(q.x * 0.6, vDir.y * 60.0));
         col *= 0.97 + streak * 0.05;
-        col += uFlash * 0.35;
+        // 偶发闪电让远空微亮
+        col += vec3(0.75, 0.80, 0.95) * uFlash * 0.24 * smoothstep(0.32, 0.82, h);
         gl_FragColor = vec4(col, 1.0);
       }
     `,
