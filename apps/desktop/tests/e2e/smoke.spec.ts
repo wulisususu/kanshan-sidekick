@@ -30,10 +30,13 @@ async function windowByPath(name: string): Promise<Page> {
 }
 
 test.beforeAll(async () => {
-  app = await electron.launch({
-    args: [resolve('.'), '--no-sandbox'],
-    env: { ...process.env, KANSHAN_USER_DATA: mkdtempSync(join(tmpdir(), 'kanshan-e2e-')), KANSHAN_MOCK_SCENARIO: 'default', KANSHAN_DISABLE_ONBOARDING: '1' },
-  });
+  // 与其他 spec 一致：外层 shell 若带 ELECTRON_RUN_AS_NODE=1，Electron 会以 Node 模式启动并拒绝调试端口参数
+  const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
+  delete env.ELECTRON_RUN_AS_NODE;
+  env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-e2e-'));
+  env.KANSHAN_MOCK_SCENARIO = 'default';
+  env.KANSHAN_DISABLE_ONBOARDING = '1';
+  app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
 });
 
 test.afterAll(async () => {
