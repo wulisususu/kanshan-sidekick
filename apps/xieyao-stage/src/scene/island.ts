@@ -18,10 +18,13 @@ import { addBushAndFlowers, addFenceArc, addPaintedTree, addPineTree, addStreetL
 import { buildIslets, ropeBridge } from './islets';
 import { buildMountains } from './mountains';
 import { cloudPuffGeometry, roundRock } from './shapes';
-import { addPad, BOTTOM, CLIFF_DEPTH, cliffGeometry, pads, R, rimR, river, riverDist, terraceGeometry, topY } from './terrain';
+import { buildCat, buildWalkers } from './life';
+import { addPad, BOTTOM, CLIFF_DEPTH, cliffGeometry, pads, R, rimR, river, riverDist, slopeAt, terraceGeometry, topY, waterY } from './terrain';
+import { buildTown } from './town';
 import { buildWater } from './water';
 
 export { rimR, topY };
+const PAL_BULB = '#FFE29A';
 
 const fr = (x: number) => x - Math.floor(x);
 const h3 = (x: number, y: number, z: number) => fr(Math.sin(x * 127.1 + y * 311.7 + z * 74.7) * 43758.5453);
@@ -131,13 +134,29 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
       scale: [0.9 + rnd() * 0.4, 1.4 + rnd() * 1.1, 0.85 + rnd() * 0.4], rot: [rnd() * 0.5, -a, rnd() * 0.5],
     });
   }
+  // 垂藤：贴着崖面自然弯曲下垂，沿途挂几簇小叶（不是直棍）
   for (let i = 0; i < 22; i++) {
     const a = (i / 22) * Math.PI * 2 + rnd() * 0.3;
     const rr = rimR(a) * 0.985;
     const x = Math.cos(a) * rr, z = Math.sin(a) * rr, y0 = topY(x, z) - 0.04;
-    const len = 1.6 + rnd() * 2.8, vine = i % 2 === 0;
-    env.tube([[x, y0, z], [x * 1.01, y0 - len * 0.45, z * 1.01], [x * 0.97 + (rnd() - 0.5) * 0.3, y0 - len, z * 0.97 + (rnd() - 0.5) * 0.3]],
-      vine ? 0.05 : 0.04, vine ? '#568557' : '#745640', { cls: CLS.detail, sway: 0.4 }, 4);
+    const len = 1.8 + rnd() * 2.8, vine = i % 3 !== 0;
+    const ox = Math.cos(a), oz = Math.sin(a), sx = -oz, sz = ox; // 朝外、沿崖
+    const swing = (rnd() - 0.5) * 1.2, ph = rnd() * 6;
+    const pts: [number, number, number][] = [];
+    for (let k = 0; k <= 7; k++) {
+      const t = k / 7;
+      const bulge = 0.18 * Math.sin(t * Math.PI) + 0.05; // 先鼓出崖沿，再贴回去
+      const side = swing * Math.sin(t * 2.4 + ph) * t * 0.5;
+      pts.push([x + ox * bulge + sx * side, y0 - len * t, z + oz * bulge + sz * side]);
+    }
+    env.tube(pts, vine ? 0.035 : 0.03, vine ? '#5A8657' : '#745640', { cls: CLS.detail, sway: 0.5 }, 4);
+    if (vine) {
+      for (let k = 1; k <= 6; k += 1 + (k % 2)) {
+        const p = pts[k];
+        const leaf = new THREE.IcosahedronGeometry(0.11 + rnd() * 0.08, 1);
+        env.add(leaf, k % 2 ? '#6E9A5C' : '#5C8A54', [p[0] + ox * 0.05, p[1], p[2] + oz * 0.05], { cls: CLS.detail, sway: 0.6, scale: [1.3, 0.8, 1] });
+      }
+    }
   }
 
   // ---- 三间主屋 ----
@@ -200,6 +219,11 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
         const wig = Math.sin((s * 7 + k) * 1.9) * 0.18 * width;
         const x = a.x + (b.x - a.x) * t - dir.y * wig, z = a.y + (b.y - a.y) * t + dir.x * wig;
         if (riverDist(x, z).d < 1.0) continue; // 水里不铺，桥接上
+        if (slopeAt(x, z) > 0.45) {
+          // 陡坎上改成一级级石阶
+          env.box(1.05 * width, 0.1, 0.46, '#D6C8AE', [x, topY(x, z) + 0.01, z], { cls: CLS.detail, rot: [0, Math.atan2(dir.x, dir.y), 0], vary: 0.08 });
+          continue;
+        }
         env.cyl(0.27 + rnd() * 0.08, 0.31 + rnd() * 0.08, 0.08, 8, '#E5D7BC', [x, topY(x, z) + 0.03, z], {
           cls: CLS.detail, scale: [1.15 * width, 1, 0.82], rot: [0, rnd() * Math.PI, 0], vary: 0.09,
         });
@@ -243,6 +267,81 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   addFenceArc(env, { startA: 1.2, endA: 1.95, radiusMul: 0.93, posts: 9, rimR, topY, seed: 801 });
   addFenceArc(env, { startA: -1.2, endA: -0.55, radiusMul: 0.92, posts: 7, rimR, topY, seed: 802 });
 
+  // ---- 陪衬屋群：依山傍水，自动避开主屋、路、溪、门前视线走廊 ----
+  const viewLanes = rooms.map((r) => [door(r, 1.5), door(r, 9)] as [THREE.Vector2, THREE.Vector2]);
+  const keepClear = [westHead, pierStart];
+  const nearestOnPaths = (x: number, z: number) => {
+    const p = new THREE.Vector2(x, z);
+    let best = p.clone(), bd = 1e9;
+    for (const [a, b] of paths) {
+      const ab = b.clone().sub(a), t = Math.max(0, Math.min(1, p.clone().sub(a).dot(ab) / ab.lengthSq()));
+      const q = a.clone().add(ab.multiplyScalar(t)), d = q.distanceTo(p);
+      if (d < bd) { bd = d; best = q; }
+    }
+    return best;
+  };
+  const town = buildTown(glows, {
+    ok(x, z, r, waterside) {
+      const p = new THREE.Vector2(x, z);
+      if ((p.length() + r) / rimR(Math.atan2(z, x)) > 0.9) return false;
+      if (pads.some((pd) => Math.hypot(x - pd.x, z - pd.z) < pd.r + r + 0.2)) return false;
+      const rd = riverDist(x, z).d;
+      if (waterside ? rd < 1.55 || rd > 2.35 : rd < r + 0.6) return false;
+      if (paths.some(([a, b]) => segDist(p, a, b) < r + 0.3)) return false;
+      if (viewLanes.some(([a, b]) => segDist(p, a, b) < r + 1.2)) return false;
+      if (keepClear.some((k) => k.distanceTo(p) < r + 1.4)) return false;
+      if (waterside) return true;
+      const ys = [[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].map(([dx, dz]) => topY(x + dx * 0.8, z + dz * 0.8));
+      return Math.max(...ys) - Math.min(...ys) < 0.95;
+    },
+    topY,
+    waterY,
+    nearestPath: nearestOnPaths,
+    nearestRiver(x, z) {
+      let best = river.pts[0], bd = 1e9;
+      for (const q of river.pts) { const d = Math.hypot(q.x - x, q.y - z); if (d < bd) { bd = d; best = q; } }
+      return best.clone();
+    },
+  }, arch.far);
+  root.add(town.group);
+  for (const [a, b] of town.links) if (a.distanceTo(b) > 0.4) stonePath([a, b], 0.7);
+
+  // ---- 街灯（只有光晕，不占墙面回弹名额）+ 广场上空的灯串 ----
+  const softLamp = (p: THREE.Vector2, yaw: number) => addStreetLamp(env, glows, p.x, topY(p.x, p.y), p.y, yaw, false);
+  const mid = (a: THREE.Vector2, b: THREE.Vector2, t = 0.5, off = 0.9) => {
+    const d = b.clone().sub(a).normalize();
+    return a.clone().lerp(b, t).add(new THREE.Vector2(-d.y, d.x).multiplyScalar(off));
+  };
+  softLamp(mid(plaza, door(rooms[2]), 0.55), 1.4);
+  softLamp(mid(arch.far, door(rooms[1]), 0.5, -0.9), 0.2);
+  softLamp(mid(door(rooms[2], -0.2).add(new THREE.Vector2(1.6, 0.6)), pierStart, 0.6), -0.6);
+  softLamp(mid(plank.far, westHead, 0.5), 2.2);
+  {
+    const p1 = new THREE.Vector2(PLAZA.x - 2.3, PLAZA.y - 1.6), p2 = new THREE.Vector2(PLAZA.x + 2.4, PLAZA.y - 2.0);
+    const y1 = topY(p1.x, p1.y), y2 = topY(p2.x, p2.y);
+    for (const [p, y] of [[p1, y1], [p2, y2]] as const) env.cyl(0.04, 0.05, 2.5, 6, '#5A4636', [p.x, y + 1.25, p.y], { cls: CLS.detail });
+    const pts: [number, number, number][] = [];
+    for (let k = 0; k <= 12; k++) {
+      const t = k / 12;
+      pts.push([p1.x + (p2.x - p1.x) * t, y1 + (y2 - y1) * t + 2.42 - 0.5 * Math.sin(Math.PI * t), p1.y + (p2.y - p1.y) * t]);
+    }
+    env.tube(pts, 0.012, '#4A3D52', { cls: CLS.detail }, 3);
+    for (let k = 1; k < 12; k++) {
+      const [x, y, z] = pts[k];
+      env.sphere(0.06, 6, 5, k % 3 === 0 ? '#FFB27A' : PAL_BULB, [x, y - 0.08, z], { cls: CLS.bare, emissive: 1, emissiveColor: k % 3 === 0 ? '#FFC290' : '#FFE6A8' });
+      if (k % 4 === 2) glows.add(new THREE.Vector3(x, y - 0.08, z), 0.45, '#FFD490', 0.55, 0.3);
+    }
+  }
+  // 码头岸边小品：木箱、酒桶、缆桩
+  {
+    const base = pierStart.clone().add(new THREE.Vector2(-0.9, -1.3));
+    const by = topY(base.x, base.y);
+    env.box(0.5, 0.42, 0.5, '#A27954', [base.x, by + 0.21, base.y], { cls: CLS.detail, rot: [0, 0.3, 0], grainKind: 1 });
+    env.box(0.4, 0.34, 0.4, '#8E6848', [base.x + 0.15, by + 0.6, base.y - 0.05], { cls: CLS.detail, rot: [0, 0.9, 0], grainKind: 1 });
+    for (let k = 0; k < 2; k++) env.cyl(0.2, 0.2, 0.48, 10, '#7A5640', [base.x - 0.6 - k * 0.45, by + 0.24, base.y + 0.3], { cls: CLS.detail, grainKind: 1 });
+    env.cyl(0.08, 0.1, 0.5, 7, '#5A4134', [pierStart.x + 0.3, by + 0.25, pierStart.y + 1.1], { cls: CLS.detail });
+  }
+
   // ---- 副岛与吊桥 ----
   const islets = buildIslets(glows, shadows);
   root.add(islets.group);
@@ -252,7 +351,6 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   bridgeKit.finish(root);
 
   // ---- 林海：按区域成片，避开屋、路、溪、岛沿 ----
-  const viewLanes = rooms.map((r) => [door(r, 1.5), door(r, 9)] as [THREE.Vector2, THREE.Vector2]);
   const blocked = (x: number, z: number, riverGap = 1.5) => {
     const p = new THREE.Vector2(x, z);
     if (p.length() / rimR(Math.atan2(z, x)) > 0.92) return true;
@@ -261,13 +359,14 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     if (paths.some(([a, b]) => segDist(p, a, b) < 1.0)) return true;
     // 门前视线走廊：进屋镜头从这里推进，不能有树挡在前面
     if (viewLanes.some(([a, b]) => segDist(p, a, b) < 2.4)) return true;
+    if (town.lots.some((o) => Math.hypot(o.x - x, o.z - z) < o.r + 0.45)) return true;
     return Math.hypot(x - river.source.x, z - river.source.y) < 2.0;
   };
   let treeId = 1;
   const scatter = (n: number, cx: number, cz: number, rad: number, plant: (x: number, z: number, i: number) => void, seed: number, gap = 1.5) => {
     const r2 = lcg(seed);
     const spots: THREE.Vector2[] = [];
-    for (let tries = 0; spots.length < n && tries < n * 30; tries++) {
+    for (let tries = 0; spots.length < n && tries < n * 60; tries++) {
       const a = r2() * Math.PI * 2, rr = Math.sqrt(r2()) * rad;
       const x = cx + Math.cos(a) * rr, z = cz + Math.sin(a) * rr;
       const p = new THREE.Vector2(x, z);
@@ -288,6 +387,13 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   scatter(5, -10.5, -3.5, 2.8, (x, z, i) => (i % 2 ? pine(x, z) : broad(x, z)), 16);        // 西沿
   scatter(2, -1.8, 7.4, 1.6, flower, 17);                                                   // 广场边花树
   scatter(2, 5.2, 6.6, 1.6, flower, 18);
+  // M3：屋群之间、岛沿一圈补林，让小镇"长在林子里"
+  scatter(6, 0.5, -11.0, 3.2, (x, z, i) => (i % 2 ? pine(x, z) : broad(x, z)), 31);  // 北沿
+  scatter(5, 12.0, 4.5, 2.6, broad, 32);                                              // 东沿码头两侧
+  scatter(5, -11.8, 3.5, 2.8, (x, z, i) => (i % 3 === 0 ? flower(x, z, i) : broad(x, z)), 33); // 西南溪口
+  scatter(4, -6.8, 11.2, 2.4, (x, z, i) => (i % 2 ? broad(x, z) : flower(x, z, i)), 34); // 茶寮旁
+  scatter(4, 9.5, 8.8, 2.4, broad, 35);                                               // 东南
+  scatter(4, -9.0, -6.5, 2.4, pine, 36);                                              // 西北坡下
   // 临水垂柳：沿溪两岸交替
   for (let i = 12; i < river.pts.length - 6; i += 19) {
     const p = river.pts[i], q = river.pts[i + 2];
@@ -350,8 +456,26 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
   }
   mistKit.finish(root);
 
+  // ---- 微活物：门廊下打盹的小猫、雨中撑伞的人 ----
+  const cat = buildCat();
+  {
+    const g = r1.group;
+    g.updateMatrixWorld(true);
+    cat.position.copy(new THREE.Vector3(-0.05, 0.3, 1.66).applyMatrix4(g.matrixWorld));
+    cat.rotation.y = g.rotation.y + 0.5;
+    cat.scale.setScalar(1.15);
+    root.add(cat);
+  }
+  const edge = (to: THREE.Vector2) => plaza.clone().add(to.clone().sub(plaza).normalize().multiplyScalar(1.8));
+  const walkers = buildWalkers([
+    [edge(door(rooms[0])), door(rooms[0])],
+    [edge(door(rooms[2])), door(rooms[2])],
+    [arch.far, door(rooms[1])],
+  ], topY);
+  root.add(walkers.group);
+
   // ---- 远山 ----
-  root.add(buildMountains({ base: CLOUD_Y - 28, low: opts.low }));
+  root.add(buildMountains({ base: CLOUD_Y - 28, mistY: CLOUD_Y - 1, low: opts.low }));
 
   return {
     root,
@@ -370,6 +494,9 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
       root.position.y = 0;
       WORLD.uIslandY.value = 0;
       r1.update?.(t);
+      town.update(t);
+      walkers.update(t);
+      cat.scale.y = 1.15 * (1 + 0.035 * Math.sin(t * 1.7)); // 呼吸
     },
   };
 }

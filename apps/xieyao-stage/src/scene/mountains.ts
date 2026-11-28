@@ -78,7 +78,7 @@ function range(o: RangeOpts): THREE.BufferGeometry {
   return g;
 }
 
-export function buildMountains(opts: { base: number; low?: boolean }): THREE.Group {
+export function buildMountains(opts: { base: number; mistY: number; low?: boolean }): THREE.Group {
   const group = new THREE.Group();
   const rnd = lcg(1949);
   const snow = new THREE.Color('#F7F2EA');
@@ -88,7 +88,8 @@ export function buildMountains(opts: { base: number; low?: boolean }): THREE.Gro
       const rr = radius[0] + rnd() * (radius[1] - radius[0]);
       // 面片 +z 朝向主岛
       kit.add(range(mk(i)), '#FFFFFF', [Math.cos(a) * rr, 0, Math.sin(a) * rr], {
-        cls: CLS.fill, keepColors: true, haze, peakClear, moonlit: 1, pigment: 1.25, rot: [0, -a - Math.PI / 2, 0],
+        // 远山不勾墨线（没骨）：只靠水彩色块和大气透视；也就没有山脚与云海相交的硬直线
+        cls: CLS.bare, keepColors: true, haze, peakClear, moonlit: 1, mistBase: opts.mistY, pigment: 1.25, rot: [0, -a - Math.PI / 2, 0],
       });
     }
   };

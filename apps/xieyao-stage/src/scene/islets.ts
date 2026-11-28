@@ -32,7 +32,7 @@ export function isletTopLocal(r: number, dx: number, dz: number) {
 }
 
 /** 六角亭 / 方亭：台基 + 柱 + 出檐屋顶 + 宝顶 + 吊灯 */
-function pavilion(kit: PaintKit, glows: GlowLayer, x: number, y: number, z: number, o: { sides: 4 | 6; r: number; roof: string; stilts?: number }) {
+export function pavilion(kit: PaintKit, glows: GlowLayer, x: number, y: number, z: number, o: { sides: 4 | 6; r: number; roof: string; stilts?: number }) {
   const { sides, r } = o;
   const rot = sides === 4 ? Math.PI / 4 : 0;
   const base = o.stilts ?? 0;

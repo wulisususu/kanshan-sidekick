@@ -26,6 +26,7 @@ export interface KitPartOpts {
   haze?: number;
   peakClear?: number;
   moonlit?: number;
+  mistBase?: number;
   /** 顶点色明暗微差幅度（0 = 关闭，默认 0.06） */
   vary?: number;
   /** 保留几何体已有的 color 属性（如自定义渐变草/岩色） */
@@ -55,7 +56,7 @@ export class PaintKit {
     const gk = o.grainKind ?? 0;
     const ds = o.doubleSide ? 1 : 0;
     const ct = Math.round((o.cloudTint ?? 0) * 100);
-    const hz = `${Math.round((o.haze ?? 1) * 100)}:${Math.round((o.peakClear ?? 0) * 100)}:${Math.round((o.moonlit ?? 0) * 100)}`;
+    const hz = `${Math.round((o.haze ?? 1) * 100)}:${Math.round((o.peakClear ?? 0) * 100)}:${Math.round((o.moonlit ?? 0) * 100)}:${Math.round(o.mistBase ?? -9999)}`;
     return `${cls}|${flat}|${em}|${emc}|${pig}|${sw}|${gk}|${ds}|${ct}|${hz}`;
   }
 
@@ -119,6 +120,7 @@ export class PaintKit {
           haze: o.haze,
           peakClear: o.peakClear,
           moonlit: o.moonlit,
+          mistBase: o.mistBase,
           vertexColors: true,
         },
         geos: [],

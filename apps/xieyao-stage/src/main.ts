@@ -40,8 +40,9 @@ const scene = new THREE.Scene();
 // 大世界（M2）：默认机位压低一点，让远山从云海里露出来；拉远看全景，推近看街巷
 const BASE_FOV = 34;
 const camera = new THREE.PerspectiveCamera(BASE_FOV, 1, 0.5, 700);
-const HOME_TARGET = new THREE.Vector3(0.6, 2.2, 1.2);
-camera.position.setFromSphericalCoords(53, 1.35, 0.14).add(HOME_TARGET);
+const HOME_TARGET = new THREE.Vector3(0.8, 1.4, 1.6);
+// 首屏（M3）：一眼同时看到 雪山 + 小镇 + 两侧副岛吊桥 + 瀑布与码头
+camera.position.setFromSphericalCoords(67, 1.35, 0.12).add(HOME_TARGET);
 
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), skyMaterial());
 sky.renderOrder = -1;
@@ -271,7 +272,8 @@ let fpsAcc = 0, fpsN = 0;
   },
   holdTween: (k: number | null) => { tweenHold = k; },
   /** 截图用：把镜头放到 距离 / 俯仰（弧度，0 = 正上方）/ 方位 */
-  view: (dist: number, polar: number, az: number) => {
+  view: (dist: number, polar: number, az: number, tx?: number, ty?: number, tz?: number) => {
+    if (tx !== undefined) controls.target.set(tx, ty ?? 1, tz ?? 0);
     camera.position.setFromSphericalCoords(dist, polar, az).add(controls.target);
     camera.lookAt(controls.target);
     controls.update();

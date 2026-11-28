@@ -145,6 +145,8 @@ export interface PaintOptions {
   peakClear?: number;
   /** 0..1：夜里亮色（雪）被月光提亮：月照雪峰。只在有星星的天气生效 */
   moonlit?: number;
+  /** 云雾脚：世界高度。此高度往上约 9 米内，颜色渐渐融进天气云色（远山脚融进云海，没有硬边） */
+  mistBase?: number;
 }
 
 export interface PaintMesh extends THREE.Mesh {
@@ -172,6 +174,7 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uHaze: { value: o.haze ?? 1 },
       uPeakClear: { value: o.peakClear ?? 0 },
       uMoonlit: { value: o.moonlit ?? 0 },
+      uMistY: { value: o.mistBase ?? -9999 },
       uStars: WORLD.uStars,
     },
     vertexShader: VERTEX_BODY,
@@ -189,6 +192,7 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
       uniform float uHaze;
       uniform float uPeakClear;
       uniform float uMoonlit;
+      uniform float uMistY;
       uniform float uStars;
       varying vec3 vW;
       varying vec3 vN;
@@ -259,6 +263,11 @@ export function paintMaterial(o: PaintOptions): THREE.ShaderMaterial {
         // 月照雪峰：夜里亮色的固有色（雪）泛冷银光
         float bright = smoothstep(0.72, 0.92, dot(baseCol, vec3(0.299, 0.587, 0.114)));
         col += mix(uLightCol, vec3(0.92, 0.94, 1.0), 0.4) * bright * uStars * uMoonlit * 0.42;
+
+        // 云雾脚：山脚融进云海（和云海用同一套云色与受光）
+        float mist = smoothstep(uMistY + 9.0, uMistY + 0.5, vW.y);
+        vec3 seaCol = mix(uCloudCol, uSkyBottom, 0.42) * 1.1 * (uLightCol * uLightK * 0.9 + uSkyTop * 0.08);
+        col = mix(col, seaCol, mist);
 
         // 天气饱和度（在雾和自发光之前：暖窗不被压灰）
         col = mix(vec3(dot(col, vec3(0.299, 0.587, 0.114))), col, uSat);
