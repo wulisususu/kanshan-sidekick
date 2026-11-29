@@ -259,9 +259,27 @@ body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: v
 .heart__stage, .heart__memory { flex: 1; min-height: 0; overflow: auto; padding: 2px 4px 6px; }
 .heart__memory { display: flex; flex-direction: column; }
 .heart__memory > .xy-live { flex: 1; min-height: 0; }
-.heart__act { display: flex; flex-direction: column; gap: 12px; animation: heartIn 0.45s ease-out; }
-/* 只做一点位移，不从透明开始：软件渲染下主循环很重时动画可能停在第 0 帧，不能因此整幕看不见 */
-@keyframes heartIn { from { transform: translateY(5px); } }
+.heart__act { display: flex; flex-direction: column; gap: 12px; }
+/*
+ * 切幕（ui/heart.ts 的 paint）：出幕 170ms 轻淡出上移 → 换内容 → 入幕 340ms 淡入落位，子项按 --d 错峰。
+ * 起点由 .is-entering 摆好，下一帧撤掉就走过渡；脚本在过渡该结束时强制落到最终态（软件渲染下过渡可能停在第 0 帧），
+ * 所以这里可以从透明开始。系统要求减少动态时全部关掉。
+ */
+.heart__stage { transition: opacity 0.17s ease-in, transform 0.17s ease-in; }
+.heart__stage.is-leaving { opacity: 0; transform: translateY(-6px); pointer-events: none; }
+.heart__act .act-in {
+  transition: opacity 0.34s cubic-bezier(0.22, 0.7, 0.25, 1) var(--d, 0ms), transform 0.34s cubic-bezier(0.22, 0.7, 0.25, 1) var(--d, 0ms),
+    box-shadow 0.7s ease-out var(--d, 0ms), clip-path 0.46s cubic-bezier(0.3, 0.6, 0.2, 1) var(--d, 0ms);
+}
+.heart__act.is-entering .act-in { opacity: 0; transform: translateY(9px); transition: none; }
+/* 亮窗：卡片从暗处浮上来，暖晕随后才亮起 */
+.heart__act.is-entering .heart-card.act-in { transform: translateY(12px) scale(0.985); box-shadow: 0 0 0 0 rgba(255, 214, 140, 0), 0 0 0 rgba(232, 160, 72, 0), 3px 4px 0 rgba(43, 34, 51, 0); }
+/* 后来呢：在聚焦的人物卡之后，从上往下展开 */
+.heart__act.is-entering .later.act-in { transform: translateY(-4px); clip-path: inset(0 0 100% 0); }
+@media (prefers-reduced-motion: reduce) {
+  .heart__stage, .heart__act .act-in { transition: none !important; }
+  .heart__stage.is-leaving, .heart__act.is-entering .act-in { opacity: 1; transform: none; clip-path: none; }
+}
 .ks-say { margin: 0; padding: 8px 14px; background: rgba(255, 252, 244, 0.7); border: 1px solid rgba(43, 34, 51, 0.16); border-radius: 15px 12px 16px 6px; max-width: 92%; }
 .ks-say b { display: inline-block; margin-right: 8px; font-size: 12px; color: #8a5a4c; letter-spacing: 0.08em; }
 .ks-say--wait { animation: hudBreath 1.8s ease-in-out infinite; }
@@ -296,8 +314,24 @@ body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: v
 .heart-card {
   display: flex; flex-direction: column; gap: 6px; padding: 12px 14px 10px; background: rgba(255, 249, 232, 0.86);
   border: 1.3px solid rgba(43, 34, 51, 0.3); border-radius: 18px 13px 20px 12px / 12px 20px 13px 18px;
-  box-shadow: 0 0 0 4px rgba(255, 214, 140, 0.16), 3px 4px 0 rgba(43, 34, 51, 0.07);
+  box-shadow: 0 0 0 4px rgba(255, 214, 140, 0.16), 0 6px 16px -10px rgba(232, 160, 72, 0.4), 3px 4px 0 rgba(43, 34, 51, 0.07);
+  transition: transform 0.28s cubic-bezier(0.22, 0.7, 0.25, 1), box-shadow 0.32s ease-out;
 }
+/* 悬停：轻轻上浮一点，窗里的暖晕亮一档；平滑过渡后停住，不持续抖动 */
+.heart__act--windows .heart-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 0 5px rgba(255, 214, 140, 0.3), 0 10px 22px -10px rgba(232, 160, 72, 0.55), 3px 6px 0 rgba(43, 34, 51, 0.06);
+}
+/* 第 2 幕紧凑一点：桌面端默认小窗高度下，一屏就能看到卡片底部的「我更像 TA」 */
+.heart__act--windows { gap: 9px; }
+.heart__act--windows .ks-say { padding: 6px 12px; }
+.heart__act--windows .heart-card { gap: 4px; padding: 9px 12px 8px; }
+.heart__act--windows .heart-card__quote { font-size: 13px; line-height: 1.6; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.heart__act--windows .heart-card__quote.is-open { display: block; -webkit-line-clamp: unset; overflow: visible; }
+.heart__act--windows .heart-card__q, .heart__act--windows .heart-card__cmt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+.heart-card__more { align-self: flex-start; margin-top: -2px; font-size: 12px; }
+.heart__act--windows .heart-card footer { padding-top: 2px; }
+.heart__act--windows .heart__ask { font-size: 14px; }
 .heart-card header { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; }
 .heart-card__who { font-size: 14.5px; }
 .heart-card__hl { font-size: 12px; color: #7a6b70; }
@@ -334,6 +368,20 @@ body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: v
 .notes li { padding: 8px 12px; background: rgba(255, 252, 244, 0.7); border-radius: 12px 9px 13px 8px; }
 .notes p { margin: 2px 0; white-space: pre-wrap; }
 @media (max-width: 640px) { .tidy { grid-template-columns: 1fr; } .heart__cards { grid-template-columns: 1fr; } }
+/*
+ * 矮窗口（桌面端默认小窗、网页 760×520）：页签和「回到岛上」挪到标题那一行的右边，原话收到 3 行，
+ * 把高度让给第 2 幕的亮窗卡片——一屏就能看到第一张卡底部的「我更像 TA」，不用每次先往下滚。
+ */
+@media (max-height: 560px) and (min-width: 480px) {
+  .room--heart { padding-top: 10px; }
+  .room--heart h2 { padding-right: 250px; }
+  .room--heart .room__tag { padding-right: 250px; font-size: 11.5px; }
+  .room--heart .room__back { position: absolute; top: 9px; right: 12px; padding: 3px 11px; font-size: 13px; }
+  .room--heart .room__body { margin: 6px 0 0; }
+  .room--heart .heart__tabs { position: absolute; top: 9px; right: 104px; }
+  .room--heart .heart__tab { padding: 2px 11px; font-size: 13px; }
+  .heart__act--windows .heart-card__quote { -webkit-line-clamp: 3; }
+}
 
 /* ---------- M7 听雨亭轻陪伴：手绘宣纸小气泡 + 角落小灯 ---------- */
 .sit-bubble {

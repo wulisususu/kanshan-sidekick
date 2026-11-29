@@ -54,4 +54,12 @@ npm run shots     # 截图回归：无头 Chrome + SwiftShader，四种天气各
 - **岛的记忆灯**（`src/scene/memoryLamps.ts`）：广场南沿 7 盏纸灯笼（灯笼本体并进 env 合批，网格数不变；亮灯只走 `GlowLayer`，不占墙面回弹名额），按天气上色；悬停只有「11 月 29 日 · 细雨夜的一盏灯」，没有天数、连续、徽章。桌面端存 `prefs.islandLamps`，单独跑存 `localStorage`。
 - 调试：`?open=tonglu|rain` 开场直达；`?clock=2026-11-29T23:00` 拨钟；`__stage.heart()`、`__stage.sit.say()`、`__stage.memoryLamps()`、`__stage.setClock(iso)`。
 
-状态：M7（已嵌入桌面端）。
+### M7.1 · 视觉与交互精修
+
+- **刘看山周围的方形暗影框**：辉光 / 雨雾通道的深度遮挡原来用全局 `scene.overrideMaterial`，盖掉了立牌和纸偶自己的 alpha 裁剪与顶点变形，整张 3.1×3.1 方形面片以不透明方块写进深度，把身后的路灯光晕、窗光、雨雾裁出一块方形阴影。现在 `Kanshan` / `KanshanPuppet` 各带 `userData.depthMat`（`colorWrite: false`、同一个顶点着色器、同样的 `a < 0.5` 裁剪），管线逐网格换材质（`depthRole()`：有 depthMat 的用自己的 / 半透明不写深度的跳过 / 其余不透明实体用通用只写深度材质）。网格数不变。
+- **心事剧场切幕**：`paint()` 改成两段：出幕 170ms 淡出上移（旧内容立即 `inert`）→ 换内容 → 入幕 340ms 淡入落位，子项按 `enterDelays()` 错峰（看山旁白先，亮窗卡片每张隔 90ms，卡片带一圈慢慢亮起的暖晕；第 3 幕「后来呢」排在聚焦的人物卡之后、从上往下展开）。连点只认最后一次；过渡该结束时脚本强制落到最终态，软件渲染下也不会停在透明的第 0 帧；`prefers-reduced-motion` 全部关掉。悬停亮窗卡片轻轻上浮、暖晕亮一档。
+- **第 2 幕一屏看到「我更像 TA」**：卡片内边距 / 行距收紧，原话先收成 4 行（矮窗口 3 行，带「展开全文」，原话一字不少都在，第 3 幕完整给出）；矮窗口（≤ 560px 高）里页签和「回到岛上」挪到标题那一行。
+- **听雨亭小气泡**再往上抬 18px（`SIT_BUBBLE_LIFT_PX`），不贴着亭子正中的小方灯笼。
+- 调试：`__stage.depthRoles()`（刘看山必须是 `own`）、`__stage.kanshanAt()`、`__stage.sit.head()`、`__stage.heart().moving`。
+
+状态：M7.1（已嵌入桌面端）。

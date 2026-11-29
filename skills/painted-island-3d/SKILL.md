@@ -95,7 +95,8 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 音景 | `soundscape.setWeather / setSport / setPref('ambient'\|'music')`、`update(weather.strike(), t)`；总线在 `audio/hub.ts`（sfx / ambient / music 三路 + 各自受开关控制的混响送出口，`setHidden()` 淡出挂起） | `audio/soundscape.ts`、`audio/hub.ts`、`ui/sound.ts` |
 | 运动公园玩法 | `ParkGame`（`present / start / stop / view() / pointer?() / restart?()`）；`PuppetRig` 共用纸偶身体（跑 / 跳 / 出脚 / 欢呼 / 懊恼）；`AimLine` 手绘虚线弧；足球场 `Venue.netHit()` 撞网鼓起，篮球场 `CourtVenue`（篮筐 / 篮板 / 投篮点 / `netKick()`） | `games/types.ts`、`games/rig.ts`、`games/aim.ts`、`games/penalty.ts`、`games/hoopShot.ts` |
 | 宿主嵌入 | `setHost({ mountPaper, mountRoom, juggleBest, assetBase, heart, lamps, startAt })`（必须在加载 `main.ts` 之前）：桌面端把真实页面挂进 `.paper__body` / `.room__body`，小岛只负责镜头和收放 | `host.ts`、`apps/desktop/src/renderer/src/stage/` |
-| 心事剧场（M7） | `new HeartTheatre(stage, back)`：同路人小屋推门后挂进 `.room__body`；分寸逻辑（危机词、热线、天色跟时间、后来呢、记忆灯）全在 `heart/logic.ts`，纯函数，桌面端单测直接测 | `ui/heart.ts`、`heart/logic.ts`、`heart/samples.ts` |
+| 心事剧场（M7） | `new HeartTheatre(stage, back)`：同路人小屋推门后挂进 `.room__body`；分寸逻辑（危机词、热线、天色跟时间、后来呢、记忆灯）全在 `heart/logic.ts`，纯函数，桌面端单测直接测；切幕走 `paint(html, after)`（出幕 → 换内容 → 错峰入幕，`enterDelays()`） | `ui/heart.ts`、`heart/logic.ts`、`heart/samples.ts` |
+| 深度遮挡材质 | 自定义着色器的网格挂 `userData.depthMat`；`depthRole(userData, mat)` 决定 own / skip / solid；`__stage.depthRoles()` 验收 | `painted/pipeline.ts`、`scene/kanshan.ts`、`scene/kanshanPuppet.ts` |
 | 听雨亭轻陪伴 / 记忆灯 | `SitCompanion`（固定文案气泡 + 角落小灯）；`MemoryLamps(glows, island.lampSpots)`（只用辉光精灵） | `ui/sitCompanion.ts`、`scene/memoryLamps.ts` |
 | 脚本调试 | `__stage.open(id)` 触发地标（`sports` 进漫游）、`__stage.facility('soccer')` 漫游时点设施、`__stage.home()`、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.manual = true` + `game.step(1/60, n)` 按固定 60fps 手动推进并返回逐帧姿态（软件渲染机上验步态）；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
 
@@ -171,8 +172,10 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 循环底噪别把首尾音量乘到 0 当"交叉淡化"：每圈都会塌出一个空拍（缓冲越短越明显）。多生成一段尾巴，用等功率曲线叠混进开头；`loopStart` 保持 0，用 `start(t, offset)` 错开各层相位。
 - 切岛 / 长距离运镜不要插经过近处物体的中间控制点：镜头会先贴近再猛地拉远。注视点直线移动、视距在对数空间插值，全程单调。
 - HTML 纸卡的类名先 grep 一遍再起：M6 计分条的小爱心叫 `.heart`（红字），心事剧场根节点一开始也叫 `.heart`，整张剧场的字都被染成了红色。新模块用带前缀的根类名（`.heart-theatre`）。
-- 纸卡的入场动画不要从 `opacity: 0` 开始：软件渲染下主循环一帧一两秒，CSS 动画 / 过渡可能停在第 0 帧，整幕内容就是透明的（截图里一片空白）。只做一点位移；跟着 3D 物体走的小气泡，淡入淡出在帧循环里按时间算。
+- 纸卡的入场动画从 `opacity: 0` 开始时，**必须有脚本兜底落到最终态**：软件渲染下主循环一帧一两秒，CSS 动画 / 过渡可能停在第 0 帧，整幕内容就是透明的（截图里一片空白）。心事剧场的做法：`.is-entering` 摆好起点 → 强制回流后撤掉 → 过渡该结束时（总时长 + 120ms）给子项设 `transition: none` 再撤掉入场类，直接跳到终点；真机上这时早已走完，看不出变化。跟着 3D 物体走的小气泡，淡入淡出在帧循环里按时间算。
+- 异步换幕（先出幕再换内容）后，不要在 `paint()` 之后同步去找新节点挂监听：输入、回车用容器上的事件委托，聚焦 / 滚动放进 `paint(html, after)` 的回调。出幕中旧内容设 `inert`，连点时取消上一次的定时器、只认最后一次。E2E 等 `heart().moving === false` 再读 DOM。
 - 换幕（`innerHTML` 整块替换）后把滚动位置放回顶部：点了下面的卡片再换幕，容器还停在原来的 `scrollTop`，新内容在可视区外面。
+- **辉光 / 雨雾通道的深度遮挡不能用全局 `scene.overrideMaterial`**：它会盖掉自定义着色器的 `discard` 和顶点变形。刘看山立牌是一整张方形面片，靠 alpha 裁出轮廓，被盖掉后整张方块写进深度，身后的路灯光晕、窗光、雨雾被裁出一块"方形贴纸暗影"。自定义裁剪 / 变形的网格要带 `userData.depthMat`（`colorWrite: false`，顶点变换与裁剪和主着色器一模一样）；半透明不写深度的网格在遮挡预渲染里跳过；见 `pipeline.ts` 的 `depthRole()`。新加纸片类角色、带 `discard` 的面片时一并补 depthMat。
 - 新加的小摆件（记忆灯的木桩 + 纸罩）用已有的 `CLS.detail` 参数加进 `env` 合批：着色参数相同就并进现有网格，网格数一个不涨；会亮的部分只走 `GlowLayer`，不要再占 `MAX_LAMPS`。
 
 ## 与原技能的差异

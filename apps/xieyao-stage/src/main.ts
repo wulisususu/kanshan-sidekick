@@ -24,7 +24,7 @@ import type { ParkGame } from './games/types';
 import { GlowLayer, makeLightningEffect, makeRainSystem, makeStars } from './painted/effects';
 import { skyMaterial, WORLD } from './painted/materials';
 import { WEATHER, type WeatherId } from './painted/palette';
-import { PaintedPipeline } from './painted/pipeline';
+import { PaintedPipeline, depthRole } from './painted/pipeline';
 import { Weather } from './painted/weather';
 import { buildIsland, rimR, topY, type Landmark } from './scene/island';
 import type { Facility } from './scene/sports';
@@ -511,6 +511,11 @@ roomCard.querySelector('.room__back')!.addEventListener('click', () => leaveRoom
 const KS_SCALE_SIT = 0.42;
 /** 亭中吊灯正挂在中心：看山坐到东南侧的坐凳边（面朝镜头），不被灯笼挡脸 */
 const SIT_OFF = new THREE.Vector3(0.5, 0, 0.34);
+/** 看山头顶在屏幕上的位置（听雨亭小气泡的锚点；气泡自己再往上抬一点） */
+function kanshanHead(): [number, number] {
+  const head = kanshan.mesh.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2.5 * kanshan.mesh.scale.y + 0.1, 0)).project(camera);
+  return [(head.x * 0.5 + 0.5) * innerWidth, (-head.y * 0.5 + 0.5) * innerHeight];
+}
 function sitShot() {
   const seat = island.rainSeat.clone().add(island.root.position);
   // 从亭子西北侧往东南看：看山坐在亭里，远处是亮着灯的小镇
@@ -906,6 +911,18 @@ let fpsAcc = 0, fpsN = 0;
     return ext ? gl.getParameter(ext.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER);
   },
   holdTween: (k: number | null) => { tweenHold = k; },
+  /** 辉光 / 雨雾通道深度遮挡的逐网格分工（刘看山立牌必须是 own：只按真实轮廓写深度） */
+  depthRoles: () => {
+    const n = { own: 0, skip: 0, solid: 0 };
+    scene.traverse((o) => {
+      const m = o as THREE.Mesh;
+      if (!m.isMesh || !o.userData.normalMat) return;
+      n[depthRole(o.userData, Array.isArray(m.material) ? m.material[0] : m.material)]++;
+    });
+    return { ...n, kanshan: depthRole(kanshan.mesh.userData, kanshan.mesh.material as THREE.Material) };
+  },
+  /** 刘看山立牌脚下的世界坐标（近景截图对准用） */
+  kanshanAt: () => kanshan.mesh.getWorldPosition(new THREE.Vector3()).toArray(),
   /** 脚本用：软件渲染机上让小游戏按真实时间走（同 ?dtmax=1；真机 60fps 不受影响） */
   setDtMax: (s: number) => { DT_MAX = Math.min(2, Math.max(0.05, s)); },
   view: (dist: number, polar: number, az: number, tx?: number, ty?: number, tz?: number) => {
@@ -1010,7 +1027,7 @@ let fpsAcc = 0, fpsN = 0;
   tap: () => game().tap(performance.now()),
   /** M7 脚本用：心事剧场当前幕、听雨亭气泡、记忆灯、拨钟 */
   heart: () => theatre?.state() ?? null,
-  sit: { say: (hold?: number) => companion.say(hold), line: () => companion.last, poke: () => companion.poke(), toStory: () => sitToRoom() },
+  sit: { say: (hold?: number) => companion.say(hold), line: () => companion.last, poke: () => companion.poke(), toStory: () => sitToRoom(), head: () => kanshanHead() },
   memoryLamps: () => memLamps.screen(camera, island.root.position, innerWidth, innerHeight),
   setClock: (iso: string | null) => { clockOverride = iso === null ? null : Date.parse(iso); },
   weather: () => weather.current,
@@ -1051,8 +1068,8 @@ function frame(now: number) {
   glows.scene.position.copy(island.root.position);
   kanshan.update(t, camera);
   if (companion.active) {
-    const head = kanshan.mesh.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2.5 * kanshan.mesh.scale.y + 0.1, 0)).project(camera);
-    companion.place((head.x * 0.5 + 0.5) * innerWidth, (-head.y * 0.5 + 0.5) * innerHeight);
+    const [hx, hy] = kanshanHead();
+    companion.place(hx, hy);
   }
   for (const l of landmarks) {
     if (!l.group) continue;

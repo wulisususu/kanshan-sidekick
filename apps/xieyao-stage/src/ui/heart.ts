@@ -34,6 +34,29 @@ export interface TheatreStage {
 
 type Act = 'open' | 'crisis' | 'loading' | 'windows' | 'later' | 'reply' | 'done';
 
+/** 切幕节奏（毫秒）：出幕轻淡出上移 → 换内容 → 入幕柔润淡入落位，子项错峰 */
+export const ACT_OUT_MS = 170;
+export const ACT_IN_MS = 340;
+/** 第 2 幕亮窗卡片之间的错峰；其余子项之间的错峰 */
+export const CARD_STAGGER_MS = 90;
+export const ITEM_STAGGER_MS = 60;
+
+/**
+ * 每个入场子项的延迟：看山旁白先出来，亮窗卡片一张接一张，卡片后面的东西排在最后一张卡之后；
+ * 第 3 幕「后来呢」排在聚焦的人物卡之后展开。纯函数，单测直接测。
+ */
+export function enterDelays(kinds: ('say' | 'card' | 'cards' | 'later' | 'item')[]): number[] {
+  let d = 0;
+  return kinds.map((k) => {
+    const at = d;
+    if (k === 'say') d += 110;
+    else if (k === 'card') d += CARD_STAGGER_MS;
+    else if (k === 'later') d += 120;
+    else d += ITEM_STAGGER_MS;
+    return at;
+  });
+}
+
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
 /** 网页原型（没有宿主）：示意剧本 + 本页暂存 */
@@ -74,6 +97,10 @@ export class HeartTheatre {
   private exit: 'self' | 'next' | 'night' | null = null;
   private seq = 0;
   private alive = true;
+  /** 切幕定时器：连点 / 快速切幕时全部取消，不让上一幕的回调落到下一幕上 */
+  private timers: number[] = [];
+  /** 正在等出幕结束的那一幕 */
+  private pending: { html: string; after?: () => void } | null = null;
 
   constructor(private readonly stage: TheatreStage, private readonly back: () => void, private readonly h: HeartHost = host.heart ?? standalone) {
     const el = document.createElement('div');
@@ -93,17 +120,104 @@ export class HeartTheatre {
       if (t) this.tab(t as 'stage' | 'memory');
     });
     this.body.addEventListener('click', (e) => this.onClick(e));
+    // 事件委托：换幕是异步的（先出幕再换内容），不在 paint 之后同步去找新节点挂监听
+    this.body.addEventListener('keydown', (e) => {
+      const t = e.target as HTMLElement;
+      if (e.key === 'Enter' && t.matches('.heart__note input') && this.mood) { e.preventDefault(); void this.openWindows(false); }
+    });
+    this.body.addEventListener('input', (e) => {
+      const t = e.target as HTMLElement;
+      if (t.matches('.heart__text')) this.draft = (t as HTMLTextAreaElement).value;
+    });
     this.renderOpen();
   }
 
-  /** 换一幕：整张换掉，并把滚动位置放回顶上（点了下面的卡片再换幕，不能停在半截空白处） */
-  private paint(html: string) {
-    this.body.innerHTML = html;
-    for (let e: HTMLElement | null = this.body; e && e !== document.body; e = e.parentElement) e.scrollTop = 0;
+  /** 不做过渡：系统要求减少动态、页签切走了、或者剧场还没有内容（第一幕跟着推门转场一起出现） */
+  private calm() {
+    return this.body.hidden || !this.body.firstElementChild || matchMedia('(prefers-reduced-motion: reduce)').matches;
+  }
+
+  private clearTimers() {
+    for (const t of this.timers) clearTimeout(t);
+    this.timers.length = 0;
+  }
+
+  /**
+   * 换一幕：出幕（约 170ms 淡出上移，旧内容立即不可点）→ 整张换掉、滚动放回顶上 → 入幕（约 340ms 淡入落位，子项错峰）。
+   * 连点时上一次的定时器全部取消，只认最后一次；`after` 在新内容进 DOM 后同步执行（聚焦、滚动）。
+   */
+  private paint(html: string, after?: () => void) {
+    this.clearTimers();
+    this.settle(this.body.firstElementChild as HTMLElement | null);
+    if (this.pending || !this.calm()) {
+      // 已经在出幕：沿用这次出幕，只把要换上的内容换成最新的
+      const leaving = Boolean(this.pending);
+      this.pending = { html, after };
+      this.body.inert = true;
+      this.body.classList.add('is-leaving');
+      this.timers.push(window.setTimeout(() => this.swap(), leaving ? ACT_OUT_MS / 2 : ACT_OUT_MS));
+      return;
+    }
+    this.pending = { html, after };
+    this.swap();
+  }
+
+  private swap() {
+    const p = this.pending;
+    this.pending = null;
+    if (!p || !this.alive) return;
+    const b = this.body;
+    // 出幕的淡出不能在入幕时再倒放一遍：先关掉容器的过渡，直接回到不透明
+    b.style.transition = 'none';
+    b.classList.remove('is-leaving');
+    b.inert = false;
+    b.innerHTML = p.html;
+    for (let e: HTMLElement | null = b; e && e !== document.body; e = e.parentElement) e.scrollTop = 0;
+    void b.offsetWidth;
+    b.style.transition = '';
+    this.enter(b.firstElementChild as HTMLElement | null);
+    p.after?.();
+  }
+
+  /** 入幕：子项先摆在「略低、透明」的起点，下一帧撤掉起点类，靠 CSS 过渡错峰落位 */
+  private enter(sec: HTMLElement | null) {
+    if (!sec || matchMedia('(prefers-reduced-motion: reduce)').matches || this.body.hidden) return;
+    const items: HTMLElement[] = [];
+    const kinds: Parameters<typeof enterDelays>[0] = [];
+    for (const c of Array.from(sec.children) as HTMLElement[]) {
+      if (c.classList.contains('heart__cards')) {
+        for (const card of Array.from(c.children) as HTMLElement[]) { items.push(card); kinds.push('card'); }
+        continue;
+      }
+      items.push(c);
+      kinds.push(c.classList.contains('ks-say') ? 'say' : c.classList.contains('heart-card') ? 'card' : c.classList.contains('later') ? 'later' : 'item');
+    }
+    const delays = enterDelays(kinds);
+    items.forEach((el, i) => { el.classList.add('act-in'); el.style.setProperty('--d', `${delays[i]}ms`); });
+    sec.classList.add('is-entering');
+    void sec.offsetWidth;
+    sec.classList.remove('is-entering');
+    const total = ACT_IN_MS + (delays[delays.length - 1] ?? 0);
+    // 兜底：过渡该结束的时候强制落到最终态。软件渲染（E2E）下主循环一帧一两秒，CSS 过渡可能停在第 0 帧，
+    // 不能因此整幕长期透明；真机上这时过渡早已走完，看不出任何变化
+    this.timers.push(window.setTimeout(() => this.settle(sec), total + 120));
+  }
+
+  /** 落到最终态：取消还在跑的入场过渡（transition: none 会让它直接跳到终点），再交还给悬停等常规过渡 */
+  private settle(sec: HTMLElement | null) {
+    if (!sec) return;
+    sec.classList.remove('is-entering');
+    const items = Array.from(sec.querySelectorAll<HTMLElement>('.act-in'));
+    if (!items.length) return;
+    for (const el of items) el.style.transition = 'none';
+    void sec.offsetWidth;
+    for (const el of items) { el.classList.remove('act-in'); el.style.transition = ''; el.style.removeProperty('--d'); }
   }
 
   dispose() {
     this.alive = false;
+    this.clearTimers();
+    this.pending = null;
     this.unmountMemory?.();
     this.unmountMemory = null;
   }
@@ -113,6 +227,8 @@ export class HeartTheatre {
     return {
       act: this.act, mood: this.mood, attitude: this.attitude, stories: this.stories.length, source: this.result?.ok ? this.result.source : null,
       chosen: this.chosen?.id ?? null, exit: this.exit, draft: this.draft, tab: this.memoryBox.hidden ? 'stage' : 'memory',
+      /** 正在切幕（出幕中 / 入场子项还没落位） */
+      moving: Boolean(this.pending) || Boolean(this.body.querySelector('.act-in')),
     };
   }
 
@@ -163,8 +279,6 @@ export class HeartTheatre {
           <button type="button" class="btn-link" data-go="skip">跳过，随便看看</button>
         </div>
       </section>`);
-    const input = this.body.querySelector<HTMLInputElement>('.heart__note input')!;
-    input.addEventListener('keydown', (e) => { if (e.key === 'Enter' && this.mood) { e.preventDefault(); void this.openWindows(false); } });
   }
 
   // ---------- 危机护栏 ----------
@@ -227,6 +341,7 @@ export class HeartTheatre {
         </header>
         <p class="heart-card__q">${esc(s.questionTitle)}</p>
         <blockquote class="heart-card__quote">${esc(text)}</blockquote>
+        ${focus ? '' : '<button type="button" class="btn-link heart-card__more" data-more hidden>展开全文</button>'}
         ${votes ? `<p class="heart-card__votes">${esc(votes)}</p>` : ''}
         ${s.comment ? `<p class="heart-card__cmt">评论区有人对 TA 说：“${esc(s.comment.content)}”</p>` : ''}
         <footer>${src}${focus ? '' : `<button type="button" class="chip chip--like" data-like="${esc(s.id)}">我更像 TA</button>`}</footer>
@@ -247,7 +362,13 @@ export class HeartTheatre {
         <div class="heart__row">
           ${n ? '<button type="button" class="btn-link" data-go="reply">都不太像，只是看看</button>' : '<button type="button" class="btn-ink" data-go="sit">去听雨亭坐坐</button><button type="button" class="btn-link" data-go="reply">换我说说</button>'}
         </div>
-      </section>`);
+      </section>`, () => {
+      // 第 2 幕原话先收成几行（小窗口一屏就能看到「我更像 TA」）；真的被收起来的才给「展开全文」，原话一字不少都在
+      this.body.querySelectorAll<HTMLElement>('.heart-card__quote').forEach((q) => {
+        const more = q.nextElementSibling as HTMLElement | null;
+        if (more?.matches('[data-more]')) more.hidden = q.scrollHeight <= q.clientHeight + 1;
+      });
+    });
   }
 
   // ---------- 第 3 幕 ----------
@@ -270,9 +391,10 @@ export class HeartTheatre {
           <button type="button" class="btn-ink" data-go="reply">换我说说</button>
           <button type="button" class="btn-link" data-go="sit">坐一会儿就好</button>
         </div>
-      </section>`);
-    // 小窗口里人物卡就占满一屏：把「后来呢」挪进视野（卡片往上滚一点就能再读）
-    this.body.querySelector<HTMLElement>('.later')?.scrollIntoView({ block: 'nearest' });
+      </section>`, () => {
+      // 小窗口里人物卡就占满一屏：把「后来呢」挪进视野（卡片往上滚一点就能再读）
+      this.body.querySelector<HTMLElement>('.later')?.scrollIntoView({ block: 'nearest' });
+    });
   }
 
   // ---------- 第 4 幕 ----------
@@ -304,10 +426,10 @@ export class HeartTheatre {
           </div>
         </div>
         <p class="heart__msg" aria-live="polite"></p>
-      </section>`);
-    const ta = this.body.querySelector<HTMLTextAreaElement>('.heart__text')!;
-    ta.addEventListener('input', () => { this.draft = ta.value; });
-    setTimeout(() => ta.focus({ preventScroll: true }), 200);
+      </section>`, () => {
+      const ta = this.body.querySelector<HTMLTextAreaElement>('.heart__text')!;
+      this.timers.push(window.setTimeout(() => ta.focus({ preventScroll: true }), 200));
+    });
   }
 
   private tidy() {
@@ -427,6 +549,13 @@ export class HeartTheatre {
     if (att) {
       this.attitude = att.dataset.att as WeatherAttitude;
       this.body.querySelectorAll('[data-att]').forEach((b) => b.setAttribute('aria-checked', String(b === att)));
+      return;
+    }
+    const more = t.closest<HTMLElement>('[data-more]');
+    if (more) {
+      const q = more.previousElementSibling as HTMLElement;
+      const open = q.classList.toggle('is-open');
+      more.textContent = open ? '收起' : '展开全文';
       return;
     }
     const like = t.closest<HTMLElement>('[data-like]');

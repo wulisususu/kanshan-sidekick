@@ -22,6 +22,19 @@ export interface PipelineOptions {
   quality: 'high' | 'low';
 }
 
+/**
+ * 辉光 / 雨雾通道深度遮挡时，一张网格该怎么画（纯函数，单测直接测）：
+ *   own   = 用自己的 `userData.depthMat`（刘看山立牌、纸偶：同样的顶点变换 + alpha 裁剪，只按真实轮廓写深度）
+ *   skip  = 这一步藏起来（主材质半透明且不写深度，或标了 `userData.noDepth`）
+ *   solid = 用通用的只写深度材质（不透明实体）
+ */
+export type DepthRole = 'own' | 'skip' | 'solid';
+export function depthRole(userData: { depthMat?: unknown; noDepth?: boolean }, main: { transparent: boolean; depthWrite: boolean } | undefined): DepthRole {
+  if (userData.depthMat) return 'own';
+  if (userData.noDepth || (main && main.transparent && !main.depthWrite)) return 'skip';
+  return 'solid';
+}
+
 export class PaintedPipeline {
   readonly composite: THREE.ShaderMaterial;
   private rtMain: THREE.WebGLRenderTarget;
@@ -209,6 +222,27 @@ export class PaintedPipeline {
     this.composite.uniforms.uPaperScale.value.set(W / 1024, H / 1024);
   }
 
+  /**
+   * 辉光 / 雨雾通道的深度遮挡：不用全局 `scene.overrideMaterial`——那会盖掉纸片人自己的 alpha 裁剪和顶点变形，
+   * 整张方形面片写进深度，身后的光晕、窗光、雨雾被裁出一块方形暗影；半透明不写深度的网格也会误写深度。
+   * 在法线通道已换好的基础上逐网格切换：
+   *   - 有 `userData.depthMat` 的（刘看山立牌、纸偶）用自己的轮廓深度材质；
+   *   - 主材质半透明且不写深度的（或标了 `userData.noDepth`）这一步藏起来；
+   *   - 其余不透明实体用 `depthOnly`。
+   * 恢复和法线通道共用 swapped / hidden 两张表。
+   */
+  private useDepthMaterials() {
+    for (const s of this.swapped) {
+      const o = s.obj;
+      const role = depthRole(o.userData, Array.isArray(s.mat) ? s.mat[0] : s.mat);
+      if (role === 'own') o.material = o.userData.depthMat as THREE.Material;
+      else if (role === 'skip') {
+        o.visible = false;
+        this.hidden.push(o);
+      } else o.material = this.depthOnly;
+    }
+  }
+
   render() {
     const r = this.renderer;
     const prevClear = r.getClearColor(new THREE.Color());
@@ -238,25 +272,22 @@ export class PaintedPipeline {
     r.clear();
     r.render(this.scene, this.camera);
 
-    // 3. 辉光通道（半分辨率）：先写深度做遮挡，再叠光晕与星空
+    // 3. 辉光通道（半分辨率）：先写深度做遮挡（按网格换深度材质，见 useDepthMaterials），再叠光晕与星空
     r.setRenderTarget(this.rtGlow);
     r.setClearColor(0x000000, 0);
     r.clear();
-    this.scene.overrideMaterial = this.depthOnly;
+    this.useDepthMaterials();
     r.render(this.scene, this.camera);
-    this.scene.overrideMaterial = null;
     const auto = r.autoClear;
     r.autoClear = false;
     r.render(this.glowScene, this.camera);
     r.autoClear = auto;
 
-    // 4. 氛围特效通道（全分辨率）：同样写深度遮挡，再渲染细雨丝、雨雾、水花、分形闪电
+    // 4. 氛围特效通道（全分辨率）：同样的深度遮挡材质（第 3 步已换好），再渲染细雨丝、雨雾、水花、分形闪电
     r.setRenderTarget(this.rtFx);
     r.setClearColor(0x000000, 0);
     r.clear();
-    this.scene.overrideMaterial = this.depthOnly;
     r.render(this.scene, this.camera);
-    this.scene.overrideMaterial = null;
     r.autoClear = false;
     r.render(this.fxScene, this.camera);
     r.autoClear = auto;

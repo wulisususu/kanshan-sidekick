@@ -7,6 +7,8 @@ import { SIT_DELAY_MAX, SIT_DELAY_MIN, SIT_LINES } from '../heart/logic';
 
 const SHOW_MS = 6200;
 const FADE_MS = 900;
+/** 气泡下沿离看山头顶再抬高一点：不贴着亭子正中挂的小方灯笼 */
+export const SIT_BUBBLE_LIFT_PX = 18;
 
 export class SitCompanion {
   private bubble: HTMLElement;
@@ -74,14 +76,14 @@ export class SitCompanion {
     this.hideTimer = window.setTimeout(() => { this.bubble.hidden = true; this.schedule(); }, hold + FADE_MS);
   }
 
-  /** 每帧跟着看山的屏幕位置（头顶上方） */
+  /** 每帧跟着看山的屏幕位置（头顶上方，再抬 SIT_BUBBLE_LIFT_PX） */
   place(x: number, y: number) {
     if (this.bubble.hidden) return;
     const age = performance.now() - this.shownAt;
     const a = Math.min(1, age / FADE_MS, Math.max(0, (this.showMs + FADE_MS - age) / FADE_MS));
     this.bubble.style.opacity = a.toFixed(3);
     this.bubble.style.left = `${Math.round(x)}px`;
-    this.bubble.style.top = `${Math.round(y)}px`;
+    this.bubble.style.top = `${Math.round(y - SIT_BUBBLE_LIFT_PX)}px`;
   }
 
   private schedule() {

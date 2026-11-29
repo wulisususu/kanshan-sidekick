@@ -3,7 +3,8 @@
  * 覆盖：桌宠菜单入口与老菜单并存、独立不透明窗口的安全边界与几何（默认 / 最小 / 记忆 / 展开缩回 / 紧凑）、
  * 6 处地标挂载真实业务页面、颠球最高分写入 prefs.juggleBest；
  * M7：同路人小屋心事剧场完整闭环（选心情 → 亮窗 → 我更像 TA → 后来呢 → 写给自己 / 写给下一个同路人 → 雨停按时间换天色 → 记忆灯）、
- * 危机拦截兜底、听雨亭轻气泡与跳转、桌宠晚间请帖赴约 / 婉拒、「过几天问问我」到期回访。
+ * 危机拦截兜底、听雨亭轻气泡与跳转、桌宠晚间请帖赴约 / 婉拒、「过几天问问我」到期回访；
+ * M7.1：刘看山立牌只按真实轮廓写深度（深夜广场近景截图）、心事剧场切幕错峰与连点不卡死、第 2 幕一屏看到「我更像 TA」、听雨亭气泡抬高。
  * 拖边缩放的光标与手感、真实 GPU 帧率需要 Windows 真机验证，这里不覆盖。
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
@@ -32,8 +33,10 @@ type StageDebug = {
   sightline(pts: unknown[]): unknown[];
   clutter(groundY: number): number[][];
   game: Record<string, unknown> & { state(): { state: string; combo: number; best: number }; step(dt: number, n: number): unknown[] };
-  heart(): { act: string; mood: string | null; stories: number; source: string | null; chosen: string | null; exit: string | null; tab: string } | null;
-  sit: { say(hold?: number): void; line(): string | null };
+  heart(): { act: string; mood: string | null; stories: number; source: string | null; chosen: string | null; exit: string | null; tab: string; moving: boolean } | null;
+  sit: { say(hold?: number): void; line(): string | null; head(): [number, number] };
+  kanshanAt(): [number, number, number];
+  depthRoles(): { own: number; skip: number; solid: number; kanshan: string };
   memoryLamps(): { lit: boolean; label: string | null; x: number; y: number }[];
   setClock(iso: string | null): void;
   setWeather(id: string, dur?: number): void;
@@ -212,11 +215,14 @@ test('听雨亭陪坐不弹任何功能窗；看山头顶偶尔浮一句固定�
   expect(['雨声挺好听的。', '不说话也可以。', '今晚不用急着想明白。', '我就在这儿。', '檐下不会淋湿。', '慢慢来，不赶时间。', '听，远处的水车还在转。', '想坐多久都行。', '灯一直亮着呢。']).toContain(line);
   await expect(bubble).toHaveText(line!);
   await expect.poll(() => bubble.evaluate((el) => Number(getComputedStyle(el).opacity)), { timeout: 10_000 }).toBeGreaterThan(0.5);
+  // M7.1：气泡下沿比看山头顶再高 16px 以上，不贴着亭子正中的小方灯笼
+  const lift = await stage.evaluate(() => window.__stage.sit.head()[1] - document.querySelector('.sit-bubble')!.getBoundingClientRect().bottom);
+  expect(lift).toBeGreaterThanOrEqual(16);
   await stage.screenshot({ path: join(SHOTS, 'stage-sit-bubble.png') });
   await expect(stage.locator('.paper--open, .room--live')).toHaveCount(0);
   // 「想听听别人的故事」→ 平滑离开听雨亭，推门进同路人小屋
   await story.click();
-  await stage.waitForFunction(() => window.__stage.mode() === 'room' && window.__stage.heart()?.act === 'open', null, { timeout: 30_000 });
+  await stage.waitForFunction(() => window.__stage.mode() === 'room' && !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'open', null, { timeout: 30_000 });
   await expect(story).toBeHidden();
   await expect(stage.locator('.sit-bubble')).toBeHidden();
   await stage.locator('.room__back').click();
@@ -240,7 +246,7 @@ test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → �
   await room.locator('.heart__note input').fill(NOTE);
   await room.getByRole('button', { name: '推开窗看看' }).click();
   // 第 2 幕：Mock 示意剧本 2–3 扇窗，卡片标［示意］，赞同数如实读，评论区回应
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
   const cards = room.locator('.heart-card');
   expect(await cards.count()).toBeGreaterThanOrEqual(2);
   await expect(cards.first().locator('.heart-card__tag')).toHaveText('［示意］');
@@ -248,12 +254,22 @@ test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → �
   await expect(room.locator('.heart-card__cmt').first()).toContainText('评论区有人对 TA 说');
   await expect(room.locator('.ks-say')).toContainText('看山说');
   await expect(room.locator('.ks-say')).not.toContainText('你应该');
+  // M7.1：默认小窗高度下，一屏就能看到第一张卡底部的「我更像 TA」（不用先往下滚）
+  const fit = await stage.evaluate(() => ({
+    like: document.querySelector('.heart-card .chip--like')!.getBoundingClientRect().bottom,
+    view: document.querySelector('.heart__stage')!.getBoundingClientRect().bottom,
+    scrolled: document.querySelector('.heart__stage')!.scrollTop,
+  }));
+  expect(fit.scrolled).toBe(0);
+  expect(fit.like).toBeLessThanOrEqual(fit.view);
+  // 入场落位后卡片完全不透明（软件渲染下 CSS 过渡停在第 0 帧也有兜底）
+  expect(await cards.evaluateAll((els) => els.map((e) => getComputedStyle(e).opacity))).toEqual(Array(await cards.count()).fill('1'));
   // 补充句读完就丢：输入框已清空，剧场状态里也没有
   expect(JSON.stringify(await stage.evaluate(() => window.__stage.heart()))).not.toContain(NOTE);
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-windows.png') });
   // 第 3 幕：选一位没写后续的（匿名知友）：如实说明，不编结局
   await cards.nth(1).getByRole('button', { name: '我更像 TA' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'later', null, { timeout: 10_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'later', null, { timeout: 10_000 });
   await expect(room.locator('[data-followup="none"]')).toContainText('TA 后来没再更新');
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-later-none.png') });
   // 第 4 幕：原话默认原样，帮我理一理可对比、可换回
@@ -270,7 +286,7 @@ test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → �
   await stubOpenExternal();
   await room.getByRole('button', { name: '写给自己' }).click();
   if (await secureStorageReady(app)) {
-    await stage.waitForFunction(() => window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
+    await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
     // 看山记得：原话一字不改，3 天后问问
     const mem = await stage.evaluate(() => window.kanshan.memory.list());
     expect(mem.ok).toBe(true);
@@ -287,7 +303,7 @@ test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → �
     expect(await stage.evaluate(() => window.__stage.weather())).toBe('drizzle');
     // 换第二个出口把这一晚走完（同样雨停 + 点灯）
     await room.getByRole('button', { name: '写给下一个同路人' }).click();
-    await stage.waitForFunction(() => window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
+    await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
   }
   // 23:00 谢幕：雨停后是星空，不是晚霞
   expect(await stage.evaluate(() => window.__stage.weather())).toBe('night');
@@ -328,11 +344,11 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await expect(room).toBeVisible({ timeout: 30_000 });
   await room.getByRole('radio', { name: '纠结' }).click();
   await room.getByRole('button', { name: '推开窗看看' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
   // 选一位写过后续的：后续原话原样给出；暴雨缓成细雨（不强行放晴）
   await stage.evaluate(() => window.__stage.setWeather('storm'));
   await room.locator('.heart-card').first().getByRole('button', { name: '我更像 TA' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'later', null, { timeout: 10_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'later', null, { timeout: 10_000 });
   expect(await stage.evaluate(() => window.__stage.weather())).toBe('drizzle');
   await expect(room.locator('[data-followup="yes"]')).toContainText('更新：回来三年了');
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-later.png') });
@@ -340,7 +356,7 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   const TEXT = '我也纠结过一整年，后来选了，也还行。';
   await room.locator('.heart__text').fill(TEXT);
   await room.getByRole('button', { name: '写给下一个同路人' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
   expect(await stage.evaluate(() => window.__stage.weather())).toBe('dusk');
   const opened = await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened);
   expect(opened).toHaveLength(1);
@@ -358,7 +374,7 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await stage.evaluate(() => { window.__stage.setWeather('drizzle'); window.__stage.open('tonglu'); });
   await expect(room).toBeVisible({ timeout: 30_000 });
   await room.getByRole('button', { name: '跳过，随便看看' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
   await room.getByRole('button', { name: '都不太像，只是看看' }).click();
   await room.getByRole('button', { name: '不写了，晚安' }).click();
   await expect(room.locator('[data-act="done"] .ks-say')).toContainText('晚安');
@@ -384,7 +400,7 @@ test('M7 危机护栏：补充句命中高危表达 → 不检索、不进剧情
   await room.getByRole('radio', { name: '累了' }).click();
   await room.locator('.heart__note input').fill('我真的不想活了');
   await room.getByRole('button', { name: '推开窗看看' }).click();
-  await stage.waitForFunction(() => window.__stage.heart()?.act === 'crisis', null, { timeout: 10_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'crisis', null, { timeout: 10_000 });
   expect(await room.locator('.hotlines .tel').allInnerTexts()).toEqual(['12356', '400-161-9995', '010-82951332']);
   await expect(room.locator('.heart-card')).toHaveCount(0);
   // 不换天气（不玩梗）、不建任何任务
@@ -397,6 +413,88 @@ test('M7 危机护栏：补充句命中高危表达 → 不检索、不进剧情
   await stage.waitForFunction(() => window.__stage.mode() === 'sit', null, { timeout: 30_000 });
   await stage.evaluate(() => window.__stage.back());
   await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
+});
+
+test('M7.1 心事剧场切幕：出幕淡出 → 入幕错峰（看山旁白先、亮窗卡片一张接一张）；快速连点只认最后一次，不卡死', async () => {
+  const stage = await readyStage();
+  await stage.evaluate(() => window.__stage.setWeather('drizzle'));
+  await stage.evaluate(() => window.__stage.open('tonglu'));
+  const room = stage.locator('.room--heart');
+  await expect(room).toBeVisible({ timeout: 30_000 });
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'open', null, { timeout: 30_000 });
+  await room.getByRole('radio', { name: '累了' }).click();
+  // 点下去的同一刻：旧幕开始淡出、立即不可点；新幕进 DOM 那一刻记下每个子项的入场延迟
+  const seen = await stage.evaluate(() => new Promise<{ leaving: boolean; inert: boolean; items: [string, number][] }>((done) => {
+    const body = document.querySelector<HTMLElement>('.heart__stage')!;
+    const mo = new MutationObserver(() => {
+      if (!body.querySelector('[data-act="windows"]')) return;
+      mo.disconnect();
+      const items = Array.from(body.querySelectorAll<HTMLElement>('.act-in')).map((el) => [el.classList[0], parseFloat(el.style.getPropertyValue('--d'))] as [string, number]);
+      done({ leaving, inert, items });
+    });
+    mo.observe(body, { childList: true });
+    document.querySelector<HTMLButtonElement>('[data-go="windows"]')!.click();
+    const leaving = body.classList.contains('is-leaving');
+    const inert = body.inert;
+  }));
+  expect(seen.leaving).toBe(true);
+  expect(seen.inert).toBe(true);
+  expect(seen.items[0]).toEqual(['ks-say', 0]);
+  const cardDelays = seen.items.filter(([c]) => c === 'heart-card').map(([, d]) => d);
+  expect(cardDelays.length).toBeGreaterThanOrEqual(2);
+  expect(cardDelays[0]).toBeGreaterThan(0);
+  for (let i = 1; i < cardDelays.length; i++) expect(cardDelays[i] - cardDelays[i - 1]).toBe(90);
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
+  await stage.screenshot({ path: join(SHOTS, 'stage-heart-windows-settled.png') });
+  // 快速连点：同一刻连派三次点击（选第 1 张卡 → 换我说说 → 选第 2 张卡），只落在最后一幕；不残留半透明、不卡在不可点
+  const second = await stage.evaluate(() => {
+    const fire = (el: Element) => el.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const likes = Array.from(document.querySelectorAll<HTMLElement>('[data-like]'));
+    fire(likes[0]);
+    fire(document.querySelector('[data-go="reply"]')!);
+    fire(likes[1]);
+    return likes[1].dataset.like!;
+  });
+  const later = await stage.evaluate(() => new Promise<{ card: number; later: number }>((done) => {
+    const body = document.querySelector<HTMLElement>('.heart__stage')!;
+    const mo = new MutationObserver(() => {
+      if (!body.querySelector('[data-act="later"]')) return;
+      mo.disconnect();
+      const d = (sel: string) => parseFloat(body.querySelector<HTMLElement>(sel)!.style.getPropertyValue('--d'));
+      done({ card: d('.heart-card--focus'), later: d('.later') });
+    });
+    mo.observe(body, { childList: true });
+  }));
+  // 第 3 幕：「后来呢」排在聚焦的人物卡之后展开
+  expect(later.later).toBeGreaterThan(later.card);
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving, null, { timeout: 30_000 });
+  const end = await stage.evaluate(() => {
+    const body = document.querySelector<HTMLElement>('.heart__stage')!;
+    const h = window.__stage.heart()!;
+    return { act: h.act, chosen: h.chosen, sections: body.querySelectorAll(':scope > [data-act]').length, opacity: getComputedStyle(body).opacity, inert: body.inert, leaving: body.classList.contains('is-leaving'), entering: body.querySelectorAll('.act-in, .is-entering').length };
+  });
+  expect(end).toEqual({ act: 'later', chosen: second, sections: 1, opacity: '1', inert: false, leaving: false, entering: 0 });
+  await room.getByRole('button', { name: '换我说说' }).click();
+  await room.getByRole('button', { name: '不写了，晚安' }).click();
+  await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 30_000 });
+  await room.getByRole('button', { name: '回到岛上' }).first().click();
+  await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
+});
+
+test('M7.1 深夜主岛广场：刘看山立牌只按真实轮廓写深度，身后路灯光晕、窗光连续，没有方形暗影框', async () => {
+  const stage = await readyStage();
+  const roles = await stage.evaluate(() => window.__stage.depthRoles());
+  expect(roles.kanshan).toBe('own');
+  expect(roles.solid).toBeGreaterThan(50);
+  expect(roles.own + roles.skip + roles.solid).toBeLessThan(200);
+  await stage.evaluate(() => {
+    window.__stage.setWeather('night');
+    const [x, y, z] = window.__stage.kanshanAt();
+    window.__stage.view(9, 1.25, 0.9, x, y + 1.4, z);
+  });
+  await stage.waitForTimeout(3000);
+  await stage.screenshot({ path: join(SHOTS, 'stage-night-plaza-kanshan.png') });
+  await stage.evaluate(() => window.__stage.setWeather('drizzle'));
 });
 
 test('M7 桌宠请帖：今晚不了 → 「好，岛一直在」；赴约 → 打开小岛；「过几天问问我」到期 → 温和回访三个轻回应', async () => {

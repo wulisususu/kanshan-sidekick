@@ -164,9 +164,23 @@ export class KanshanPuppet {
         }
       `,
     });
+    // 辉光 / 雨雾通道的深度遮挡：同一个顶点着色器（姿态、腿角、镜像）+ 同样的裁剪，只按纸偶真实轮廓写深度
+    const depth = new THREE.ShaderMaterial({
+      side: THREE.DoubleSide,
+      colorWrite: false,
+      uniforms: { ...this.u },
+      vertexShader: VERT,
+      fragmentShader: /* glsl */ `
+        ${SAMPLE}
+        void main() {
+          if (puppet().a < 0.5) discard;
+          gl_FragColor = vec4(0.0);
+        }
+      `,
+    });
     this.mesh = new THREE.Mesh(geo, paint);
     this.mesh.frustumCulled = false;
-    this.mesh.userData = { cls: CLS.bare, paintMat: paint, normalMat: normal };
+    this.mesh.userData = { cls: CLS.bare, paintMat: paint, normalMat: normal, depthMat: depth };
     this.mesh.renderOrder = 2;
   }
 

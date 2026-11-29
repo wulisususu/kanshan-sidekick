@@ -68,8 +68,22 @@ export class Kanshan {
         }
       `,
     });
+    // 辉光 / 雨雾通道的深度遮挡：只按真实轮廓写深度（同样的顶点变换 + 同样的 alpha 裁剪），
+    // 否则整张方形立牌会以不透明方块写进深度，把身后的路灯光晕、窗光、雨雾裁出一块"方形贴纸暗影"
+    const depth = new THREE.ShaderMaterial({
+      colorWrite: false,
+      uniforms: { ...this.uniforms },
+      vertexShader: VERT,
+      fragmentShader: /* glsl */ `
+        ${SHEET_UV}
+        void main() {
+          if (sheet().a < 0.5) discard;
+          gl_FragColor = vec4(0.0);
+        }
+      `,
+    });
     this.mesh = new THREE.Mesh(geo, paint);
-    this.mesh.userData = { cls: CLS.bare, paintMat: paint, normalMat: normal };
+    this.mesh.userData = { cls: CLS.bare, paintMat: paint, normalMat: normal, depthMat: depth };
     this.mesh.renderOrder = 2;
   }
 
