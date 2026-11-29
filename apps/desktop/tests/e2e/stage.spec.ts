@@ -230,7 +230,8 @@ test('听雨亭陪坐不弹任何功能窗；看山头顶偶尔浮一句固定�
 });
 
 test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → 诚实的后来呢 → 写给自己 → 23 点雨停换星空 → 点亮记忆灯', async () => {
-  test.setTimeout(240_000);
+  // 默认 760×520 小窗 + 软件渲染（无 GPU 的 Linux CI）一帧要一两秒，每次点击等稳定就要十几秒，整条走完约 4–5 分钟
+  test.setTimeout(420_000);
   const stage = await readyStage();
   const NOTE = '考研又没过E2E补充句';
   await stage.evaluate(() => { window.__stage.setWeather('drizzle'); window.__stage.setClock('2026-11-29T23:00:00'); });

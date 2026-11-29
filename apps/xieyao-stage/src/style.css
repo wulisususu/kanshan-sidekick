@@ -381,6 +381,11 @@ body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: v
   .room--heart .heart__tabs { position: absolute; top: 9px; right: 104px; }
   .room--heart .heart__tab { padding: 2px 11px; font-size: 13px; }
   .heart__act--windows .heart-card__quote { -webkit-line-clamp: 3; }
+  /*
+   * 默认小窗（760×520）里剧场约 690px 宽：200px 起排会挤成三列 215px 的窄卡，抬头 / 问题 / 评论各折两行、
+   * 「我更像 TA」被挤到页脚第二行，第一张卡比剧场可视高度还高。矮窗口改成每行两张宽卡，第三张从下沿露个头。
+   */
+  .heart__cards { grid-template-columns: repeat(auto-fill, minmax(min(100%, 270px), 1fr)); }
 }
 
 /* ---------- M7 听雨亭轻陪伴：手绘宣纸小气泡 + 角落小灯 ---------- */
