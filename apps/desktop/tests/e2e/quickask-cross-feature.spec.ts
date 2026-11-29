@@ -1,5 +1,6 @@
 /**
- * 跨功能提问（P0）：从看山报进入随手问是新话题，不能继承随手问旧会话。
+ * 跨功能提问（P0）：从其他功能（帮我拿主意报告页的「继续追问」）进入随手问是新话题，不能继承随手问旧会话。
+ * 看山报详情页按排版稿 ① 只保留「看懂大家在聊什么 / 在知乎打开原文」，不再直达随手问。
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
@@ -35,7 +36,7 @@ async function panelOf(app: ElectronApplication): Promise<Page> {
 
 const marker = (panel: Page) => panel.evaluate(() => (JSON.parse(localStorage.getItem('kanshan.qa.conversation') ?? 'null') as { conversationId?: string | null } | null)?.conversationId ?? null);
 
-test('从看山报进入随手问的问题使用独立会话', async () => {
+test('从帮我拿主意「继续追问」进入随手问的问题使用独立会话', async () => {
   const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
   try {
     const pet = await petOf(app);
@@ -50,12 +51,12 @@ test('从看山报进入随手问的问题使用独立会话', async () => {
     const convA = await marker(panel);
     expect(convA).toBeTruthy();
 
-    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
-    await expect(panel.getByText(/排序是本次热榜顺序/)).toBeVisible({ timeout: 15_000 });
-    await panel.locator('.list-item').first().click();
-    const askFromBrief = panel.getByRole('button', { name: '问看山（附知乎来源）' });
-    await expect(askFromBrief).toBeVisible({ timeout: 10_000 });
-    await askFromBrief.click();
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'decision' }));
+    await panel.getByLabel('你的问题').fill('毕业后第一份工作，去大厂还是去创业公司？');
+    await panel.getByRole('button', { name: /看检索计划/ }).click();
+    await panel.getByRole('button', { name: '开始分析' }).click({ timeout: 10_000 });
+    await expect(panel.getByText('看山总结')).toBeVisible({ timeout: 30_000 });
+    await panel.getByRole('button', { name: '继续追问' }).click();
 
     const input = panel.getByLabel('输入问题');
     await expect(input).toBeVisible({ timeout: 10_000 });

@@ -1,7 +1,7 @@
 /**
  * 帮我拿主意（P1）：
  * - 分析进行中带入的新问题独立保存，当前任务结束后仍可继续；点“返回/换个问题”不丢。
- * - 多个分歧的“我更认同”各自保存，关闭重开后仍然保留。
+ * - 多个分歧的“记下我的倾向”各自保存，关闭重开后仍然保留（在折叠的「观点与分歧」里）。
  */
 import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
@@ -59,30 +59,32 @@ test('分析中的新问题不丢，多个分歧的选择各自保留', async ()
     await expect(panel.getByText('刚才的问题已经记下：分析中的第二个问题')).toBeVisible();
     await expect(panel.getByRole('button', { name: '当前分析完成后可继续' })).toBeDisabled();
 
-    await expect(panel.getByText('看山的整理')).toBeVisible({ timeout: 30_000 });
+    await expect(panel.getByText('看山总结')).toBeVisible({ timeout: 30_000 });
     await expect(panel.getByRole('button', { name: '分析刚才的问题' })).toBeEnabled();
 
     // 两个分歧各选一个：不能互相覆盖。
-    const groups = panel.locator('p.section-title').filter({ hasText: /^分歧：/ });
+    await panel.getByRole('button', { name: /观点与分歧/ }).click();
+    const groups = panel.locator('.dis-group');
     await expect(groups).toHaveCount(2);
-    const g0 = groups.nth(0).locator('..');
-    const g1 = groups.nth(1).locator('..');
-    await g0.getByRole('button', { name: 'A', exact: true }).click();
-    await g1.getByRole('button', { name: 'B', exact: true }).click();
-    await expect(g0.getByRole('button', { name: 'A', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(g1.getByRole('button', { name: 'B', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    const g0 = groups.nth(0);
+    const g1 = groups.nth(1);
+    await g0.getByRole('button', { name: '更像 A', exact: true }).click();
+    await g1.getByRole('button', { name: '更像 B', exact: true }).click();
+    await expect(g0.getByRole('button', { name: '更像 A', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(g1.getByRole('button', { name: '更像 B', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
     // 关闭重开：两处选择都应保留。
     await panel.getByRole('button', { name: '关闭面板' }).click().catch(() => undefined);
     await expect.poll(() => app.windows().every((p) => !p.url().includes('panel.html') || p.isClosed())).toBe(true);
     await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'decision' }));
     panel = await panelOf(app);
-    await expect(panel.getByText('看山的整理')).toBeVisible({ timeout: 10_000 });
+    await expect(panel.getByText('看山总结')).toBeVisible({ timeout: 10_000 });
     await expect(panel.getByText('刚才的问题已经记下：分析中的第二个问题')).toBeVisible();
-    const groups2 = panel.locator('p.section-title').filter({ hasText: /^分歧：/ });
+    await panel.getByRole('button', { name: /观点与分歧/ }).click();
+    const groups2 = panel.locator('.dis-group');
     await expect(groups2).toHaveCount(2);
-    await expect(groups2.nth(0).locator('..').getByRole('button', { name: 'A', exact: true })).toHaveAttribute('aria-pressed', 'true');
-    await expect(groups2.nth(1).locator('..').getByRole('button', { name: 'B', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(groups2.nth(0).getByRole('button', { name: '更像 A', exact: true })).toHaveAttribute('aria-pressed', 'true');
+    await expect(groups2.nth(1).getByRole('button', { name: '更像 B', exact: true })).toHaveAttribute('aria-pressed', 'true');
 
     // 走“返回/换个问题”路径：输入草稿被清掉，但刚才的问题仍在，可继续分析。
     await panel.getByRole('button', { name: '返回', exact: true }).click();

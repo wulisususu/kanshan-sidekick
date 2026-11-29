@@ -45,7 +45,7 @@ test('失败的随手问可以直接重新回答，并复用原问题与会话',
 
     await panel.evaluate(() => window.kanshan.app.setMockScenario('default'));
     await panel.getByRole('button', { name: '重新回答' }).click();
-    await expect(panel.getByRole('button', { name: /这也是我的纠结/ })).toBeVisible({ timeout: 20_000 });
+    await expect(panel.getByRole('button', { name: /让看山帮你拿主意/ })).toBeVisible({ timeout: 20_000 });
 
     const attempts = await panel.evaluate((q) => window.kanshan.tasks.list().then((list) => list.filter((t) => t.kind === 'ask' && t.question === q)), question);
     expect(attempts).toHaveLength(2);

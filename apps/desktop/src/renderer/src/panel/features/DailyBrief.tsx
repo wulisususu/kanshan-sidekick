@@ -11,6 +11,7 @@ import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, Skeleton, StateView, useDelayedFlag } from '../../design-system';
 import { TextCover } from '../../design-system/winter';
+import { IconExternal } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 
@@ -141,31 +142,39 @@ export function DailyBrief({ navigate, close, toast }: PageProps) {
   const tag = res?.ok ? <DataTag mode={res.meta.dataMode} at={res.data.fetchedAt} stale={res.data.stale} /> : undefined;
 
   if (detail) {
+    // 排版稿 ①：没有摘要时不补任何提示；底部只留两个同高同圆角的按钮（主：看懂大家在聊什么；次：在知乎打开原文）。
     return (
-      <PanelPage key="detail" enter="forward" title={`看山报 · 第 ${detail.rank} 条`} onBack={back} onClose={close} tag={tag}>
-        <Cover url={detail.thumbnailUrl} rank={detail.rank} title={detail.title} />
-        <p style={{ margin: 0, fontSize: 17, fontWeight: 700, lineHeight: '26px' }}>{detail.title}</p>
-        {detail.summary ? <p className="muted" style={{ margin: 0, fontSize: 13.5, lineHeight: '22px' }}>{detail.summary}</p> : <p className="t-meta">热榜没有提供摘要</p>}
-        <p className="t-meta">抓取 {hhmm(detail.fetchedAt)}{detail.summary ? ' · 热榜摘要，不是全文' : ''}</p>
-        {(!detail.summary || Array.from(detail.summary).length < 40) && (
-          <div className="banner banner--neutral">
-            <div>热榜只给了标题{detail.summary ? '和一句话' : ''}。想看知乎上大家具体怎么说，可以让看山去找真实回答：</div>
-            <div className="banner__actions">
-              <Button size="sm" onClick={() => navigate('quick-ask', { prefill: { text: detail.title.replace(/^［示意］/, ''), originalLength: detail.title.length, exceedsLimit: false }, qaIntent: 'new-topic' })}>
-                问看山（附知乎来源）
-              </Button>
-            </div>
+      <PanelPage
+        key="detail"
+        enter="forward"
+        title={`看山报 · 第 ${detail.rank} 条`}
+        onBack={back}
+        onClose={close}
+        tag={tag}
+        footer={
+          <div className="brief-actions">
+            <Button variant="primary" block className="btn--lg" onClick={() => navigate('decision', { handoff: { question: detail.title.replace(/^［示意］/, ''), sourceContext: 'hot-topic', questionId: detail.questionId, url: detail.url } })}>
+              看懂大家在聊什么
+            </Button>
+            <Button block className="btn--lg" onClick={() => openUrl(detail.url)}>
+              在知乎打开原文
+              <IconExternal width={15} height={15} />
+            </Button>
           </div>
-        )}
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <Button variant="primary" block onClick={() => navigate('decision', { handoff: { question: detail.title.replace(/^［示意］/, ''), sourceContext: 'hot-topic', questionId: detail.questionId, url: detail.url } })}>
-            看懂大家在聊什么
-          </Button>
-          <p className="t-meta" style={{ margin: 0 }}>先确认检索方向，再生成报告。</p>
-          <Button block onClick={() => navigate('decision', { prefill: { text: detail.title.replace(/^［示意］/, ''), originalLength: detail.title.length, exceedsLimit: false } })}>
-            这也是我的纠结 → 帮我拿主意
-          </Button>
-          <Button variant="link" onClick={() => openUrl(detail.url)}>在知乎打开</Button>
+        }
+      >
+        <div className="brief-detail">
+          <div className="brief-detail__media">
+            <Cover url={detail.thumbnailUrl} rank={detail.rank} title={detail.title} />
+          </div>
+          <div className="brief-detail__text">
+            <p className="kicker brief-detail__kicker">今日看山报 · 热榜第 {detail.rank} 条</p>
+            <p className="serif-title brief-detail__title">{detail.title}</p>
+            {detail.summary && <p className="brief-detail__summary">{detail.summary}</p>}
+            <p className="t-meta">
+              热榜第 {detail.rank} 条 · {hhmm(detail.fetchedAt)} 更新{detail.summary ? ' · 摘要来自热榜，不是全文' : ''}
+            </p>
+          </div>
         </div>
       </PanelPage>
     );

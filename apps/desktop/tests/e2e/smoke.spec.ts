@@ -62,7 +62,8 @@ test('随手问：流式回答 + 知乎来源 + 演示数据标签', async () =>
   await panel.setViewportSize({ width: 420, height: 640 });
   await panel.getByLabel('输入问题').fill('RAG 和微调有什么区别？');
   await panel.getByRole('button', { name: '发送' }).click();
-  await expect(panel.getByText('知乎来源 · 3 条')).toBeVisible({ timeout: 15_000 });
+  // 排版稿 ③：知乎来源默认收成一行折叠条
+  await expect(panel.getByRole('button', { name: /展开原文/ })).toBeVisible({ timeout: 15_000 });
   await expect(panel.getByText('停止生成')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '02-quickask-streaming.png') });
   await expect(panel.getByText(/两者也可以结合使用/)).toBeVisible({ timeout: 20_000 });
@@ -96,12 +97,16 @@ test('帮我拿主意：检索计划 → 证据先行 → 报告', async () => {
   await expect(panel.getByLabel('检索角度 1')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '04-decision-plan.png') });
   await panel.getByRole('button', { name: '开始分析' }).click();
-  await expect(panel.getByText(/知友们的原话 · \d+ 条/)).toBeVisible({ timeout: 10_000 });
+  // 证据先行：知友原话先到（折叠在「知友原话」里，不把进度挤走）
+  await expect(panel.getByRole('button', { name: /知友原话/ })).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText('取消分析')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '05-decision-evidence.png') });
-  await expect(panel.getByText('看山的整理')).toBeVisible({ timeout: 25_000 });
-  // 「人」的叙事（A1–A3）：头部按知友计数，观点下列出答主名字，证据卡以答主开头
-  await expect(panel.getByText(/^看山替你翻了 \d+ 位知友的回答/)).toBeVisible();
+  await expect(panel.getByText('看山总结')).toBeVisible({ timeout: 25_000 });
+  // 「人」的叙事（A1–A3）：头部按知友计数；展开「观点与分歧」后观点下列出答主名字
+  await expect(panel.getByText(/^整理自 \d+ 位知友的真实回答/)).toBeVisible();
+  // 帮我拿主意入口：分歧下只有一行可选的“记下我的倾向”
+  await panel.getByRole('button', { name: /观点与分歧/ }).click();
+  await expect(panel.getByRole('button', { name: '更像 A' }).first()).toBeVisible();
   await expect(panel.getByText(/^\d+ 位知友这么说$/).first()).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '06a-decision-people.png'), fullPage: true });
   await panel.getByRole('button', { name: '查看来源 E1' }).first().click();
@@ -119,8 +124,11 @@ test('今日看山报：列表、本地关键词筛选、详情', async () => {
   await panel.getByRole('button', { name: '职场' }).click();
   await panel.screenshot({ path: join(SHOTS, '07-brief.png') });
   await panel.getByText(/大厂还是创业公司/).first().click();
+  // 排版稿 ①：只留两个按钮；不再有重复的“这也是我的纠结 → 帮我拿主意”和“热榜没有提供摘要”
   await expect(panel.getByRole('button', { name: '看懂大家在聊什么' })).toBeVisible();
-  await expect(panel.getByText('先确认检索方向，再生成报告。')).toBeVisible();
+  await expect(panel.getByRole('button', { name: /在知乎打开原文/ })).toBeVisible();
+  await expect(panel.getByRole('button', { name: /这也是我的纠结/ })).toHaveCount(0);
+  await expect(panel.getByText('热榜没有提供摘要')).toHaveCount(0);
 });
 
 test('高赞猜猜猜：展开不作答、主动选择才揭晓，“我更认同”存本机', async () => {
@@ -181,8 +189,7 @@ test('跨功能衔接：看山报 → 看懂大家（检索计划）；高赞 �
   // 加载中的骨架行也用 .list-item，等真正带标题的条目出现再点
   await panel.locator('.list-item:has(.clamp-2)').first().click();
   await expect(panel.getByRole('button', { name: '看懂大家在聊什么' })).toBeVisible({ timeout: 10_000 });
-  await expect(panel.getByText(/先确认检索方向，再生成报告/)).toBeVisible();
-  const title = (await panel.locator('.page__body > p').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';
+  const title = (await panel.locator('.brief-detail__title').textContent())?.replace(/^［示意］/, '').trim() ?? '';
   await panel.getByRole('button', { name: '看懂大家在聊什么' }).click();
   await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText(title.slice(0, 8)).first()).toBeVisible();

@@ -8,6 +8,7 @@ import type {
   DataMode,
   DecisionDepth,
   DecisionReport,
+  DecisionSourceContext,
   SearchAngle,
   SourceCard,
   SourceStatus,
@@ -30,6 +31,8 @@ export interface TaskView {
   conversationId: string | null;
   depth: DecisionDepth | null;
   parentTaskId: string | null;
+  /** 决策任务从哪里发起（看山报 / 高赞 / 面板 / 桌宠）；决定报告页的标题和是否显示“记下我的倾向”。未知为 null。 */
+  sourceContext: DecisionSourceContext | null;
   status: TaskStatus;
   /** 服务端 UI 阶段字符串，不代表任务状态。 */
   stage: string | null;
@@ -68,6 +71,7 @@ export interface NewTaskInput {
   conversationId?: string | null;
   depth?: DecisionDepth | null;
   parentTaskId?: string | null;
+  sourceContext?: DecisionSourceContext | null;
   createdAt: string;
   dataMode: DataMode;
   angles?: SearchAngle[];
@@ -84,6 +88,7 @@ export function createTaskView(input: NewTaskInput): TaskView {
     conversationId: input.conversationId ?? null,
     depth: input.depth ?? null,
     parentTaskId: input.parentTaskId ?? null,
+    sourceContext: input.sourceContext ?? null,
     status: 'submitting',
     stage: null,
     stream: 'connected',

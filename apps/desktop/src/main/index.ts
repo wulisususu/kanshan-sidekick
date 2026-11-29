@@ -381,7 +381,7 @@ function registerIpc(): void {
     idemForget('decide', r);
     if (!r.ok) return r;
     recorder?.adopt(stamp, r.data.taskId);
-    return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId }, r.meta.dataMode));
+    return taskResult(r, runtime.track(r.data, { kind: 'decision', question: req.question, depth: req.depth, angles: req.angles, parentTaskId: req.parentTaskId, sourceContext: req.sourceContext }, r.meta.dataMode));
   });
   h(IPC.taskDeepen, async (_e, taskId: unknown) => {
     if (!v.isTaskId(taskId)) return { ok: false, error: { code: 'VALIDATION_ERROR', message: '请求不合法', retryable: false }, status: 400 };
@@ -392,7 +392,7 @@ function registerIpc(): void {
     recorder?.adopt(stamp, r.data.taskId);
     return taskResult(
       r,
-      runtime.track(r.data, { kind: 'decision', question: parent?.question ?? '', depth: 'full', parentTaskId: taskId, angles: parent?.angles, evidence: parent?.evidence }, r.meta.dataMode),
+      runtime.track(r.data, { kind: 'decision', question: parent?.question ?? '', depth: 'full', parentTaskId: taskId, sourceContext: parent?.sourceContext ?? null, angles: parent?.angles, evidence: parent?.evidence }, r.meta.dataMode),
     );
   });
   h(IPC.taskCancel, async (_e, taskId: unknown) => {

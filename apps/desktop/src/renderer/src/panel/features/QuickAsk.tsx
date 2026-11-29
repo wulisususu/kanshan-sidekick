@@ -2,7 +2,7 @@
  * 随手问（画板 08；接口规范 API-06/10/11/12）。
  * 关闭面板不停止生成；“停止生成”是唯一的取消入口；再次打开按 task_id 回到这次会话。
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
 import type { TaskView } from '../../../../shared/task/model';
 import { isTerminal } from '../../../../shared/api/types';
@@ -10,10 +10,11 @@ import { bridge } from '../../lib/bridge';
 import { loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel, errorText, hhmm } from '../../lib/format';
 import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
-import { distinctAuthorCount, previewSources } from '../../lib/sources';
+import { distinctAuthorCount } from '../../lib/sources';
+import { Markdown } from '../../lib/Markdown';
 import { sourcePeopleLine } from '../../../../shared/people';
-import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, SourceCardView, StateView, Tag } from '../../design-system';
-import { IconClose } from '../../design-system/icons';
+import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, PersonMark, SourceCardView, StateView, Tag } from '../../design-system';
+import { IconChevron, IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
@@ -45,13 +46,15 @@ function useTypewriter(full: string, instant: boolean): [string, () => void] {
 
 function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void; onRetry: () => Promise<void>; retryDisabled: boolean }) {
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
-  const [allSources, setAllSources] = useState(false);
+  const [openSources, setOpenSources] = useState<boolean | null>(null);
   const [retrying, setRetrying] = useState(false);
   const retryingRef = useRef(false);
   const answerFailed = task.answerStatus === 'failed';
   const sourcesFailed = task.sourceStatus === 'failed';
   const bothFailed = task.status === 'failed' && !task.answer && task.sources.length === 0;
   const typing = text.length < task.answer.length;
+  // 回答没生成出来时来源就是主要内容，默认展开；用户手动点过以用户为准。
+  const sourcesOpen = openSources ?? answerFailed;
   const cancel = () => void bridge.tasks.cancel(task.taskId);
   const retry = async () => {
     if (retryingRef.current || retryDisabled) return;
@@ -65,10 +68,12 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
     }
   };
   const authors = distinctAuthorCount(task.sources);
-  const shownSources = previewSources(task.sources, allSources);
+  const peopleLine = sourcePeopleLine(task.sources);
+  // 来源卡上的头像：最多三位不同的知友（匿名的不重复计）。
+  const faces = Array.from(new Set(task.sources.map((s) => s.authorName?.trim() || ''))).slice(0, 3);
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+    <div className="qa-turn" data-turn={task.taskId} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
       <div className="q-bubble">{task.question}</div>
       <TaskBanners task={task} now={now} onCancel={cancel} noun="回答" />
       {bothFailed ? (
@@ -77,10 +82,10 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
         <>
           {task.answerProvider === 'general-model' && <Banner tone="warn">当前由通用模型基于知乎来源回答（直答额度不足或暂不可用）。</Banner>}
           {!answerFailed && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-              <div className="row">
-                <span className="section-title" style={{ margin: 0 }}>看山的回答</span>
-                <Tag>{task.answerProvider === 'general-model' ? 'AI 生成 · 通用模型' : 'AI 生成 · 知乎直答'}</Tag>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div className="ans-head">
+                <p className="ans-head__title">看山的回答</p>
+                <span className="ans-head__meta">{task.answerProvider === 'general-model' ? '通用模型 · AI 生成' : '知乎直答 · AI 生成'}</span>
                 {task.status === 'cancelled' && <Tag>未完成</Tag>}
                 {task.dataMode === 'mock' && <DataTag mode="mock" />}
                 {typing && (
@@ -89,43 +94,50 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
                   </Button>
                 )}
               </div>
-              {text ? <p className="answer">{text}</p> : !isTerminal(task.status) ? <p className="t-meta">正在回答…</p> : null}
+              {text ? <Markdown className="answer" text={text} /> : !isTerminal(task.status) ? <p className="t-meta">正在回答…</p> : null}
               {task.status === 'cancelled' && <p className="t-meta">已停止生成</p>}
             </div>
           )}
           {answerFailed && <Banner tone="err">回答没生成出来。下面是找到的知乎来源，可以直接看。</Banner>}
           {sourcesFailed && <Banner tone="warn">未获取可核验的知乎来源。上面的回答没有知乎原文支持，请谨慎参考。</Banner>}
           {task.sources.length > 0 && (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-              <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
-                <p className="section-title" style={{ margin: 0 }}>知乎来源 · {task.sources.length} 条</p>
-                {sourcePeopleLine(task.sources) && <span className="t-meta">{sourcePeopleLine(task.sources)}</span>}
-                {authors > 1 && <Tag tone="accent">观点可能不同</Tag>}
-              </div>
-              {shownSources.map((s) => (
-                <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
-              ))}
-              {task.sources.length > 3 && (
-                <Button
-                  size="sm"
-                  variant="text"
-                  aria-expanded={allSources}
-                  style={{ alignSelf: 'flex-start' }}
-                  onClick={() => setAllSources((v) => !v)}
-                >
-                  {allSources ? '收起' : `展开全部 ${task.sources.length} 条`}
-                </Button>
+            // 排版稿 ③：知乎来源默认收成一行，不抢回答的视线；说明文字收进展开区。回答没生成出来时直接展开。
+            <div className="src-panel">
+              <button type="button" className="src-bar" aria-expanded={sourcesOpen} onClick={() => setOpenSources(!sourcesOpen)}>
+                <span className="src-faces">
+                  {faces.map((name, i) => (
+                    <PersonMark key={`${name}-${i}`} name={name} size={22} />
+                  ))}
+                </span>
+                <span className="src-bar__text">{peopleLine || `${task.sources.length} 条知乎来源`}</span>
+                <span className="src-bar__act">
+                  {sourcesOpen ? '收起' : '展开原文'}
+                  <IconChevron width={15} height={15} />
+                </span>
+              </button>
+              {sourcesOpen && (
+                <div className="src-panel__body">
+                  <p className="t-meta">
+                    {task.sources.length} 条知乎来源{authors > 1 ? ' · 观点可能不同' : ''} · 摘录不是全文；回答正文里的链接不算可核验来源。
+                  </p>
+                  {task.sources.map((s) => (
+                    <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
+                  ))}
+                </div>
               )}
-              <p className="t-meta">回答正文中的链接不算可核验来源；摘录不是全文。</p>
             </div>
           )}
-          {task.sourceStatus === 'pending' && !isTerminal(task.status) && <p className="t-meta">正在找知乎来源…</p>}
-          {task.status === 'succeeded' && (
-            <div className="row">
-              <Button size="sm" variant="text" onClick={() => onHandoff(task.question)}>
-                这也是我的纠结 → 帮我拿主意
-              </Button>
+          {task.sourceStatus === 'pending' && !isTerminal(task.status) && task.sources.length === 0 && (
+            <div className="src-bar src-bar--wait">
+              <span className="spin-dot" aria-hidden="true" />
+              <span className="src-bar__text">正在找知乎来源…</span>
             </div>
+          )}
+          {task.status === 'succeeded' && (
+            <button type="button" className="handoff-link" onClick={() => onHandoff(task.question)}>
+              还在纠结？让看山帮你拿主意
+              <IconChevron width={14} height={14} />
+            </button>
           )}
         </>
       )}
@@ -161,7 +173,15 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
-  const stick = useRef(true);
+  /**
+   * 排版稿 ③ 视口锚定：发出新问题（或打开一段对话）后，把那一轮的提问滚到顶部，之后流式输出不再把视口拽到底部。
+   * anchor：等待锚定的那一轮（taskId，或 'last' 表示最后一轮）；内容还不够高时先滚到底，等长高了继续，直到提问到顶。
+   * follow：只有用户自己滚到底部时才恢复“跟着最新内容走”。programmatic：区分自己触发的滚动和用户的滚动。
+   */
+  const anchor = useRef<string | null>('last');
+  const follow = useRef(false);
+  const programmatic = useRef(false);
+  const [moreBelow, setMoreBelow] = useState(false);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // 拖放 / 划词预填：不自动发送（A3）
@@ -245,10 +265,56 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       .slice(0, MAX_HISTORY_CONVERSATIONS);
   }, [tasks]);
 
+  const scrollBodyTo = (top: number, smooth = false) => {
+    const el = bodyRef.current;
+    if (!el) return;
+    const target = Math.max(0, Math.min(top, el.scrollHeight - el.clientHeight));
+    if (Math.abs(el.scrollTop - target) < 1) return;
+    programmatic.current = true;
+    el.scrollTo({ top: target, behavior: smooth && motion !== 'off' ? 'smooth' : 'auto' });
+  };
+
+  useLayoutEffect(() => {
+    const el = bodyRef.current;
+    if (!el) return;
+    if (anchor.current) {
+      const nodes = el.querySelectorAll<HTMLElement>('[data-turn]');
+      const target = anchor.current === 'last' ? nodes[nodes.length - 1] : Array.from(nodes).find((n) => n.dataset.turn === anchor.current);
+      if (target) {
+        const top = target.getBoundingClientRect().top - el.getBoundingClientRect().top + el.scrollTop - 8;
+        scrollBodyTo(top);
+        follow.current = false;
+        // 提问已经能滚到顶部：锚定完成；否则内容还不够高，下次渲染接着滚。
+        if (top <= el.scrollHeight - el.clientHeight + 1) anchor.current = null;
+      }
+    } else if (follow.current) {
+      scrollBodyTo(el.scrollHeight);
+    }
+    setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 40);
+  });
+
   useEffect(() => {
     const el = bodyRef.current;
-    if (el && stick.current) el.scrollTop = el.scrollHeight;
-  });
+    if (!el) return;
+    const onScroll = () => {
+      if (programmatic.current) programmatic.current = false;
+      else {
+        anchor.current = null;
+        follow.current = el.scrollHeight - el.scrollTop - el.clientHeight < 24;
+      }
+      setMoreBelow(el.scrollHeight - el.scrollTop - el.clientHeight > 40);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+  }, []);
+
+  const jumpToLatest = () => {
+    const el = bodyRef.current;
+    if (!el) return;
+    anchor.current = null;
+    follow.current = true;
+    scrollBodyTo(el.scrollHeight, true);
+  };
 
   useEffect(() => {
     if (!historyOpen) return;
@@ -285,7 +351,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       writeQaMarker(m);
       setInput('');
       setNotice(null);
-      stick.current = true;
+      anchor.current = r.data.taskId;
     } finally {
       sendingRef.current = false;
       setSending(false);
@@ -306,7 +372,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
       setMarker(m);
       writeQaMarker(m);
-      stick.current = true;
+      anchor.current = r.data.taskId;
     } finally {
       retryingRef.current = false;
     }
@@ -326,7 +392,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     writeQaMarker(m);
     setSubmitError(null);
     setHistoryOpen(false);
-    stick.current = true;
+    anchor.current = 'last';
     inputRef.current?.focus();
   };
 
@@ -391,13 +457,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       footer={footer}
       bodyRef={bodyRef}
     >
-      <div
-        style={{ display: 'contents' }}
-        onWheel={() => {
-          const el = bodyRef.current;
-          if (el) stick.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
-        }}
-      >
+      <div style={{ display: 'contents' }}>
         {notice && <Banner tone="warn">{notice}</Banner>}
         {turns.length === 0 && !submitError && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
@@ -433,6 +493,12 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             <Banner tone={submitError.code === 'QUOTA_EXHAUSTED' ? 'warn' : 'err'}>{submitError.message}</Banner>
           ))}
       </div>
+      {moreBelow && active && (
+        <button type="button" className="more-below" onClick={jumpToLatest}>
+          回答还在写，在下面
+          <IconChevron width={14} height={14} />
+        </button>
+      )}
 
       {historyOpen && (
         <>

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { SourceCard, ZhihuEvidence } from '../api/types';
-import { decisionPeopleLine, dedupeReposts, doneBubbleText, evidencePeople, sourcePeopleLine } from '../people';
+import { decisionPeopleLine, dedupeReposts, doneBubbleText, evidencePeople, reportMetaLine, sourcePeopleLine } from '../people';
 
 const ev = (evidenceId: string, authorName: string | null): ZhihuEvidence => ({
   evidenceId,
@@ -65,5 +65,14 @@ describe('知友人数（A1–A5）', () => {
     expect(doneBubbleText({ ...base, kind: 'decision' })).toBe('分析好了，点我查看');
     expect(doneBubbleText({ ...base, kind: 'ask', sources: [src('甲', 1)] })).toBe('问到了 1 位知友的说法，点我看');
     expect(doneBubbleText({ ...base, kind: 'ask', sources: [src(null, 1)] })).toBe('回答好了，点我查看');
+  });
+});
+
+describe('reportMetaLine', () => {
+  it('按知友计数，转载只算一次；只有匿名时说匿名；没有回答时为空', () => {
+    expect(reportMetaLine([ev('E1', '甲'), ev('E2', '乙'), ev('E3', '甲'), ev('E4', null)])).toBe('整理自 2 位知友的真实回答');
+    expect(reportMetaLine([ev('E1', '甲'), ev('E2', '乙')], [['E1', 'E2']])).toBe('整理自 1 位知友的真实回答');
+    expect(reportMetaLine([ev('E1', null), ev('E2', '')])).toBe('整理自 2 条匿名回答');
+    expect(reportMetaLine([])).toBe('');
   });
 });

@@ -77,7 +77,7 @@ test('随手问历史跨重启找回、继续追问、切换和删除', async ()
     test.skip(!(await secureStorageReady(app)), SECURE_STORAGE_SKIP_REASON);
     let panel = await openPanel(app, 'quick-ask');
     await ask(panel, q1, true);
-    await expect(panel.getByText(/知乎来源 · [1-9]\d* 条/)).toBeVisible();
+    await expect(panel.getByRole('button', { name: /展开原文/ })).toBeVisible();
   } finally {
     await closeApp(app);
   }
@@ -89,7 +89,7 @@ test('随手问历史跨重启找回、继续追问、切换和删除', async ()
     // 重启后 marker 仍指向旧会话，历史任务从 qa-history.bin 合并进 tasks
     await expect(panel.getByText(q1, { exact: true }).first()).toBeVisible();
     await expect(panel.locator('.answer').first()).toBeVisible({ timeout: 10_000 });
-    await expect(panel.getByText(/知乎来源 · [1-9]\d* 条/)).toBeVisible();
+    await expect(panel.getByRole('button', { name: /展开原文/ }).first()).toBeVisible();
 
     await historyButton(panel).click();
     await expect(drawer(panel)).toBeVisible();

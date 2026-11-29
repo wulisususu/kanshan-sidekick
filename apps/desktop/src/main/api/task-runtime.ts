@@ -2,7 +2,7 @@
  * 任务运行时（主进程）：按 task_id 持有订阅，与面板、窗口、组件生命周期无关。
  * 关闭面板、隐藏桌宠、SSE 断线都不会取消任务；只有 cancel() 会（接口规范 API-12）。
  */
-import type { ApiResult, DataMode, DecisionDepth, SearchAngle, TaskCreated, TaskKind, ZhihuEvidence } from '../../shared/api/types';
+import type { ApiResult, DataMode, DecisionDepth, DecisionSourceContext, SearchAngle, TaskCreated, TaskKind, ZhihuEvidence } from '../../shared/api/types';
 import { isTerminal } from '../../shared/api/types';
 import {
   applyEvent,
@@ -50,6 +50,7 @@ export interface TaskMeta {
   question: string;
   depth?: DecisionDepth | null;
   parentTaskId?: string | null;
+  sourceContext?: DecisionSourceContext | null;
   angles?: SearchAngle[];
   evidence?: ZhihuEvidence[];
 }
@@ -107,6 +108,7 @@ export class TaskRuntime {
       conversationId: created.conversationId ?? null,
       depth: meta.depth ?? null,
       parentTaskId: meta.parentTaskId ?? null,
+      sourceContext: meta.sourceContext ?? null,
       createdAt: created.createdAt,
       dataMode,
       angles: meta.angles,
@@ -149,7 +151,7 @@ export class TaskRuntime {
     return [...this.entries.values()]
       .map((e) => e.view)
       .filter((v) => !isTerminal(v.status) && v.dataMode !== 'mock')
-      .map((v) => ({ taskId: v.taskId, kind: v.kind, question: v.question, conversationId: v.conversationId, depth: v.depth, parentTaskId: v.parentTaskId, createdAt: v.createdAt, dataMode: v.dataMode, angles: v.angles }));
+      .map((v) => ({ taskId: v.taskId, kind: v.kind, question: v.question, conversationId: v.conversationId, depth: v.depth, parentTaskId: v.parentTaskId, sourceContext: v.sourceContext, createdAt: v.createdAt, dataMode: v.dataMode, angles: v.angles }));
   }
 
   /** 用户点击“取消分析 / 停止生成”。 */

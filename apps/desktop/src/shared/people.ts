@@ -60,6 +60,13 @@ export function decisionPeopleLine(evidence: ZhihuEvidence[], groups?: string[][
   return peopleLine('看山替你翻了', evidencePeople(evidence, groups));
 }
 
+/** 报告页副信息：「整理自 14 位知友的真实回答」；只有匿名回答时「整理自 3 条匿名回答」。 */
+export function reportMetaLine(evidence: ZhihuEvidence[], groups?: string[][] | null): string {
+  const c = evidencePeople(evidence, groups);
+  if (c.named > 0) return `整理自 ${c.named} 位知友的真实回答`;
+  return c.anonymous > 0 ? `整理自 ${c.anonymous} 条匿名回答` : '';
+}
+
 /** 随手问来源区（A4）：「参考了 3 位知友的回答」；多条都来自同一人时如实说明。 */
 export function sourcePeopleLine(sources: SourceCard[]): string {
   const c = sourcePeople(sources);

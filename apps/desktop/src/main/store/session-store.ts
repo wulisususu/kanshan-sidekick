@@ -9,7 +9,7 @@
  */
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
-import type { DataMode, DecisionDepth, SearchAngle, TaskKind } from '../../shared/api/types';
+import type { DataMode, DecisionDepth, DecisionSourceContext, SearchAngle, TaskKind } from '../../shared/api/types';
 import type { Cipher } from './memory';
 import { readBuffer, writeBuffer } from './json-file';
 
@@ -20,6 +20,7 @@ export interface PersistedTask {
   conversationId: string | null;
   depth: DecisionDepth | null;
   parentTaskId: string | null;
+  sourceContext?: DecisionSourceContext | null;
   createdAt: string;
   dataMode: DataMode;
   angles?: SearchAngle[];
@@ -35,6 +36,7 @@ export type LoadResult = { ok: true; state: SessionState } | { ok: false; reason
 /** 最多保存多少个进行中的任务。 */
 export const PERSIST_MAX_TASKS = 20;
 const TOKEN_MAX = 512;
+const SOURCE_CONTEXTS: DecisionSourceContext[] = ['panel', 'pet', 'hot-topic', 'high-vote'];
 const empty = (): SessionState => ({ token: null, tasks: [] });
 const isStr = (v: unknown, max: number): v is string => typeof v === 'string' && v.length > 0 && v.length <= max;
 
@@ -52,6 +54,7 @@ function sanitizeTask(v: unknown): PersistedTask | null {
     conversationId: isStr(t.conversationId, 80) ? t.conversationId : null,
     depth: t.depth === 'compact' || t.depth === 'full' ? t.depth : null,
     parentTaskId: isStr(t.parentTaskId, 80) ? t.parentTaskId : null,
+    ...(SOURCE_CONTEXTS.includes(t.sourceContext as DecisionSourceContext) ? { sourceContext: t.sourceContext as DecisionSourceContext } : {}),
     createdAt: t.createdAt,
     dataMode: t.dataMode,
     angles: Array.isArray(t.angles) ? (t.angles as SearchAngle[]).filter((a) => a && isStr(a.angleId, 50) && isStr(a.query, 200)).slice(0, 3) : undefined,

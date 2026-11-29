@@ -9,7 +9,8 @@ import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/l
 import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
-import { decisionPeopleLine, evidencePeople } from '../../../../shared/people';
+import { COMPACT_EVIDENCE, deltaText, FULL_EVIDENCE, riskTotal } from '../../../../shared/decision/delta';
+import { evidencePeople, reportMetaLine } from '../../../../shared/people';
 import { bridge } from '../../lib/bridge';
 import { clearDraft, loadDraft, saveDraft, saveDraftNow } from '../../lib/drafts';
 import { author, errorText, hhmm } from '../../lib/format';
@@ -20,13 +21,14 @@ import {
   EvidenceCard,
   EvidenceRef,
   PanelPage,
+  PersonMark,
   PersonRef,
   ProgressTimeline,
+  Segmented,
   StateView,
-  Tag,
   type TimelineStep,
 } from '../../design-system';
-import { IconClose } from '../../design-system/icons';
+import { IconCheck, IconChevron, IconClose } from '../../design-system/icons';
 import { latestTask, openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
@@ -332,7 +334,6 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
           setQuestion(t.question);
           void makePlan(t.question, origin);
         }}
-        onDeepened={(id) => setView({ kind: 'task', taskId: id })}
         navigate={navigate}
         toast={toast}
       />
@@ -344,7 +345,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
     const setAngle = (i: number, q: string) => setView({ ...view, angles: angles.map((a, j) => (j === i ? { ...a, query: q } : a)) });
     return (
       <PanelPage
-        title="帮我拿主意"
+        title={decisionTitle(origin.sourceContext)}
         onBack={() => setView({ kind: 'input' })}
         onClose={close}
         footer={
@@ -423,6 +424,15 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
 
 // ---------- 任务视图 ----------
 
+type SectionId = 'core' | 'views' | 'risks' | 'quotes';
+
+const KICKER: Record<DecisionSourceContext, string> = { 'hot-topic': '今日看山报', 'high-vote': '高赞猜猜猜', panel: '你的纠结', pet: '你的纠结' };
+
+/** 从看山报进来叫「看懂大家在聊什么」（只是想了解讨论全貌），其他入口仍是「帮我拿主意」。 */
+export function decisionTitle(ctx: DecisionSourceContext | null | undefined): string {
+  return ctx === 'hot-topic' ? '看懂大家在聊什么' : '帮我拿主意';
+}
+
 function steps(t: TaskView, now: number): TimelineStep[] {
   const searching = t.searchProgress;
   const analyzingStarted = t.analyzingSince !== null || !!t.report;
@@ -430,46 +440,36 @@ function steps(t: TaskView, now: number): TimelineStep[] {
   const riskStage = !!t.stage && (/风险|适用/.test(t.stage) || verifyStage);
   const done = t.status === 'succeeded';
   const elapsed = t.analyzingSince ? `${Math.max(0, Math.round((now - t.analyzingSince) / 1000))} 秒` : undefined;
+  // 深入分析不再搜索，只复用原来的回答：搜索那一步直接算完成，不显示“正在找”。
+  const reused = !!t.parentTaskId;
   return [
-    { key: 'plan', label: `拆成 ${t.angles.length || 3} 个检索角度`, state: t.angles.length || searching ? 'done' : 'active' },
-    {
-      key: 'search',
-      label: searching ? `正在知乎找有经验的人（${searching.completed}/${searching.total}）` : '去知乎找有经验的人',
-      state: searching && searching.completed >= searching.total ? 'done' : searching || t.angles.length ? 'active' : 'todo',
-    },
+    { key: 'plan', label: `拆成 ${t.angles.length || 3} 个检索角度`, state: t.angles.length || searching || reused ? 'done' : 'active' },
+    reused
+      ? { key: 'search', label: `复用已找到的 ${t.evidence.length} 条回答`, state: 'done' }
+      : {
+          key: 'search',
+          label: searching ? `正在知乎找有经验的人（${searching.completed}/${searching.total}）` : '去知乎找有经验的人',
+          state: (searching && searching.completed >= searching.total) || analyzingStarted ? 'done' : searching || t.angles.length ? 'active' : 'todo',
+        },
     { key: 'compare', label: '正在比较大家的说法', state: done || riskStage ? 'done' : analyzingStarted ? 'active' : 'todo', note: !riskStage && !done ? elapsed : undefined },
     { key: 'risk', label: '正在整理风险与适用条件', state: done || verifyStage ? 'done' : riskStage ? 'active' : 'todo', note: riskStage && !verifyStage && !done ? elapsed : undefined },
     { key: 'verify', label: '逐条核对观点和引用的回答', state: done ? 'done' : verifyStage ? 'active' : 'todo', note: verifyStage && !done ? elapsed : undefined },
   ];
 }
 
-/** 顶部总结：标出它是否和核对后的观点一致；原总结不展示时，文字是系统说明。 */
-function SummaryCard({ report }: { report: DecisionReport }) {
-  const b = summaryBadge(report.verification);
-  return (
-    <div className="card" style={b.systemNote ? { gap: 6 } : { gap: 6, background: 'var(--accent-soft)', borderColor: 'transparent' }}>
-      <p className={b.systemNote ? 't-meta' : undefined} style={b.systemNote ? { margin: 0 } : { margin: 0, fontSize: 14, lineHeight: '23px' }}>
-        {report.summary}
-      </p>
-      <div className="row">
-        <span className={`verify verify--${b.tone}`} title={b.title}>
-          {b.label}
-        </span>
-      </div>
-    </div>
-  );
-}
-
-/** 报告级核对状态。缺失（旧报告）时不显示任何“已核对”字样。 */
-function VerificationNote({ v }: { v: DecisionReport['verification'] }) {
-  if (!v) return null;
-  if (v.status === 'unavailable') {
-    return <Banner tone="warn">这次没能完成逐条核对，下面的观点只检查了引用格式，请点证据编号对照原文判断。</Banner>;
-  }
-  const parts = ['每条观点都对照它引用的回答核对过'];
-  if (v.removed > 0) parts.push(`删掉了 ${v.removed} 条没有得到支持的观点`);
-  if (v.uncertain > 0) parts.push(`${v.uncertain} 条标为“未能确认”`);
-  return <p className="t-meta">{parts.join('；')}。</p>;
+/** 深入分析进度卡的三步（服务端 analysis.stage：比较观点 → 风险与适用条件 → 核对）。 */
+function deepSteps(d: TaskView): { steps: { key: string; label: string; state: 'done' | 'active' | 'todo' }[]; pct: number } {
+  const s = d.stage ?? '';
+  const verify = /核对/.test(s);
+  const risk = /风险|适用/.test(s) || verify;
+  return {
+    steps: [
+      { key: 'compare', label: '比较观点', state: risk ? 'done' : 'active' },
+      { key: 'risk', label: '整理风险', state: verify ? 'done' : risk ? 'active' : 'todo' },
+      { key: 'verify', label: '逐条核对', state: verify ? 'active' : 'todo' },
+    ],
+    pct: verify ? 85 : risk ? 55 : 22,
+  };
 }
 
 /** 观点下默认露出几位知友，其余点“+N”展开。 */
@@ -495,8 +495,8 @@ function ClaimRow({ c, who, groups, onOpen }: ClaimProps) {
   const hidden = c.evidenceIds.length - shown.length;
   const label = claimPeopleLabel(c.evidenceIds.map(who).filter((e): e is ZhihuEvidence => !!e), groups);
   return (
-    <div className="card" style={{ gap: 6 }}>
-      <p style={{ margin: 0, fontSize: 13.5, lineHeight: '22px' }}>{c.text}</p>
+    <div className="claim-row">
+      <p className="claim-row__t">{c.text}</p>
       <div className="row row--wrap">
         {label && <span className="t-meta">{label}</span>}
         {shown.map((id) => {
@@ -516,15 +516,90 @@ function ClaimRow({ c, who, groups, onOpen }: ClaimProps) {
   );
 }
 
-function Section({ title, items, ...rest }: { title: string; items: Claim[] } & Omit<ClaimProps, 'c'>) {
+function ClaimGroup({ title, items, ...rest }: { title: string; items: Claim[] } & Omit<ClaimProps, 'c'>) {
   if (items.length === 0) return null;
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-      <p className="section-title">{title}</p>
+    <>
+      <p className="fold__sub">{title}</p>
       {items.map((c, i) => (
         <ClaimRow key={i} c={c} {...rest} />
       ))}
-    </div>
+    </>
+  );
+}
+
+/** 折叠模块：折叠时显示模块名 + 条数 + 一句预览；展开后是完整内容。 */
+function Fold({ id, title, count, badge, peek, open, onToggle, children }: { id: SectionId; title: string; count?: string; badge?: string; peek?: ReactNode; open: boolean; onToggle: () => void; children: ReactNode }) {
+  return (
+    <section className={open ? 'fold fold--open' : 'fold'} data-sec={id} aria-label={title}>
+      <button type="button" className="fold__hd" aria-expanded={open} aria-controls={`fold-${id}`} onClick={onToggle}>
+        <span className="fold__main">
+          <span className="fold__title">
+            {title}
+            {count && <span className="fold__count">{count}</span>}
+            {badge && <span className="newchip">{badge}</span>}
+          </span>
+          {!open && peek && <span className="fold__peek">{peek}</span>}
+        </span>
+        <IconChevron className="fold__chev" width={18} height={18} aria-hidden="true" />
+      </button>
+      {open && (
+        <div className="fold__bd" id={`fold-${id}`}>
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** 「3 条共识 · 1 处分歧」：只列不为零的部分。 */
+function countText(parts: [number, string][]): string {
+  return parts
+    .filter(([n]) => n > 0)
+    .map(([n, unit]) => `${n} ${unit}`)
+    .join(' · ');
+}
+
+/** 看山总结主卡（排版稿 ②）：一句话总结 + 共识 / 分歧 / 要当心各一条要点；核对状态缩成右上角一行小字。 */
+function SummaryCard({ report, deep }: { report: DecisionReport; deep: boolean }) {
+  const b = summaryBadge(report.verification);
+  const v = report.verification;
+  const notes: string[] = [b.title];
+  if (v?.status === 'checked') {
+    notes.push('每条观点都对照它引用的回答核对过');
+    if (v.removed > 0) notes.push(`删掉了 ${v.removed} 条没有得到支持的观点`);
+    if (v.uncertain > 0) notes.push(`${v.uncertain} 条标为“未能确认”`);
+  }
+  const risk = report.risks[0] ?? report.applicability[0];
+  const pts: { lead: string; text: string }[] = [];
+  if (report.consensus[0]) pts.push({ lead: '大家基本同意', text: report.consensus[0].text });
+  if (report.disagreements[0]) pts.push({ lead: '主要分歧', text: report.disagreements[0].topic });
+  if (risk) pts.push({ lead: report.risks[0] ? '要当心' : '适用条件', text: risk.text });
+  return (
+    <section className="sum-card" data-sec="core" aria-label="看山总结">
+      <div className="sum-card__top">
+        <span className="sum-card__seal" aria-hidden="true">结</span>
+        <span className="sum-card__label">看山总结</span>
+        <span className={`sum-card__badge sum-card__badge--${b.tone}`} title={notes.join('；')}>
+          {b.tone === 'ok' && <IconCheck width={13} height={13} aria-hidden="true" />}
+          {deep ? '深入版 · ' : ''}AI 归纳 · {b.label}
+        </span>
+      </div>
+      {b.systemNote ? <p className="t-meta">{report.summary}</p> : <p className="serif-title sum-card__head">{report.summary}</p>}
+      {pts.length > 0 && (
+        <ol className="sum-pts">
+          {pts.map((p, i) => (
+            <li key={p.lead} className="sum-pt">
+              <span className="sum-pt__n">{i + 1}</span>
+              <p className="sum-pt__t">
+                <b>{p.lead}：</b>
+                {p.text}
+              </p>
+            </li>
+          ))}
+        </ol>
+      )}
+    </section>
   );
 }
 
@@ -538,32 +613,53 @@ interface TaskViewProps {
   onNewQuestion: () => void;
   onRetry: (t: TaskView) => void;
   onEditAngles: (t: TaskView) => void;
-  onDeepened: (taskId: string) => void;
   navigate: PageProps['navigate'];
   toast: PageProps['toast'];
 }
 
-function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, onNewQuestion, onRetry, onEditAngles, onDeepened, navigate, toast }: TaskViewProps) {
-  const t = usePanel((s) => s.tasks[taskId] ?? null);
+function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, onNewQuestion, onRetry, onEditAngles, navigate, toast }: TaskViewProps) {
+  const tasks = usePanel((s) => s.tasks);
+  const motion = usePanel((s) => s.prefs.animation);
+  // 深入分析是挂在原报告下面的子任务：从子任务进来（恢复 / 最近一次任务）时改看它的父任务，深入版在里面切换。
+  const entry = tasks[taskId] ?? null;
+  const rootId = entry?.parentTaskId && tasks[entry.parentTaskId] ? entry.parentTaskId : taskId;
+  const t = tasks[rootId] ?? null;
+  const deep = useMemo(
+    () =>
+      Object.values(tasks)
+        .filter((x) => x.kind === 'decision' && x.parentTaskId === rootId)
+        .sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0] ?? null,
+    [tasks, rootId],
+  );
   const [drawer, setDrawer] = useState<string | null>(null);
-  const [leans, setLeans] = useState<Record<string, string>>(() => readLeans(taskId));
+  const [leanMap, setLeanMap] = useState<Record<string, Record<string, string>>>({});
   const [deepening, setDeepening] = useState(false);
+  const [version, setVersion] = useState<'deep' | 'compact' | null>(null);
+  const [open, setOpen] = useState<Record<SectionId, boolean>>({ core: true, views: false, risks: false, quotes: false });
+  const [current, setCurrent] = useState<SectionId>('core');
   const scrollRef = useRef<HTMLDivElement>(null);
+  const hasTask = !!t;
+
+  const deepRunning = !!deep && !isTerminal(deep.status);
+  const deepReady = deep?.status === 'succeeded' && !!deep.report;
+  const showDeep = deepReady && (version ?? 'deep') === 'deep';
+  const shown = showDeep && deep ? deep : t;
 
   // 进入页面若断线过，按 task_id 查快照（API-10）
   useEffect(() => {
-    if (t && !isTerminal(t.status) && t.stream !== 'connected') void bridge.tasks.resync(taskId);
+    if (t && !isTerminal(t.status) && t.stream !== 'connected') void bridge.tasks.resync(t.taskId);
+    if (deep && !isTerminal(deep.status) && deep.stream !== 'connected') void bridge.tasks.resync(deep.taskId);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [taskId]);
+  }, [rootId]);
 
-  const evidenceIds = useMemo(() => new Set(t?.evidence.map((e) => e.evidenceId) ?? []), [t?.evidence]);
-  const evidenceById = useMemo(() => new Map(t?.evidence.map((e) => [e.evidenceId, e]) ?? []), [t?.evidence]);
+  const evidenceIds = useMemo(() => new Set(shown?.evidence.map((e) => e.evidenceId) ?? []), [shown?.evidence]);
+  const evidenceById = useMemo(() => new Map(shown?.evidence.map((e) => [e.evidenceId, e]) ?? []), [shown?.evidence]);
   const invalidCount = useMemo(() => {
-    if (!t?.report) return 0;
-    const r = t.report;
+    if (!shown?.report) return 0;
+    const r = shown.report;
     const all = [...r.consensus, ...r.minorityViews, ...r.risks, ...r.applicability, ...r.disagreements.flatMap((d) => d.sides.map((s) => s.claim))].flatMap((c) => c.evidenceIds);
     return all.filter((id) => !evidenceIds.has(id)).length;
-  }, [t?.report, evidenceIds]);
+  }, [shown?.report, evidenceIds]);
 
   useEffect(() => {
     if (!drawer) return;
@@ -577,6 +673,23 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     return () => window.removeEventListener('keydown', onKey, true);
   }, [drawer]);
 
+  // 宽窗目录：滚动时高亮当前所在的模块。
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const onScroll = () => {
+      const top = el.getBoundingClientRect().top + 80;
+      let cur: SectionId = 'core';
+      el.querySelectorAll<HTMLElement>('[data-sec]').forEach((n) => {
+        if (n.getBoundingClientRect().top <= top) cur = n.dataset.sec as SectionId;
+      });
+      setCurrent(cur);
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => el.removeEventListener('scroll', onScroll);
+    // 任务可能比页面晚到（先渲染“找不到”那一版、没有滚动容器），到了再挂监听。
+  }, [hasTask]);
+
   if (!t) {
     return (
       <PanelPage title="帮我拿主意" onClose={close}>
@@ -585,60 +698,74 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     );
   }
 
+  const hot = t.sourceContext === 'hot-topic';
   const running = !isTerminal(t.status);
   const searchEmpty = t.status === 'succeeded' && t.evidence.length === 0 && !t.report;
   // 证据来自搜索缓存或父任务时显示“缓存”，不能因为任务是 live 就标成实时。
-  const dataTag = evidenceDataTag(t);
+  const dataTag = evidenceDataTag(shown ?? t);
+  const view = shown ?? t;
+  const report = view.report;
   // 内容几乎相同的证据组（报告给出）：每张卡注明与哪几张相同，只算一条来源。
-  const similarOf = (id: string) => t.report?.evidenceGroups?.find((g) => g.includes(id))?.filter((x) => x !== id);
-  const cancel = () => void bridge.tasks.cancel(t.taskId).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
+  const similarOf = (id: string) => report?.evidenceGroups?.find((g) => g.includes(id))?.filter((x) => x !== id);
+  const cancel = (id: string) => void bridge.tasks.cancel(id).then((r) => !r.ok && toast(errorText(r.error.code, '取消请求没发出去，任务还在进行。')));
   const who = (id: string) => evidenceById.get(id);
-  const groups = t.report?.evidenceGroups;
-  const peopleLine = decisionPeopleLine(t.evidence, groups);
+  const groups = report?.evidenceGroups;
+  const metaLine = reportMetaLine(view.evidence, groups);
+  const leans = leanMap[view.taskId] ?? readLeans(view.taskId);
   const chooseLean = (key: string, label: string) => {
     const next = { ...leans, [key]: label };
-    setLeans(next);
+    setLeanMap((m) => ({ ...m, [view.taskId]: next }));
     try {
-      localStorage.setItem(PREF_KEY(taskId), JSON.stringify(next));
+      localStorage.setItem(PREF_KEY(view.taskId), JSON.stringify(next));
     } catch {
       /* 只保存在本机，失败不影响 */
     }
+  };
+  const toggle = (id: SectionId) => setOpen((o) => ({ ...o, [id]: !o[id] }));
+  const jumpTo = (id: SectionId) => {
+    if (id !== 'core') setOpen((o) => ({ ...o, [id]: true }));
+    window.requestAnimationFrame(() => {
+      const target = scrollRef.current?.querySelector<HTMLElement>(id === 'core' ? '.rep__head' : `[data-sec="${id}"]`);
+      target?.scrollIntoView({ behavior: motion === 'off' ? 'auto' : 'smooth', block: 'start' });
+      setCurrent(id);
+    });
   };
 
   const deepen = async () => {
     setDeepening(true);
     const r = await bridge.tasks.deepen(t.taskId);
     setDeepening(false);
-    if (r.ok) onDeepened(r.data.taskId);
+    if (r.ok) setVersion(null);
     // 409 的原因不止“过期”（还有检索没有全部成功、原任务未结束等），服务端消息说明了具体原因。
     else if (r.error.code === 'EVIDENCE_UNAVAILABLE') toast(r.error.message || '原来的证据不能复用，需要重新搜索。', { label: '重新搜索', run: () => onRetry(t) });
     else toast(errorText(r.error.code, r.error.message));
   };
+  const canDeepen = t.depth !== 'full' && !deepRunning && !deepReady;
 
   let footer: ReactElement;
   if (running) {
     footer = (
       <>
         <span className="t-meta grow">关闭面板也会继续整理</span>
-        <Button onClick={cancel}>取消分析</Button>
+        <Button onClick={() => cancel(t.taskId)}>取消分析</Button>
       </>
     );
   } else if (t.status === 'succeeded' && t.report) {
     footer = (
       <>
         <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { followUp: `关于“${t.question}”，`, qaIntent: 'new-topic' })}>继续追问</Button>
-        {t.depth !== 'full' && t.evidenceComplete !== false && (
-          <Button size="sm" disabled={deepening} onClick={() => void deepen()}>
+        {canDeepen && t.evidenceComplete !== false && (
+          <Button size="sm" disabled={deepening} title="复用已经找到的回答，读全部回答重新整理一遍" onClick={() => void deepen()}>
             深入分析
           </Button>
         )}
-        {t.depth !== 'full' && t.evidenceComplete === false && (
+        {canDeepen && t.evidenceComplete === false && (
           <Button size="sm" title="有检索角度没有搜索成功，证据不完整，不能深入分析" onClick={() => onRetry(t)}>
             重新搜索后深入
           </Button>
         )}
         <span className="grow" />
-        <Button size="sm" variant="primary" onClick={() => navigate('memory', { draft: { topic: t.question, sourceTaskId: t.taskId } })}>
+        <Button size="sm" variant="primary" onClick={() => navigate('memory', { draft: { topic: t.question, sourceTaskId: view.taskId } })}>
           让看山记住
         </Button>
       </>
@@ -653,9 +780,28 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     );
   }
 
+  const deepProgress = deep && deepRunning ? deepSteps(deep) : null;
+  const deepElapsed = deep ? Math.max(0, Math.round((now - (deep.analyzingSince ?? Date.parse(deep.createdAt))) / 1000)) : 0;
+  const deepRead = Math.min(t.evidence.length, FULL_EVIDENCE);
+  const delta = showDeep && t.report && deep?.report ? deltaText(t.report, deep.report, t.evidence.length) : null;
+  const viewsBadge = showDeep && t.report && deep?.report ? deep.report.consensus.length + deep.report.disagreements.length - (t.report.consensus.length + t.report.disagreements.length) : 0;
+  const risksBadge = showDeep && t.report && deep?.report ? riskTotal(deep.report) - riskTotal(t.report) : 0;
+  const people = evidencePeople(view.evidence, groups);
+  const names = Array.from(new Set(view.evidence.map((e) => e.authorName?.trim()).filter((n): n is string => !!n))).slice(0, 3);
+  const viewsCount = report ? report.consensus.length + report.disagreements.length : 0;
+  const risksCount = report ? riskTotal(report) + report.limitations.length : 0;
+  const tocItems: { id: SectionId; label: string; n?: number }[] = report
+    ? [
+        { id: 'core', label: '核心结论' },
+        ...(viewsCount ? [{ id: 'views' as const, label: '观点与分歧', n: viewsCount }] : []),
+        ...(risksCount ? [{ id: 'risks' as const, label: '风险与局限', n: risksCount }] : []),
+        ...(view.evidence.length ? [{ id: 'quotes' as const, label: '知友原话', n: view.evidence.length }] : []),
+      ]
+    : [];
+
   return (
     <PanelPage
-      title="帮我拿主意"
+      title={decisionTitle(t.sourceContext)}
       onBack={running ? undefined : onNewQuestion}
       onClose={close}
       tag={dataTag ? <DataTag mode={dataTag.mode} at={dataTag.at} /> : undefined}
@@ -664,106 +810,213 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     >
       {notice && <Banner tone="warn" actions={<Button size="sm" variant="text" onClick={onDismissNotice}>知道了</Button>}>{notice}</Banner>}
       {pendingBanner}
-      <p className="t-heading">{t.question}</p>
-      {peopleLine && <p className="people-line">{peopleLine}</p>}
-      <p className="t-meta">
-        {t.angles.length || '—'} 个角度 · {t.evidence.length} 条回答{dataTag?.at ? ` · 抓取 ${hhmm(dataTag.at)}` : ''}
-        {t.depth === 'full' ? ' · 深入分析' : ''}
-      </p>
-
-      <TaskBanners task={t} now={now} onCancel={cancel} noun="整理结果" />
-
-      {running && (
-        <div className="card" style={{ background: 'var(--paper-sub)', borderColor: 'transparent' }}>
-          <ProgressTimeline steps={steps(t, now)} />
-        </div>
-      )}
-
-      {t.status === 'failed' && (
-        <Banner tone="err">
-          {errorText(t.error?.code, t.error?.message)}
-          {t.evidence.length > 0 ? ' 找到的回答保留着。' : ''}
-        </Banner>
-      )}
-      {t.status === 'cancelled' && <Banner tone="neutral">已取消整理。{t.evidence.length > 0 ? '找到的回答保留着。' : ''}</Banner>}
-
-      {searchEmpty && (
-        <StateView
-          action="wander"
-          title="知乎上没找到相关回答"
-          text={`${t.angles.length || 3} 个角度都没有结果。试试换成更具体的说法。`}
-          actions={
-            <>
-              <Button variant="primary" onClick={() => onEditAngles(t)}>修改角度</Button>
-              <Button onClick={onNewQuestion}>修改问题</Button>
-            </>
-          }
-        />
-      )}
-
-      {t.report && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div className="row">
-            <p className="section-title" style={{ margin: 0 }}>看山的整理</p>
-            <Tag>AI 归纳</Tag>
+      <div className="rep">
+        {tocItems.length > 0 && (
+          <nav className="rep__toc" aria-label="报告目录">
+            <p className="rep__toc-label">目录</p>
+            {tocItems.map((it) => (
+              <button key={it.id} type="button" className="rep__toc-item" aria-current={current === it.id ? 'true' : undefined} onClick={() => jumpTo(it.id)}>
+                <span className="rep__toc-dot" aria-hidden="true" />
+                {it.label}
+                {it.n !== undefined && <span className="rep__toc-n num">{it.n}</span>}
+              </button>
+            ))}
+          </nav>
+        )}
+        <div className="rep__main">
+          <div className="rep__head">
+            <p className="kicker">{KICKER[t.sourceContext ?? 'panel']}</p>
+            <h2 className="serif-title rep__title">{t.question}</h2>
+            {metaLine && (
+              <p className="t-meta">
+                {metaLine}
+                {dataTag?.at ? ` · ${hhmm(dataTag.at)}` : ''}
+              </p>
+            )}
           </div>
-          <SummaryCard report={t.report} />
-          <VerificationNote v={t.report.verification} />
-          <Section title="大家基本同意" items={t.report.consensus} who={who} groups={groups} onOpen={setDrawer} />
-          {t.report.disagreements.map((d, i) => {
-            const key = `${i}:${d.topic}`;
-            return (
-              <div key={key} style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                <p className="section-title">分歧：{d.topic}</p>
-                {d.sides.map((s, j) => (
-                  <div key={j} className="row" style={{ alignItems: 'flex-start' }}>
-                    <span className={`letter ${j === 0 ? 'letter--a' : 'letter--b'}`}>{s.label}</span>
-                    <div className="grow">
-                      <ClaimRow c={s.claim} who={who} groups={groups} onOpen={setDrawer} />
-                    </div>
-                  </div>
-                ))}
-                <div className="row">
-                  <span className="t-meta">我更认同：</span>
-                  {d.sides.map((s) => (
-                    <button key={s.label} type="button" className="chip" aria-pressed={leans[key] === s.label} onClick={() => chooseLean(key, s.label)}>
-                      {s.label}
-                    </button>
-                  ))}
-                  <span className="t-meta">只保存在这台电脑上</span>
-                </div>
-              </div>
-            );
-          })}
-          <Section title="少数派意见" items={t.report.minorityViews} who={who} groups={groups} onOpen={setDrawer} />
-          <Section title="风险与踩坑" items={t.report.risks} who={who} groups={groups} onOpen={setDrawer} />
-          <Section title="适用条件" items={t.report.applicability} who={who} groups={groups} onOpen={setDrawer} />
-          {t.report.limitations.length > 0 && (
-            <div className="banner banner--neutral">
-              <strong style={{ fontSize: 13 }}>局限</strong>
-              <ul style={{ margin: 0, paddingLeft: 18 }}>
-                {t.report.limitations.map((l, i) => (
-                  <li key={i}>{l}</li>
-                ))}
-              </ul>
+
+          <TaskBanners task={t} now={now} onCancel={() => cancel(t.taskId)} noun="整理结果" />
+
+          {running && (
+            <div className="card" style={{ background: 'var(--paper-sub)', borderColor: 'transparent' }}>
+              <ProgressTimeline steps={steps(t, now)} />
             </div>
           )}
-          {invalidCount > 0 && <p className="t-meta">{invalidCount} 条引用无效，已隐藏。</p>}
-          <p className="t-meta">高赞不等于正确；以上是知乎用户观点的归纳，不是事实结论。</p>
-        </div>
-      )}
 
-      {t.evidence.length > 0 && (
-        <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-          <div className="row">
-            <p className="section-title" style={{ margin: 0 }}>知友们的原话 · {t.evidence.length} 条</p>
-            <span className="t-meta">摘录不是全文</span>
-          </div>
-          {t.evidence.map((e) => (
-            <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
-          ))}
+          {t.status === 'failed' && (
+            <Banner tone="err">
+              {errorText(t.error?.code, t.error?.message)}
+              {t.evidence.length > 0 ? ' 找到的回答保留着。' : ''}
+            </Banner>
+          )}
+          {t.status === 'cancelled' && <Banner tone="neutral">已取消整理。{t.evidence.length > 0 ? '找到的回答保留着。' : ''}</Banner>}
+
+          {searchEmpty && (
+            <StateView
+              action="wander"
+              title="知乎上没找到相关回答"
+              text={`${t.angles.length || 3} 个角度都没有结果。试试换成更具体的说法。`}
+              actions={
+                <>
+                  <Button variant="primary" onClick={() => onEditAngles(t)}>修改角度</Button>
+                  <Button onClick={onNewQuestion}>修改问题</Button>
+                </>
+              }
+            />
+          )}
+
+          {/* 排版稿 ④：深入分析在原地进行，精简版留着继续读；做完后原地换成深入版，可以切回对照。 */}
+          {deep && deepRunning && <TaskBanners task={deep} now={now} onCancel={() => cancel(deep.taskId)} noun="整理结果" />}
+          {deepProgress && (
+            <section className="deep-prog" aria-label="深入分析进度">
+              <div className="deep-prog__top">
+                <p className="deep-prog__title">{deepRead > COMPACT_EVIDENCE ? `正在读全部 ${deepRead} 条回答，深入整理` : '正在把每条回答读得更完整，深入整理'}</p>
+                <Button size="sm" variant="text" onClick={() => cancel(deep!.taskId)}>取消</Button>
+              </div>
+              <div className="deep-prog__bar" aria-hidden="true">
+                <span style={{ width: `${deepProgress.pct}%` }} />
+              </div>
+              <ol className="deep-prog__steps">
+                {deepProgress.steps.map((s) => (
+                  <li key={s.key} data-state={s.state} aria-current={s.state === 'active' ? 'step' : undefined}>
+                    {s.state === 'done' ? <IconCheck width={13} height={13} aria-hidden="true" /> : <span className="deep-prog__dot" aria-hidden="true" />}
+                    {s.label}
+                  </li>
+                ))}
+                <li className="deep-prog__time num">已用 {deepElapsed} 秒</li>
+              </ol>
+              <p className="t-meta">复用已经找到的回答，不重新搜索；关掉面板也会继续。先看下面的精简版。</p>
+            </section>
+          )}
+          {deep?.status === 'failed' && (
+            <Banner tone="err" actions={canDeepen && t.evidenceComplete !== false ? <Button size="sm" disabled={deepening} onClick={() => void deepen()}>再试一次</Button> : undefined}>
+              深入分析没完成：{errorText(deep.error?.code, deep.error?.message)} 下面还是精简版。
+            </Banner>
+          )}
+          {deep?.status === 'cancelled' && <Banner tone="neutral">已取消深入分析，下面是精简版。</Banner>}
+          {deepReady && t.report && (
+            <Segmented
+              label="报告版本"
+              value={showDeep ? 'deep' : 'compact'}
+              onChange={(v) => setVersion(v)}
+              options={[
+                { value: 'compact', label: `精简版 · ${Math.min(t.evidence.length, COMPACT_EVIDENCE)} 条` },
+                { value: 'deep', label: `深入版 · ${deepRead} 条` },
+              ]}
+            />
+          )}
+
+          {report && (
+            <>
+              <SummaryCard report={report} deep={showDeep} />
+              {delta && (
+                <p className="delta-line">
+                  <span className="newchip">深入</span>
+                  <span>{delta}</span>
+                </p>
+              )}
+              {report.verification?.status === 'unavailable' && (
+                <Banner tone="warn">这次没能完成逐条核对，下面的观点只检查了引用格式，请点知友名字对照原文判断。</Banner>
+              )}
+              {viewsCount > 0 && (
+                <Fold
+                  id="views"
+                  title="观点与分歧"
+                  count={countText([[report.consensus.length, '条共识'], [report.disagreements.length, '处分歧']])}
+                  badge={viewsBadge > 0 ? `+${viewsBadge}` : undefined}
+                  peek={report.disagreements[0] ? `分歧：${report.disagreements[0].topic}` : report.consensus[0]?.text}
+                  open={open.views}
+                  onToggle={() => toggle('views')}
+                >
+                  <ClaimGroup title="大家基本同意" items={report.consensus} who={who} groups={groups} onOpen={setDrawer} />
+                  {report.disagreements.map((d, i) => {
+                    const key = `${i}:${d.topic}`;
+                    return (
+                      <div key={key} className="dis-group" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                        <p className="fold__sub">分歧：{d.topic}</p>
+                        <div className="dis-sides">
+                          {d.sides.map((s, j) => (
+                            <div key={j} className="dis-side">
+                              <span className={`letter ${j === 0 ? 'letter--a' : 'letter--b'}`}>{s.label}</span>
+                              <div className="grow">
+                                <ClaimRow c={s.claim} who={who} groups={groups} onOpen={setDrawer} />
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                        {/* 从看山报进来只是想了解讨论全貌，不让人做选择题；帮我拿主意里也只是一行可选的记录。 */}
+                        {!hot && (
+                          <div className="lean-row">
+                            <span>记下我的倾向（可选，仅本机）</span>
+                            {d.sides.map((s) => (
+                              <button key={s.label} type="button" className="lean-chip" aria-pressed={leans[key] === s.label} onClick={() => chooseLean(key, s.label)}>
+                                更像 {s.label}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </Fold>
+              )}
+              {risksCount > 0 && (
+                <Fold
+                  id="risks"
+                  title="风险与局限"
+                  count={countText([[report.risks.length, '条风险'], [report.minorityViews.length, '条少数派'], [report.applicability.length, '条适用条件']])}
+                  badge={risksBadge > 0 ? `+${risksBadge}` : undefined}
+                  peek={report.risks[0]?.text ?? report.minorityViews[0]?.text ?? report.applicability[0]?.text ?? report.limitations[0]}
+                  open={open.risks}
+                  onToggle={() => toggle('risks')}
+                >
+                  <ClaimGroup title="要当心" items={report.risks} who={who} groups={groups} onOpen={setDrawer} />
+                  <ClaimGroup title="少数派意见" items={report.minorityViews} who={who} groups={groups} onOpen={setDrawer} />
+                  <ClaimGroup title="适用条件" items={report.applicability} who={who} groups={groups} onOpen={setDrawer} />
+                  {report.limitations.length > 0 && (
+                    <>
+                      <p className="fold__sub">局限</p>
+                      <ul style={{ margin: 0, paddingLeft: 18, fontSize: 13.5, lineHeight: '22px', color: 'var(--ink-2)' }}>
+                        {report.limitations.map((l, i) => (
+                          <li key={i}>{l}</li>
+                        ))}
+                      </ul>
+                    </>
+                  )}
+                  {invalidCount > 0 && <p className="t-meta">{invalidCount} 条引用无效，已隐藏。</p>}
+                </Fold>
+              )}
+            </>
+          )}
+
+          {view.evidence.length > 0 && (
+            <Fold
+              id="quotes"
+              title="知友原话"
+              count={`${view.evidence.length} 条回答`}
+              peek={
+                <span style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span className="src-faces">
+                    {names.map((n) => (
+                      <PersonMark key={n} name={n} size={20} />
+                    ))}
+                  </span>
+                  {names.length > 0 ? `${names.join('、')}${people.named > names.length ? ` 等 ${people.named} 位知友` : ''}` : `${people.anonymous} 条匿名回答`}
+                </span>
+              }
+              open={open.quotes}
+              onToggle={() => toggle('quotes')}
+            >
+              <p className="t-meta">摘录不是全文；点「看原回答」去知乎看完整内容。</p>
+              {view.evidence.map((e) => (
+                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
+              ))}
+            </Fold>
+          )}
+
+          {report && <p className="t-meta" style={{ textAlign: 'center' }}>高赞不等于正确；以上是知友观点的归纳，不是事实结论。</p>}
         </div>
-      )}
+      </div>
 
       {drawer && (
         <>
@@ -776,7 +1029,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
               </button>
             </div>
             <div className="drawer__body">
-              {t.evidence.filter((e) => e.evidenceId === drawer).map((e) => (
+              {view.evidence.filter((e) => e.evidenceId === drawer).map((e) => (
                 <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
               ))}
             </div>

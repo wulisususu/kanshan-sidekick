@@ -1,5 +1,5 @@
 /**
- * 随手问来源卡（P1）：默认展示 3 条，展开全部/收起，并展示作者概况。
+ * 随手问来源卡（P1 · 排版稿 ③）：默认收成一行折叠条（带作者概况），展开后看全部来源卡和说明，可以再收起。
  */
 import { _electron as electron, expect, test, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
@@ -15,7 +15,7 @@ function launchEnv(): Record<string, string> {
   return env;
 }
 
-test('来源超过三条时可展开全部与收起，并标注作者概况', async () => {
+test('来源默认收成一行，展开看全部与收起，并标注作者概况', async () => {
   const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
   try {
     let pet: Page | undefined;
@@ -40,24 +40,23 @@ test('来源超过三条时可展开全部与收起，并标注作者概况', as
     await panel.getByRole('button', { name: '跳过动画' }).click().catch(() => undefined);
     await expect(panel.getByRole('button', { name: '发送' })).toBeVisible({ timeout: 30_000 });
 
-    await expect(panel.getByText('知乎来源 · 5 条', { exact: true })).toBeVisible();
-    await expect(panel.getByText('参考了 3 位知友的回答，另有 1 条匿名回答', { exact: true })).toBeVisible();
-    await expect(panel.getByText('观点可能不同', { exact: true })).toBeVisible();
+    const bar = panel.getByRole('button', { name: /参考了 3 位知友的回答，另有 1 条匿名回答/ });
+    await expect(bar).toBeVisible();
+    await expect(bar).toHaveAttribute('aria-expanded', 'false');
+    await expect(bar).toContainText('展开原文');
     const cards = panel.locator('article.card');
-    await expect(cards).toHaveCount(3);
-    await expect(panel.getByText('［示意］RAG 上线后的监控指标', { exact: true })).toHaveCount(0);
+    await expect(cards).toHaveCount(0);
 
-    const expand = panel.getByRole('button', { name: '展开全部 5 条', exact: true });
-    await expect(expand).toHaveAttribute('aria-expanded', 'false');
-    await expand.click();
+    await bar.click();
+    await expect(bar).toHaveAttribute('aria-expanded', 'true');
     await expect(cards).toHaveCount(5);
     await expect(panel.getByText('［示意］RAG 上线后的监控指标', { exact: true })).toBeVisible();
-    const collapse = panel.getByRole('button', { name: '收起', exact: true });
-    await expect(collapse).toHaveAttribute('aria-expanded', 'true');
-    await collapse.click();
-    await expect(cards).toHaveCount(3);
-    await expect(panel.getByText('［示意］RAG 上线后的监控指标', { exact: true })).toHaveCount(0);
-    await expect(expand).toHaveAttribute('aria-expanded', 'false');
+    await expect(panel.getByText(/5 条知乎来源 · 观点可能不同 · 摘录不是全文/)).toBeVisible();
+
+    await bar.click();
+    await expect(bar).toHaveAttribute('aria-expanded', 'false');
+    await expect(bar).toContainText('展开原文');
+    await expect(cards).toHaveCount(0);
   } finally {
     await app.close();
   }
