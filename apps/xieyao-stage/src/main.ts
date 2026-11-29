@@ -631,6 +631,17 @@ isletBack.addEventListener('click', leaveIslet);
  *   但永远不比 wideShot 更远。两者之间平滑过渡（不跳切）。
  */
 const XM = 0.93, YT = 0.8, YB = -0.78;
+/** 画面上沿留给计分条：窗口一小，计分条占的比例就大，固定 10% 会让篮板躲到计分条后面（每 0.5 秒量一次，省得每帧强制排版） */
+const topCache = { t: -1e9, v: YT };
+function topLimit() {
+  const now = performance.now();
+  if (now - topCache.t < 500) return topCache.v;
+  topCache.t = now;
+  const bar = document.body.classList.contains('playing') ? document.querySelector<HTMLElement>('.hud__bar') : null;
+  const r = bar?.getBoundingClientRect();
+  topCache.v = r && r.height > 0 ? THREE.MathUtils.clamp(1 - (2 * (r.bottom + 6)) / innerHeight, 0.42, YT) : YT;
+  return topCache.v;
+}
 const fitCam = camera.clone();
 interface Shot { target: THREE.Vector3; d: number; dir: THREE.Vector3 }
 function fitShot(pts: THREE.Vector3[], start: THREE.Vector3, dir: THREE.Vector3): Shot {
@@ -638,6 +649,7 @@ function fitShot(pts: THREE.Vector3[], start: THREE.Vector3, dir: THREE.Vector3)
   const cam = fitCam;
   cam.fov = camera.fov; cam.aspect = camera.aspect; cam.updateProjectionMatrix();
   const v = new THREE.Vector3();
+  const yt = topLimit();
   const fits = (d: number) => {
     cam.position.copy(tgt).addScaledVector(dir, d);
     cam.lookAt(tgt);
@@ -647,7 +659,7 @@ function fitShot(pts: THREE.Vector3[], start: THREE.Vector3, dir: THREE.Vector3)
       v.copy(q).project(cam);
       x0 = Math.min(x0, v.x); x1 = Math.max(x1, v.x); y0 = Math.min(y0, v.y); y1 = Math.max(y1, v.y);
     }
-    return { ok: x0 >= -XM && x1 <= XM && y0 >= YB && y1 <= YT, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - (YT + YB) / 2 };
+    return { ok: x0 >= -XM && x1 <= XM && y0 >= YB && y1 <= yt, cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - (yt + YB) / 2 };
   };
   let d = 20;
   for (let it = 0; it < 4; it++) {
@@ -851,6 +863,37 @@ let fpsAcc = 0, fpsN = 0;
   /** 脚本用：观赛机位当前距离 / 整场距离；camStep 在手动步进时顺带推进镜头 */
   camDist: () => ({ d: +cam.d.toFixed(2), wide: +wide.d.toFixed(2) }),
   camStep: (dt: number) => playCamera(dt),
+  /** 脚本用：从镜头往这些点（岛坐标）连线，返回被岛上物件挡住的点（玩法自己的看山 / 球不算） */
+  sightline: (pts: THREE.Vector3[]) => {
+    const rc = new THREE.Raycaster();
+    const skip = new Set<THREE.Object3D>(Object.values(games).map((g) => g.group));
+    const shown = (o: THREE.Object3D | null): boolean => { for (; o; o = o.parent) { if (!o.visible || skip.has(o)) return false; } return true; };
+    const from = camera.position.clone();
+    return pts.map((p, i) => {
+      const to = new THREE.Vector3(p.x, p.y, p.z).add(island.root.position);
+      const d = to.distanceTo(from);
+      rc.set(from, to.clone().sub(from).normalize());
+      rc.far = d - 0.35; // 终点附近 0.35 米内（篮筐自己、篮板自己）不算遮挡
+      const hit = rc.intersectObject(island.root, true).find((h) => !(h.object as THREE.Sprite).isSprite && shown(h.object));
+      return hit ? { i, at: hit.point.clone().sub(island.root.position).toArray().map((v) => +v.toFixed(2)), d: +hit.distance.toFixed(2), of: +d.toFixed(2), name: hit.object.name || hit.object.type } : null;
+    }).filter(Boolean);
+  },
+  /** 脚本用：屏幕上取 16×10 个点往场景里打，统计"离镜头不到目标距离 55%、又高出地面半米"的前景遮挡（灯杆、棚顶这类切进画面的东西） */
+  clutter: (groundY: number) => {
+    const rc = new THREE.Raycaster();
+    const skip = new Set<THREE.Object3D>(Object.values(games).map((g) => g.group));
+    const shown = (o: THREE.Object3D | null): boolean => { for (; o; o = o.parent) { if (!o.visible || skip.has(o)) return false; } return true; };
+    const near = camera.position.distanceTo(controls.target) * 0.55;
+    const hits: number[][] = [];
+    for (let iy = 0; iy < 10; iy++) for (let ix = 0; ix < 16; ix++) {
+      rc.setFromCamera(new THREE.Vector2(-0.95 + (ix / 15) * 1.9, -0.95 + (iy / 9) * 1.9), camera);
+      rc.far = near;
+      const h = rc.intersectObject(island.root, true).find((x) => !(x.object as THREE.Sprite).isSprite && shown(x.object));
+      if (h) { const q = h.point.clone().sub(island.root.position); if (q.y > groundY + 0.5) hits.push([ix, iy, +q.x.toFixed(1), +q.y.toFixed(1), +q.z.toFixed(1)]); }
+    }
+    return hits;
+  },
+  camPos: () => camera.position.clone().sub(island.root.position).toArray().map((v) => +v.toFixed(2)),
   game: juggle.debug,
   /** 脚本用：点球大战 / 篮球的调试接口、当前项目、足球场切玩法 */
   games: { penalty: penalty.debug, hoop: hoop.debug },

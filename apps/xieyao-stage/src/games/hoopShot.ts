@@ -361,11 +361,19 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
     return pts;
   }
 
-  /** 镜头：站在投篮者身后、略偏一侧抬高，看山 + 篮板篮筐都在画里 */
+  /**
+   * 镜头：站在投篮者身后抬高，再往"球场里侧"偏一点——
+   * 底角 / 45° 如果往场外偏，镜头就落到场边灯塔、凉棚的头顶上，灯杆和棚顶会切进画面挡住看山。
+   * 往场心偏，场边设施都落在画面后方当背景。罚球线 / 弧顶正对篮筐，偏向东侧（西侧是凉棚）。
+   */
   function camDir() {
     const back = spot().sub(rim.center).setY(0).normalize();
     const side = new THREE.Vector3(-back.z, 0, back.x);
-    return back.multiplyScalar(1).addScaledVector(side, 0.32).add(new THREE.Vector3(0, 0.62, 0)).normalize();
+    const toMid = court.center.clone().sub(spot()).setY(0);
+    const k = side.dot(toMid);
+    if (k < -0.3 || (Math.abs(k) <= 0.3 && side.x < 0)) side.negate();
+    const lean = Math.abs(back.x) > 0.9 ? 0.55 : Math.abs(back.x) > 0.5 ? 0.45 : 0.32; // 底角 / 45°：多往场里偏，斜着看篮筐
+    return back.addScaledVector(side, lean).add(new THREE.Vector3(0, 0.62, 0)).normalize();
   }
   function framePts() {
     const at = state === 'move' ? rig.p.clone() : spot();
@@ -399,6 +407,13 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
       }
       return +((lo + hi) / 2).toFixed(3);
     },
+    /** 脚本用：直接站到第 i 个投篮点准备出手（遮挡检查 / 截图） */
+    spot: (i: number) => { if (!active) return false; spotIdx = ((i % court.spots.length) + court.spots.length) % court.spots.length; rig.place(spot(), 1); toReady(); return true; },
+    /** 脚本用：观赛时必须看得见的几个点（看山头顶 / 身子、篮筐、篮板上沿两角），公园 group 坐标 */
+    sightPts: () => [
+      rig.headTop(), rig.p.clone().setY(gy + S * 0.45), rim.center.clone(),
+      board.center.clone().add(new THREE.Vector3(-board.halfW * 0.9, board.halfH * 0.9, 0)), board.center.clone().add(new THREE.Vector3(board.halfW * 0.9, board.halfH * 0.9, 0)),
+    ],
     lastShot: null, lastResult: null,
     /** 脚本截图用：球穿过篮圈那一刻冻住玩法 */
     freezeOnScore: false, netAt: 0, frozen: false,

@@ -201,7 +201,7 @@ body[data-tone='dark'] .hud__back { color: var(--cream); background: rgba(31, 37
 .room--live .room__back { align-self: center; }
 
 /* ---------- 声音：右下角两枚手绘小开关 ---------- */
-.sound { position: fixed; right: 14px; bottom: 14px; display: flex; gap: 6px; z-index: 6; }
+.sound { position: fixed; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 6px; z-index: 6; }
 .sound__btn {
   font: inherit; font-size: 12px; color: var(--ink); cursor: pointer; display: inline-flex; align-items: center; gap: 4px;
   padding: 4px 10px; background: rgba(255, 245, 226, 0.72); border: 1.3px solid rgba(43, 34, 51, 0.55);
@@ -211,9 +211,9 @@ body[data-tone='dark'] .hud__back { color: var(--cream); background: rgba(31, 37
 .sound__btn:hover { transform: translateY(-1px) rotate(-0.6deg); }
 .sound__btn[aria-pressed='false'] { opacity: 0.5; text-decoration: line-through; text-decoration-thickness: 1px; background: rgba(255, 245, 226, 0.35); }
 body[data-tone='dark'] .sound__btn { color: var(--cream); background: rgba(31, 37, 80, 0.45); border-color: rgba(255, 245, 226, 0.6); }
-body.playing .sound { bottom: 14px; }
 @media (max-width: 640px) {
-  .sound { bottom: auto; top: 54px; right: 14px; }
+  /* 窄屏挪到右上角：top 和 bottom 只能留一个，否则 flex 容器被竖着拉满全屏（桌面端 stage.css 同理要重置 top） */
+  .sound, body.playing .sound { bottom: auto; top: 54px; right: 14px; }
   .sound__btn span { display: none; }
 }
 

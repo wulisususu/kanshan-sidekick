@@ -113,10 +113,11 @@ body.desk.tiny .win-btn[data-act='size'] { font-size: 11px; padding: 5px 7px; }
 
 /* 声音开关：窗口变小时只留图标 */
 body.desk.compact .sound__btn span { display: none; }
-body.desk.compact .sound { right: 8px; bottom: 8px; }
+body.desk.compact .sound { top: auto; right: 8px; bottom: 8px; }
 body.desk.playing.compact .sound { bottom: 8px; }
 
 /* M6：足球场模式标签放在计分条下面；声音开关在右下角 */
 body.desk .hud__modes { top: 124px; }
 body.desk.compact .hud__modes { top: 104px; }
-body.desk .sound { right: 12px; bottom: 12px; }
+/* 小岛自带的 ≤640px 规则把开关挪到 top: 54px；桌面端要重置 top，否则 top + bottom 同时生效会把两个按钮竖着拉满全屏 */
+body.desk .sound { top: auto; right: 12px; bottom: 12px; }

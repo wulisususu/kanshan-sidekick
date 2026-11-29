@@ -23,8 +23,11 @@ type StageDebug = {
   sound(): { prefs: { ambient: boolean; music: boolean }; mood: string; ctx: string; master: number; ambient: number; music: number };
   games: {
     penalty: Record<string, unknown> & { state(): { state: string; shot: number; results: (string | null)[] }; shoot(z: number, y: number, pw?: number): boolean };
-    hoop: Record<string, unknown> & { state(): { state: string; hearts: number; score: number }; shoot(pw?: number, yaw?: number): boolean; perfectPower(): number };
+    hoop: Record<string, unknown> & { state(): { state: string; hearts: number; score: number; spot: string }; shoot(pw?: number, yaw?: number): boolean; perfectPower(): number; spot(i: number): boolean; sightPts(): unknown[] };
   };
+  camStep(dt: number): void;
+  sightline(pts: unknown[]): unknown[];
+  clutter(groundY: number): number[][];
   game: Record<string, unknown> & { state(): { state: string; combo: number; best: number }; step(dt: number, n: number): unknown[] };
 };
 
@@ -277,6 +280,20 @@ test('M6 运动公园：点球大战 5 球一局、红土篮球 3 颗心，最�
   await stage.waitForFunction(() => window.__stage.mode() === 'islet', null, { timeout: 30_000 });
   await stage.waitForFunction(() => !(window.__stage as unknown as { busy(): boolean }).busy() || window.__stage.mode() === 'islet', null, { timeout: 30_000 });
   await stage.evaluate(() => window.__stage.facility('court'));
+  // M6.1：6 个投篮点的观赛机位——镜头到看山 / 篮筐 / 篮板的连线不被挡，画面中部没有灯杆、棚顶这类近处前景
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
+  for (let i = 0; i < 6; i++) {
+    const view = await stage.evaluate((i) => {
+      const s = window.__stage;
+      s.games.hoop.spot(i);
+      for (let k = 0; k < 120; k++) s.camStep(0.1);
+      const mid = s.clutter(1.0).filter(([x, y]) => x >= 3 && x <= 12 && y >= 1 && y <= 8);
+      return { spot: s.games.hoop.state().spot, blocked: s.sightline(s.games.hoop.sightPts()), mid };
+    }, i);
+    expect(view, view.spot).toEqual({ spot: view.spot, blocked: [], mid: [] });
+    if (i === 1) { await stage.waitForTimeout(600); await stage.screenshot({ path: join(SHOTS, 'stage-hoop.png') }); }
+  }
+  await stage.evaluate(() => window.__stage.games.hoop.spot(0));
   for (let i = 0; i < 4; i++) {
     await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
     const pw = await stage.evaluate(() => window.__stage.games.hoop.perfectPower());
@@ -316,6 +333,10 @@ test('展开大窗 / 缩回小窗；拖小后界面紧凑、无横向滚动；�
     weatherRight: document.querySelector('.weather')!.getBoundingClientRect().right <= innerWidth,
   }));
   expect(layout).toEqual({ hscroll: false, hint: 'none', weatherRight: true });
+  // M6.1：声音开关缩成右下角两枚小图标（以前 top + bottom 同时生效，被竖着拉满全屏）
+  const snd = await stage.evaluate(() => { const r = document.querySelector('.sound')!.getBoundingClientRect(); return { h: Math.round(r.height), gap: Math.round(innerHeight - r.bottom) }; });
+  expect(snd.h).toBeLessThan(44);
+  expect(snd.gap).toBeLessThan(20);
   await stage.waitForTimeout(400);
   await stage.screenshot({ path: join(SHOTS, 'stage-compact.png') });
   await expect.poll(() => stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.stageBounds && [p.stageBounds.width, p.stageBounds.height]))).toEqual([470, 350]);

@@ -29,6 +29,8 @@ const RIM_H = 2.45, RIM_R = 0.24, RIM_TUBE = 0.022;
 const BASE_Z = COURT.z - COURT.hz;            // 底线
 const RIM_Z = BASE_Z + 1.05;                  // 圈心
 const BOARD_Z = RIM_Z - RIM_R - 0.16;         // 篮板面
+/** 遮阳凉棚（公园局部坐标）：篮球场西南角外侧——在所有投篮机位的视线走廊之外（底角 / 45° 机位都往场里偏，见 hoopShot camDir） */
+const PAV = { x: COURT.x - COURT.hx - 3.2, z: COURT.z + 3.0 };
 
 function lcg(seed: number) {
   let s = seed >>> 0 || 9;
@@ -491,9 +493,9 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
     bench(CX - COURT.hx - 1.2, CZ + 0.6, Math.PI / 2, 1.8);
   }
 
-  // ---- 遮阳休憩凉棚（篮球场西侧）：四根木柱 + 起坡帆布顶 + 棚下长椅 ----
+  // ---- 遮阳休憩凉棚（篮球场西南角外）：四根木柱 + 起坡帆布顶 + 棚下长椅 ----
   {
-    const px = CX - COURT.hx - 2.6, pz = CZ - 2.4;
+    const px = PAV.x, pz = PAV.z;
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) kit.cyl(0.07, 0.08, 2.3, 6, '#7A5B47', [px + sx * 1.1, 1.15, pz + sz * 1.3], { cls: CLS.detail });
     kit.box(2.7, 0.08, 3.1, '#E3B486', [px, 2.36, pz], { cls: CLS.wash, grainKind: 1, rot: [0.0, 0, 0.18] });
     for (let k = -1; k <= 1; k++) kit.box(2.7, 0.03, 0.08, '#B85A44', [px, 2.41, pz + k * 1.0], { cls: CLS.detail, rot: [0, 0, 0.18] });
@@ -522,14 +524,15 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
     flood.push({ head, lamp: registerWorldLamp(head, 0) });
   };
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) tower(sx * (hx + 0.9), sz * (hz + 0.78), 0, 0, 5.4);
-  for (const sx of [-1, 1]) tower(CX + sx * (COURT.hx + 0.95), BASE_Z - 0.4, CX, CZ, 5.0);
+  // 篮球场两座退到底线后面、紧挨篮架两侧：投篮机位都在场南 / 场里，灯杆只当背景，不会立在看山和篮筐之间
+  for (const sx of [-1, 1]) tower(CX + sx * (COURT.hx + 1.1), BASE_Z - 1.25, CX, CZ, 5.0);
 
   // ---- 环岛石板慢跑步道：沿岛沿内收 1.4 米铺一圈扁石板，遇到球场 / 看台 / 凉棚就让开 ----
   const busy = (x: number, z: number) =>
     (Math.abs(x) < hx + 1.4 && Math.abs(z) < hz + 1.5) ||                                  // 足球场 + 灯塔 + 长椅
     (x > 8.6 && x < 11.4 && Math.abs(z) < 3.9) ||                                           // 看台
     (Math.abs(x - CX) < COURT.hx + 1.6 && z > BASE_Z - 1.4 && z < CZ + COURT.hz + 0.8) ||   // 篮球场 + 推车
-    (Math.abs(x - (CX - COURT.hx - 2.6)) < 1.7 && Math.abs(z - (CZ - 2.4)) < 1.9);          // 凉棚
+    (Math.abs(x - PAV.x) < 1.7 && Math.abs(z - PAV.z) < 1.9);          // 凉棚
   {
     let acc = 0;
     let prev: THREE.Vector2 | null = null;
@@ -571,10 +574,10 @@ export function buildSportsIslet(glows: GlowLayer, shadows: THREE.BufferGeometry
     kit.sphere(0.07, 6, 4, [PAL.rose, PAL.cream, PAL.ochre][i % 3], [x, 0.12, z], { cls: CLS.detail });
   }
 
-  // ---- 树：西北成片防风松林 + 零星阔叶（不挡两个观赛机位：不种在南侧与球场之间） ----
+  // ---- 树：西北成片防风松林 + 零星阔叶（不挡观赛机位：不种在南侧与球场之间，也不种在篮球底角机位的视线走廊里） ----
   const trees: [number, number, 'pine' | 'broad', number][] = [
-    [-8.6, -6.2, 'pine', 1.0], [-7.4, -12.4, 'pine', 1.05], [-6.0, -16.0, 'pine', 0.95], [-4.0, -18.0, 'pine', 1.0], [-1.0, -18.8, 'pine', 0.9],
-    [-8.9, -9.2, 'pine', 0.85], [-5.6, -14.4, 'broad', 0.9], [8.2, -17.0, 'pine', 0.95], [10.4, -12.8, 'broad', 0.85], [10.6, -6.4, 'pine', 0.85],
+    [-8.6, -6.2, 'pine', 1.0], [-7.4, -12.4, 'pine', 1.05], [-5.4, -18.2, 'pine', 0.95], [-4.0, -18.0, 'pine', 1.0], [-1.0, -18.8, 'pine', 0.9],
+    [-8.9, -9.2, 'pine', 0.85], [-5.6, -14.4, 'broad', 0.9], [9.6, -17.6, 'pine', 0.95], [10.4, -12.8, 'broad', 0.85], [10.6, -6.4, 'pine', 0.85],
     [-8.4, 3.6, 'broad', 0.9], [5.6, -18.6, 'pine', 0.9],
   ];
   const sh: THREE.BufferGeometry[] = [];
