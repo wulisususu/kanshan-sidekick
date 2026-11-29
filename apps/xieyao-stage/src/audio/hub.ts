@@ -28,21 +28,27 @@ const listeners = new Set<(h: Hub) => void>();
 let hidden = typeof document !== 'undefined' && document.visibilityState === 'hidden';
 const MASTER = 0.9;
 
-function makeNoise(ctx: AudioContext, seconds: number, brown: boolean): AudioBuffer {
+function makeNoise(ctx: AudioContext, seconds: number, brown: boolean, fadeSec = 0.25): AudioBuffer {
+  // 无缝循环：多生成 fade 长度的尾巴，用等功率曲线（sin / cos）叠混进开头 0..fade。
+  // 循环回到第 0 个样本时，听到的正好是尾巴的延续——音量始终不塌陷（不能把首尾衰减到 0，那会每圈一个空拍）。
   const len = Math.floor(ctx.sampleRate * seconds);
+  const fade = Math.floor(ctx.sampleRate * fadeSec);
   const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+  const raw = new Float32Array(len + fade);
   for (let ch = 0; ch < 2; ch++) {
-    const d = buf.getChannelData(ch);
     let s = 7 + ch * 101;
     let last = 0;
-    for (let i = 0; i < len; i++) {
+    for (let i = 0; i < raw.length; i++) {
       s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
       const w = (s / 4294967296) * 2 - 1;
-      if (brown) { last = (last + 0.02 * w) / 1.02; d[i] = last * 3.5; } else d[i] = w;
+      if (brown) { last = (last + 0.02 * w) / 1.02; raw[i] = last * 3.5; } else raw[i] = w;
     }
-    // 首尾交叉淡化，循环播放时没有"咔"声
-    const fade = Math.floor(ctx.sampleRate * 0.05);
-    for (let i = 0; i < fade; i++) { const k = i / fade; d[i] *= k; d[len - 1 - i] *= k; }
+    const d = buf.getChannelData(ch);
+    d.set(raw.subarray(0, len));
+    for (let i = 0; i < fade; i++) {
+      const a = (i / fade) * Math.PI * 0.5;
+      d[i] = raw[i] * Math.sin(a) + raw[len + i] * Math.cos(a); // 两段不相关：sin² + cos² = 1，功率恒定
+    }
   }
   return buf;
 }
@@ -86,7 +92,7 @@ export function unlock(): Hub | null {
   wet.gain.value = 0.42;
   reverb.connect(wet).connect(master);
   const send = () => { const n = ctx.createGain(); n.gain.value = 0; n.connect(reverb); return n; };
-  hub = { ctx, master, sfx: bus(0.6), ambient: bus(0), music: bus(0), reverb, ambientVerb: send(), musicVerb: send(), noise: makeNoise(ctx, 2.5, false), brown: makeNoise(ctx, 4, true) };
+  hub = { ctx, master, sfx: bus(0.6), ambient: bus(0), music: bus(0), reverb, ambientVerb: send(), musicVerb: send(), noise: makeNoise(ctx, 7, false), brown: makeNoise(ctx, 8, true) };
   if (!hidden) master.gain.setTargetAtTime(MASTER, ctx.currentTime + 0.05, 1.2); // 约 3 秒柔和淡入
   for (const l of listeners) l(hub);
   return hub;

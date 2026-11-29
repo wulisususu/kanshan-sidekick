@@ -122,8 +122,7 @@ export class Soundscape {
     const loop = (buf: AudioBuffer, type: BiquadFilterType, freq: number, q: number) => {
       const src = ctx.createBufferSource();
       src.buffer = buf;
-      src.loop = true;
-      src.loopStart = Math.random() * 0.5;
+      src.loop = true; // 整段 0..duration 无缝循环（首尾已等功率叠混），不改 loopStart
       const f = ctx.createBiquadFilter();
       f.type = type;
       f.frequency.value = freq;
@@ -131,7 +130,7 @@ export class Soundscape {
       const g = ctx.createGain();
       g.gain.value = 0;
       src.connect(f).connect(g).connect(h.ambient);
-      src.start(ctx.currentTime + Math.random() * 0.2);
+      src.start(ctx.currentTime, Math.random() * buf.duration); // 各层从不同相位起播，叠在一起不会同步起伏
       return { f, g };
     };
     const add = (id: LayerId, n: { g: GainNode }) => this.layers.set(id, { gain: n.g, level: 0 });
@@ -341,10 +340,14 @@ export class Soundscape {
 
   /** 木水车：一声闷木"咚"，跟着一小段哗啦水声 */
   private wheel(h: Hub, now: number) {
-    const g = this.env(h, h.ambient, now, 0.004, 0.16, 0.06);
-    const o = this.sine(h, 160, now, 0.18, g);
-    o.frequency.exponentialRampToValueAtTime(90, now + 0.15);
-    this.noiseBurst(h, now + 0.08, 0.5, 'bandpass', 2600, 0.8, this.env(h, h.ambient, now + 0.08, 0.05, 0.4, 0.035));
+    // 木水车：叶片入水一声闷"咚"（软起音），接着一捧水哗啦落下——起落都放缓，音量、音高每次略有出入，听起来像在转而不是在敲
+    const k = 0.8 + Math.random() * 0.4;
+    const g = this.env(h, h.ambient, now, 0.012, 0.22, 0.038 * k);
+    const o = this.sine(h, 150 + Math.random() * 20, now, 0.25, g);
+    o.frequency.exponentialRampToValueAtTime(85, now + 0.2);
+    const t = now + 0.1 + Math.random() * 0.05;
+    const f = this.noiseBurst(h, t, 0.9, 'bandpass', 2000 + Math.random() * 600, 0.7, this.env(h, h.ambient, t, 0.14, 0.7, 0.026 * k));
+    f.frequency.exponentialRampToValueAtTime(1300, t + 0.85);
   }
 
   /** 虫鸣：4.5 kHz 正弦被快速调幅成一串"唧唧" */

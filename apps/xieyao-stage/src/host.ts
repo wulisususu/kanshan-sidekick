@@ -7,7 +7,7 @@
  */
 export type PaperKind = 'ask' | 'brief' | 'vote';
 export type RoomId = 'fencha' | 'tonglu';
-export type BestGame = 'penalty' | 'hoop';
+export type BestGame = 'penalty' | 'hoop' | 'hoopOne';
 
 export interface StageHost {
   /** 第一档：把真实页面挂进宣纸浮层的内容区；close 让小岛收起浮层（镜头回去）。返回卸载函数。 */
@@ -16,7 +16,7 @@ export interface StageHost {
   mountRoom?(id: RoomId, el: HTMLElement, back: () => void): () => void;
   /** 颠球最高分：桌面端存在 prefs.juggleBest（和桌宠老颠球共用一份）。 */
   juggleBest?: { load(): Promise<number>; save(best: number): void };
-  /** M6：点球大战（5 球进几个）与篮球投篮（一局得分）的最佳成绩；桌面端存在 prefs.penaltyBest / prefs.hoopBest。 */
+  /** M6：点球大战（5 球进几个）与篮球投篮（一局得分；hoopOne = 一命挑战）的最佳成绩；桌面端存在 prefs.penaltyBest / hoopBest / hoopOneBest。 */
   bests?: { load(game: BestGame): Promise<number>; save(game: BestGame, best: number): void };
   /** 看山序列帧的地址前缀（默认 'kanshan/'；桌面端走 kanshan://stage/ 协议）。 */
   assetBase?: string;

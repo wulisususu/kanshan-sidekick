@@ -38,9 +38,10 @@ export interface Prefs {
   /** 高赞猜猜猜“我更认同”：题目 id → A / B。只存本机，不上传；最多保留最近 500 题。 */
   highVoteLeans: Record<string, 'A' | 'B'>;
   juggleBest: number;
-  /** 「谢邀·入戏」运动公园：点球大战最佳（5 球进几个）、红土篮球一局最高分。 */
+  /** 「谢邀·入戏」运动公园：点球大战最佳（5 球进几个）、红土篮球一局最高分（轻松换点 / 一命挑战各记一份）。 */
   penaltyBest: number;
   hoopBest: number;
+  hoopOneBest: number;
   laterCards: { title: string; url: string; savedAt: string }[];
   briefSeenAt: string | null;
   /** 首次使用向导完成（做出任意选择）的时间；null = 还没引导过，下次启动继续弹。 */
@@ -73,6 +74,7 @@ export const DEFAULT_PREFS: Prefs = {
   juggleBest: 0,
   penaltyBest: 0,
   hoopBest: 0,
+  hoopOneBest: 0,
   laterCards: [],
   briefSeenAt: null,
   onboardedAt: null,

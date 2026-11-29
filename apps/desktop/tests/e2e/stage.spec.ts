@@ -23,7 +23,7 @@ type StageDebug = {
   sound(): { prefs: { ambient: boolean; music: boolean }; mood: string; ctx: string; master: number; ambient: number; music: number };
   games: {
     penalty: Record<string, unknown> & { state(): { state: string; shot: number; results: (string | null)[] }; shoot(z: number, y: number, pw?: number): boolean };
-    hoop: Record<string, unknown> & { state(): { state: string; hearts: number; score: number; spot: string }; shoot(pw?: number, yaw?: number): boolean; perfectPower(): number; spot(i: number): boolean; sightPts(): unknown[] };
+    hoop: Record<string, unknown> & { state(): { state: string; hearts: number; maxHearts: number; mode: string; score: number; spot: string; spotIdx: number }; shoot(pw?: number, yaw?: number): boolean; perfectPower(): number; spot(i: number): boolean; sightPts(): unknown[] };
   };
   camStep(dt: number): void;
   sightline(pts: unknown[]): unknown[];
@@ -252,7 +252,7 @@ test('M6 音景：环境音 / 轻音乐两个独立开关，记住偏好；窗�
   await expect.poll(() => stage.evaluate(() => window.__stage.sound().master), { timeout: 10_000 }).toBeGreaterThan(0.3);
 });
 
-test('M6 运动公园：点球大战 5 球一局、红土篮球 3 颗心，最佳成绩写进 prefs', async () => {
+test('M6 运动公园：点球大战 5 球一局、红土篮球轻松换点（换点回满心）+ 一命挑战，最佳成绩写进 prefs', async () => {
   // 软件渲染下真实时间踢 5 脚点球、再投几轮篮，要比默认的 90 秒长
   test.setTimeout(300_000);
   const stage = await readyStage();
@@ -294,16 +294,41 @@ test('M6 运动公园：点球大战 5 球一局、红土篮球 3 颗心，最�
     if (i === 1) { await stage.waitForTimeout(600); await stage.screenshot({ path: join(SHOTS, 'stage-hoop.png') }); }
   }
   await stage.evaluate(() => window.__stage.games.hoop.spot(0));
-  for (let i = 0; i < 4; i++) {
+  // 轻松换点（默认）：先投丢一球（剩 2 颗心），再投进 → 换到下一个点，心回满 3 颗；之后连丢 3 球用完心
+  const shootHoop = async (make: boolean) => {
     await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
-    const pw = await stage.evaluate(() => window.__stage.games.hoop.perfectPower());
-    await stage.evaluate((p) => window.__stage.games.hoop.shoot(p, 0), i === 0 ? pw : 0.05);
+    const pw = make ? await stage.evaluate(() => window.__stage.games.hoop.perfectPower()) : 0.05;
+    await stage.evaluate((p) => window.__stage.games.hoop.shoot(p, 0), pw);
     await stage.waitForFunction(() => ['after', 'result'].includes(window.__stage.games.hoop.state().state), null, { timeout: 60_000 });
-  }
+  };
+  expect(await stage.evaluate(() => window.__stage.games.hoop.state().mode)).toBe('easy');
+  await shootHoop(false);
+  expect((await stage.evaluate(() => window.__stage.games.hoop.state())).hearts).toBe(2);
+  await shootHoop(true);
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
+  expect(await stage.evaluate(() => { const h = window.__stage.games.hoop.state(); return [h.spotIdx, h.hearts, h.maxHearts]; })).toEqual([1, 3, 3]);
+  for (let i = 0; i < 3; i++) await shootHoop(false);
   await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'result', null, { timeout: 60_000 });
   const score = (await stage.evaluate(() => window.__stage.games.hoop.state())).score;
   expect(score).toBeGreaterThanOrEqual(1);
+  await expect(stage.locator('.hud__card')).toContainText('轻松换点');
   await expect.poll(() => stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.hoopBest))).toBe(score);
+  // 结算卡出现时顶部标签收起（小窗口里卡片会压住标签），卡片上直接给「试试一命挑战」
+  await expect(stage.locator('.hud__modes')).toBeHidden();
+  // 一命挑战：切过去立刻重开，只有 1 颗心；投进一球、再丢一球就结算，最佳成绩单独记在 hoopOneBest
+  await stage.locator('.hud__card [data-act="mode:one"]').click();
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().mode === 'one' && window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
+  await expect(stage.locator('.hud__modes [aria-selected="true"]')).toHaveText('一命挑战');
+  expect(await stage.evaluate(() => { const h = window.__stage.games.hoop.state(); return [h.hearts, h.maxHearts, h.score]; })).toEqual([1, 1, 0]);
+  await shootHoop(true);
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'ready', null, { timeout: 60_000 });
+  expect((await stage.evaluate(() => window.__stage.games.hoop.state())).hearts).toBe(1); // 换点不回心（本来就只有 1 颗）
+  await shootHoop(false);
+  await stage.waitForFunction(() => window.__stage.games.hoop.state().state === 'result', null, { timeout: 60_000 });
+  const oneScore = (await stage.evaluate(() => window.__stage.games.hoop.state())).score;
+  expect(oneScore).toBeGreaterThanOrEqual(1);
+  await expect(stage.locator('.hud__card')).toContainText('一命挑战');
+  await expect.poll(() => stage.evaluate(() => window.kanshan.prefs.get().then((p) => p.hoopOneBest))).toBe(oneScore);
   await stage.screenshot({ path: join(SHOTS, 'stage-hoop-result.png') });
   await stage.locator('.islet-back').click();
   await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });

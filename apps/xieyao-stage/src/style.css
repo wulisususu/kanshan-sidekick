@@ -238,5 +238,7 @@ body[data-tone='dark'] .sound__btn { color: var(--cream); background: rgba(31, 3
 body[data-tone='dark'] .hud__modes button:not([aria-selected='true']) { color: var(--cream); background: rgba(31, 37, 80, 0.45); border-color: rgba(255, 245, 226, 0.6); }
 .hud__lines:empty { display: none; }
 @media (max-width: 640px) { .hud__modes { top: 100px; } }
+/* 结算卡出现时收起模式标签：小窗口里卡片会压在标签上、点不到（卡片自己带切换按钮） */
+.hud:has(.hud__card:not([hidden])) .hud__modes { visibility: hidden; }
 .hud__actions { flex-wrap: wrap; }
 .hud__actions button { white-space: nowrap; }

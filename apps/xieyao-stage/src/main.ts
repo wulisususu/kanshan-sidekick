@@ -5,7 +5,7 @@
  *   第一档  广场刘看山 / 热榜码头 / 旧书店：不转场，镜头轻轻一偏，侧边滑出半透明宣纸浮层（Esc / 点空白收起）
  *   第二档  分岔剧场 / 同路人小屋：推门 + 毛边圆形转场进剧场
  *   陪坐    西侧听雨亭：镜头滑过去，看山坐在亭里陪你看雨，不弹任何窗
- *   第三档  看山运动公园：两段式——① 镜头飞渡吊桥上岛，旋转中心切到副岛，像主岛一样 360° 自由绕岛 / 缩放；
+ *   第三档  看山运动公园：两段式——① 直达切岛运镜上岛，旋转中心切到副岛，像主岛一样 360° 自由绕岛 / 缩放；
  *           ② 漫游时再点草地足球场，才切到观赛机位开踢（点击 / 空格颠球）。退出球局回到副岛漫游，左上角或点远处主岛飞回
  * 拖动转视角、滚轮远近；按下后移动超过 6px 算拖动，松手不触发点击。1–4 换天气。
  * 查询参数：?q=low 低画质；?boil=0 关掉毛边；?w=storm 初始天气；?freeze=3.2 冻结时间（截图回归用）；?dtmax=1 软件渲染截图机上让小游戏按真实时间走。
@@ -139,9 +139,13 @@ function presentOnly(id: GameId | null) {
 }
 hud.onExit = () => leavePlay();
 hud.onAgain = () => { game().restart?.(); syncModes(); };
-hud.onAction = (act) => { if (act === 'switch') switchPitch(gid === 'penalty' ? 'juggle' : 'penalty'); };
-hud.onMode = (id) => switchPitch(id as 'juggle' | 'penalty');
-function syncModes() { hud.modes(gid === 'hoop' ? null : PITCH_MODES, gid); }
+hud.onAction = (act) => {
+  if (act === 'switch') switchPitch(gid === 'penalty' ? 'juggle' : 'penalty');
+  else if (act.startsWith('mode:')) { game().setMode?.(act.slice(5)); syncModes(); } // 结算卡上的「换一种玩法」
+};
+hud.onMode = (id) => { const g = game(); if (g.setMode) { g.setMode(id); syncModes(); } else switchPitch(id as 'juggle' | 'penalty'); };
+/** 顶部水彩模式标签：玩法自带模式（篮球：轻松换点 / 一命挑战）优先，否则是足球场的颠球 / 点球 */
+function syncModes() { const g = game(); if (g.modes) hud.modes(g.modes, g.mode); else hud.modes(PITCH_MODES, gid); }
 /** 足球场上切换玩法：停掉当前的，另一只看山上场，镜头平滑转到新机位 */
 function switchPitch(id: 'juggle' | 'penalty') {
   if (mode !== 'play' || gid === 'hoop' || id === gid) return;
@@ -205,7 +209,7 @@ const TIER_HINT: Record<Landmark['tier'], string> = {
   overlay: '轻点 · 不离岛，纸上直接看',
   room: '推门 · 进剧场',
   sit: '滑过去 · 陪坐，不打扰',
-  play: '飞过吊桥 · 上岛逛逛，再点球场开踢',
+  play: '上岛逛逛，再点球场开踢',
 };
 
 // ---------- 状态 ----------
@@ -546,14 +550,27 @@ function isletHover(e: PointerEvent) {
 }
 
 /** 主岛 ↔ 副岛：镜头先压低到吊桥中段上空，再顺桥落到目的地 */
-function bridgeFlight(to: { pos: THREE.Vector3; target: THREE.Vector3 }, outbound: boolean) {
-  const from = { pos: camera.position.clone(), target: controls.target.clone() };
-  const bridgeMid = island.sports.bridgeEnd.clone().add(new THREE.Vector3(-4.5, 0.4, 1.0)).add(island.root.position);
-  const posCurve = new THREE.CatmullRomCurve3([from.pos, bridgeMid.clone().add(new THREE.Vector3(-1.5, outbound ? 6.5 : 7.5, outbound ? 11 : 11.5)), to.pos], false, 'centripetal');
-  const tgtCurve = new THREE.CatmullRomCurve3([from.target, bridgeMid.clone().add(new THREE.Vector3(outbound ? 3 : -3, 0, outbound ? -1 : 0)), to.target], false, 'centripetal');
+/**
+ * 通用切岛运镜（主岛 ↔ 任意副岛）：从当前机位直接、平滑地飞到目标机位。
+ *   - 注视点沿直线移过去；
+ *   - 视距在对数空间里插值：全程单调（只会一路拉远或一路推近），不会先贴近某个东西再猛地拉开；
+ *   - 俯仰、方位走球坐标弧线（方位取最短的一边）。
+ * 以后加别的副岛，直接 islandFlight(那座岛的漫游机位) + ISLAND_HOP_MS 即可。
+ */
+const ISLAND_HOP_MS = 1450;
+const hopEase = (x: number) => { x = Math.min(1, Math.max(0, x)); return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2; };
+function islandFlight(to: { pos: THREE.Vector3; target: THREE.Vector3 }) {
+  const fromT = controls.target.clone(), toT = to.target.clone();
+  const s0 = new THREE.Spherical().setFromVector3(camera.position.clone().sub(fromT));
+  const s1 = new THREE.Spherical().setFromVector3(to.pos.clone().sub(toT));
+  let dTheta = s1.theta - s0.theta;
+  if (dTheta > Math.PI) dTheta -= Math.PI * 2;
+  if (dTheta < -Math.PI) dTheta += Math.PI * 2;
+  const r0 = Math.max(0.1, s0.radius), r1 = Math.max(0.1, s1.radius);
   return (m: number) => {
-    camera.position.copy(posCurve.getPoint(m));
-    controls.target.copy(tgtCurve.getPoint(m));
+    const s = new THREE.Spherical(r0 * Math.pow(r1 / r0, m), THREE.MathUtils.lerp(s0.phi, s1.phi, m), s0.theta + dTheta * m);
+    controls.target.lerpVectors(fromT, toT, m);
+    camera.position.copy(controls.target).add(new THREE.Vector3().setFromSpherical(s));
     camera.lookAt(controls.target);
   };
 }
@@ -563,7 +580,7 @@ function setIsletUi(on: boolean) {
   isletBack.hidden = !on;
 }
 
-/** ① 上岛：飞过吊桥，旋转中心切到运动副岛中心，交还自由轨道 */
+/** ① 上岛：直达切岛运镜，旋转中心切到运动副岛中心，交还自由轨道 */
 function enterIslet() {
   mode = 'islet';
   tip.hidden = true;
@@ -572,12 +589,12 @@ function enterIslet() {
   saveHome();
   sfx.unlock();
   const off = island.root.position;
-  const fly = bridgeFlight({ pos: orbit.pos.clone().add(off), target: orbit.target.clone().add(off) }, true);
+  const fly = islandFlight({ pos: orbit.pos.clone().add(off), target: orbit.target.clone().add(off) });
   let swapped = false;
   tween = {
-    t0: performance.now(), dur: 2600,
+    t0: performance.now(), dur: ISLAND_HOP_MS,
     step(k) {
-      fly(ease(k));
+      fly(hopEase(k));
       // 镜头离开小镇后，看山"已经先一步到了球场"，站在中圈等你
       if (!swapped && k > 0.5) { swapped = true; kanshan.mesh.visible = false; presentOnly(gid); }
     },
@@ -603,13 +620,13 @@ function leaveIslet() {
   hoveredFac = null;
   controls.enabled = false;
   setIsletUi(false);
-  const fly = bridgeFlight(home, false);
+  const fly = islandFlight(home);
   let swapped = false;
   tween = {
     id: 'home',
-    t0: performance.now(), dur: 2500,
+    t0: performance.now(), dur: ISLAND_HOP_MS,
     step(k) {
-      fly(ease(k));
+      fly(hopEase(k));
       if (!swapped && k > 0.45) { swapped = true; presentOnly(null); juggle.showBall(true); kanshan.mesh.visible = true; }
     },
     done() {
@@ -637,9 +654,11 @@ function topLimit() {
   const now = performance.now();
   if (now - topCache.t < 500) return topCache.v;
   topCache.t = now;
-  const bar = document.body.classList.contains('playing') ? document.querySelector<HTMLElement>('.hud__bar') : null;
-  const r = bar?.getBoundingClientRect();
-  topCache.v = r && r.height > 0 ? THREE.MathUtils.clamp(1 - (2 * (r.bottom + 6)) / innerHeight, 0.42, YT) : YT;
+  const playing = document.body.classList.contains('playing');
+  // 计分条；玩法自带模式标签（篮球：轻松换点 / 一命挑战）时，标签也压在篮板上方，一起让开
+  const els = playing ? [document.querySelector<HTMLElement>('.hud__bar'), game().modes ? document.querySelector<HTMLElement>('.hud__modes') : null] : [];
+  const bottom = Math.max(0, ...els.map((e) => (e && !e.hidden ? e.getBoundingClientRect().bottom : 0)));
+  topCache.v = bottom > 0 ? THREE.MathUtils.clamp(1 - (2 * (bottom + 6)) / innerHeight, 0.42, YT) : YT;
   return topCache.v;
 }
 const fitCam = camera.clone();
@@ -899,6 +918,8 @@ let fpsAcc = 0, fpsN = 0;
   games: { penalty: penalty.debug, hoop: hoop.debug },
   gid: () => gid,
   pitch: (id: 'juggle' | 'penalty') => { if (mode === 'play') switchPitch(id); else pitchMode = id; },
+  /** 脚本用：环境底噪的两段循环缓冲（离线渲染验证首尾无缝） */
+  noiseBuffers: () => { const h = getHub(); return h ? { noise: h.noise, brown: h.brown } : null; },
   /** 脚本用：主输出电平（dBFS，RMS，取 0.1 秒） */
   audioLevel: () => {
     const h = getHub();

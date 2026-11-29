@@ -25,6 +25,10 @@ const S = 2.0;          // 看山身高（和颠球同一只纸偶）
 const R = 0.16;         // 球半径
 const G = 7.2;          // 射门用的重力（比颠球更"实"）
 const SUB = 1 / 240;
+/** 守门员横移速度（米/秒）：M6.2 从 2.8 降下来，死角球来得及破门 */
+const KEEPER_SPEED = 1.9;
+/** 拖动距离（像素）→ 力度：普通一拖就有威胁，满力不用把指针拖出球门框 */
+const shotPower = (dist: number) => THREE.MathUtils.clamp(dist / 190, 0.35, 1);
 const SHOTS = 5;
 const SPOT_BACK = 3.0;  // 罚球点离球门线（米）
 const OFF = R + 0.05;
@@ -246,11 +250,12 @@ export function createPenalty(venue: Venue, sv: GameServices, aimScene: THREE.Sc
       keeper.root.updateMatrixWorld(true);
       const m = keeper.pivot.matrixWorld;
       const pts: [THREE.Vector3, number][] = [
-        [new THREE.Vector3(0, -0.12, 0).applyMatrix4(m), 0.22],
-        [new THREE.Vector3(0, 0.12, 0).applyMatrix4(m), 0.24],
-        [new THREE.Vector3(0, 0.47, 0).applyMatrix4(m), 0.17],
-        [new THREE.Vector3(0, 0.48, -0.42).applyMatrix4(m), 0.13],
-        [new THREE.Vector3(0, 0.48, 0.42).applyMatrix4(m), 0.13],
+        // M6.2：碰撞体比画出来的纸板略窄——瞄准死角的球擦着手套过去也算进，不会"莫名撞手套"
+        [new THREE.Vector3(0, -0.12, 0).applyMatrix4(m), 0.17],
+        [new THREE.Vector3(0, 0.12, 0).applyMatrix4(m), 0.18],
+        [new THREE.Vector3(0, 0.47, 0).applyMatrix4(m), 0.14],
+        [new THREE.Vector3(0, 0.48, -0.42).applyMatrix4(m), 0.09],
+        [new THREE.Vector3(0, 0.48, 0.42).applyMatrix4(m), 0.09],
       ];
       for (const [c, r] of pts) {
         const d = b.p.clone().sub(c);
@@ -317,14 +322,15 @@ export function createPenalty(venue: Venue, sv: GameServices, aimScene: THREE.Sc
       step(b, SUB, false);
       if (b.p.clone().sub(C).dot(X) >= keeperX) { zc = b.p.clone().sub(C).dot(Z); yc = b.p.y - gy; tc = t; break; }
     }
-    // 守门员猜方向：慢球更容易猜对；猜错就扑反方向或原地不动
+    // 守门员猜方向（M6.2 调低）：猜中率 22%–38%，球越快越难猜中；猜错就明确扑向另一侧（不留在门中间靠宽身子误挡）
     const forced = debug.keeperRead as boolean | null;
-    const read = forced ?? Math.random() < 0.45 + 0.25 * THREE.MathUtils.clamp((tc - 0.45) / 0.4, 0, 1);
-    const side = read ? zc : forced === false ? -Math.sign(zc || 1) * 0.8 : (Math.random() < 0.5 ? -zc : (Math.random() - 0.5) * 0.4);
+    const read = forced ?? Math.random() < 0.22 + 0.16 * THREE.MathUtils.clamp((tc - 0.45) / 0.4, 0, 1);
+    const away = -Math.sign(zc || (Math.random() - 0.5));
+    const side = read ? zc : away * (0.6 + 0.3 * Math.random());
     kp.targetZ = THREE.MathUtils.clamp(side * 0.85, -0.85, 0.85);
     kp.targetTilt = THREE.MathUtils.clamp((Math.abs(side) - 0.35) * 1.3, 0, 1.15) * Math.sign(side || 1);
     if (yc > 0.85 && Math.abs(side) < 0.9) kp.vy = 2.2; // 高球：原地起跳
-    kp.react = 0.1;
+    kp.react = 0.18 + 0.04 * Math.random(); // 反应 0.18–0.22 秒
     kp.diving = true;
   }
 
@@ -337,7 +343,7 @@ export function createPenalty(venue: Venue, sv: GameServices, aimScene: THREE.Sc
     } else if (kp.react > 0) kp.react -= dt;
     else {
       const dz = kp.targetZ - kp.z;
-      kp.z += THREE.MathUtils.clamp(dz, -2.8 * dt, 2.8 * dt);
+      kp.z += THREE.MathUtils.clamp(dz, -KEEPER_SPEED * dt, KEEPER_SPEED * dt);
       kp.tilt += (kp.targetTilt - kp.tilt) * Math.min(1, dt * 9);
     }
     if (kp.vy !== 0 || kp.hop > 0) {
@@ -375,7 +381,7 @@ export function createPenalty(venue: Venue, sv: GameServices, aimScene: THREE.Sc
     aim.opacity = 0;
     sv.hud.hint('');
     // 力度越大越难控：落点随机偏一点
-    const scatter = 0.32 * power * power;
+    const scatter = 0.08 * power * power; // M6.2：大力射门只轻微偏离，基本打向虚线瞄的位置
     const target = aimTarget.clone().addScaledVector(Z, (Math.random() - 0.5) * 2 * scatter).add(new THREE.Vector3(0, (Math.random() - 0.5) * scatter, 0));
     pendingV = solveV(target, power);
     state = 'runup';
@@ -559,7 +565,7 @@ export function createPenalty(venue: Venue, sv: GameServices, aimScene: THREE.Sc
           aimTarget = L(gx, y, lz);
         }
         const dist = Math.hypot(screen.x - dragFrom.x, screen.y - dragFrom.y);
-        power = THREE.MathUtils.clamp(dist / 260, 0.15, 1);
+        power = shotPower(dist);
         pendingV = solveV(aimTarget, power);
         aim.set(preview(pendingV));
         aim.opacity = dist > 8 ? 1 : 0.35;

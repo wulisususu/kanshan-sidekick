@@ -24,6 +24,14 @@ const R = 0.12;           // 篮球半径
 const G = 7.6;
 const SUB = 1 / 240;
 const HEARTS = 3;
+/** 两种玩法：轻松换点（每个投篮点 3 颗心，换点回满）/ 一命挑战（全程 1 颗心，投丢就结算） */
+export type HoopMode = 'easy' | 'one';
+const HOOP_MODES: { id: HoopMode; label: string; title: string }[] = [
+  { id: 'easy', label: '轻松换点', title: '红土篮球 · 轻松换点' },
+  { id: 'one', label: '一命挑战', title: '红土篮球 · 一命挑战' },
+];
+/** 横向拖动死区（像素）：只想拉远近调力度时，手抖一点不会把球拉偏 */
+const YAW_DEAD = 18;
 const ANGLE = (54 * Math.PI) / 180;
 const JUMP_H = 0.34, JUMP_T = 0.27;
 
@@ -78,6 +86,8 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
   let presented = false;
   let stateT = 0;
   let spotIdx = 0;
+  let mode: HoopMode = 'easy';
+  const maxHearts = () => (mode === 'one' ? 1 : HEARTS);
   let hearts = HEARTS;
   let score = 0;
   let streak = 0;
@@ -91,8 +101,10 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
   let netT = -1;
   let clankCd = 0;
   let jumped = false;
-  const best = bestStore('hoop');
-  best.load(() => syncHud());
+  const bests: Record<HoopMode, ReturnType<typeof bestStore>> = { easy: bestStore('hoop'), one: bestStore('hoopOne') };
+  bests.easy.load(() => syncHud());
+  bests.one.load(() => syncHud());
+  const best = () => bests[mode];
   const wind = () => new THREE.Vector3(0.9 * WORLD.uWind.value, 0, 0.22 * WORLD.uWind.value);
   const spot = () => court.spots[spotIdx].at.clone().setY(gy);
 
@@ -179,8 +191,9 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
         b.p.copy(closest).addScaledVector(n, R + rim.tube);
         const vn = b.v.dot(n);
         if (vn < 0) {
-          b.v.addScaledVector(n, -1.5 * vn);
-          b.v.multiplyScalar(0.86);
+          // 篮筐偏"软"一点（M6.2）：法向回弹 0.38、整体再耗一点能量，擦框球更容易滚进去，不会明明很准却弹飞
+          b.v.addScaledVector(n, -1.38 * vn);
+          b.v.multiplyScalar(0.84);
           b.w.multiplyScalar(-0.6);
           if (!scored) touch('rim');
           if (clankCd <= 0 && Math.abs(vn) > 0.4) { clankCd = 0.12; sv.sfx.bell(620, 0.35, 0.09); sv.sfx.tone(330, 200, 0.12, 0.3); }
@@ -208,8 +221,8 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
   // ---------- 流程 ----------
   function syncHud() {
     sv.hud.setLabel('得分');
-    sv.hud.set(score, Math.max(best.get(), score));
-    sv.hud.hearts(hearts, HEARTS);
+    sv.hud.set(score, Math.max(best().get(), score));
+    sv.hud.hearts(hearts, maxHearts());
   }
 
   function holdBall() {
@@ -289,20 +302,20 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
 
   function finish() {
     state = 'result';
-    const rec = best.save(score);
+    const rec = best().save(score);
     sv.hud.hint('');
     syncHud();
     sv.hud.showCard({
-      title: '红土篮球',
-      lines: [['本局得分', score], ['最多连中', bestStreak], ['历史最高', best.get()]],
+      title: HOOP_MODES.find((m) => m.id === mode)!.title,
+      lines: [['本局得分', score], ['最多连中', bestStreak], ['投到第几个点', `${spotIdx + 1} / ${court.spots.length}`], ['历史最高', best().get()]],
       record: rec ? '新纪录！看山记住了' : null,
-      actions: [{ act: 'again', label: '再来一局' }, { act: 'exit', label: '退出球场' }],
+      actions: [{ act: 'again', label: '再来一局' }, mode === 'easy' ? { act: 'mode:one', label: '试试一命挑战' } : { act: 'mode:easy', label: '回到轻松换点' }, { act: 'exit', label: '退出球场' }],
     });
-    sv.result({ game: 'hoop', score, best: best.get(), isRecord: rec });
+    sv.result({ game: 'hoop', mode, score, best: best().get(), isRecord: rec });
   }
 
   function newRound() {
-    hearts = HEARTS; score = 0; streak = 0; bestStreak = 0; spotIdx = 0;
+    hearts = maxHearts(); score = 0; streak = 0; bestStreak = 0; spotIdx = 0;
     sv.hud.hideResult();
     state = 'move';
     stateT = 0;
@@ -334,7 +347,13 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
       else if (!scored && ((below && ball.p.y < gy + R + 0.02) || settled || stateT > 3.6)) resolve(false);
     } else if (state === 'after' && stateT > 1.3) {
       if (hearts <= 0) finish();
-      else if (debug.lastResult && (debug.lastResult as { made: boolean }).made) { spotIdx = (spotIdx + 1) % court.spots.length; state = 'move'; stateT = 0; sv.hud.hint(`下一个点：${court.spots[spotIdx].name}`); }
+      else if (debug.lastResult && (debug.lastResult as { made: boolean }).made) {
+        spotIdx = (spotIdx + 1) % court.spots.length; state = 'move'; stateT = 0;
+        // 轻松换点：到新的点心回满（一命挑战不回心）
+        const refill = mode === 'easy' && hearts < maxHearts();
+        if (refill) { hearts = maxHearts(); syncHud(); popText('换点 · 回满心', 'good'); sv.sfx.bell(784, 0.4, 0.08); }
+        sv.hud.hint(`下一个点：${court.spots[spotIdx].name}${refill ? ' · 心回满啦' : ''}`);
+      }
       else toReady();
     }
   }
@@ -354,7 +373,7 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
     const b: Ball = { p: releasePoint(), v: v.clone(), w: new THREE.Vector3(), q: new THREE.Quaternion(), ground: false };
     const pts = [b.p.clone()];
     const total = (2 * v.y) / G;
-    for (let t = 0; t < total * 0.55; t += SUB) {
+    for (let t = 0; t < total * 0.68; t += SUB) { // 虚线给到前 68%：落点要靠手感，但抛物线够长、好建立感觉
       step(b, SUB, false);
       if (Math.round(t / SUB) % 5 === 0) pts.push(b.p.clone());
     }
@@ -372,7 +391,7 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
     const toMid = court.center.clone().sub(spot()).setY(0);
     const k = side.dot(toMid);
     if (k < -0.3 || (Math.abs(k) <= 0.3 && side.x < 0)) side.negate();
-    const lean = Math.abs(back.x) > 0.9 ? 0.55 : Math.abs(back.x) > 0.5 ? 0.45 : 0.32; // 底角 / 45°：多往场里偏，斜着看篮筐
+    const lean = Math.abs(back.x) > 0.9 ? 0.72 : Math.abs(back.x) > 0.5 ? 0.45 : 0.32; // 底角 / 45°：多往场里偏，斜着看篮筐
     return back.addScaledVector(side, lean).add(new THREE.Vector3(0, 0.62, 0)).normalize();
   }
   function framePts() {
@@ -386,7 +405,7 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
   }
 
   const debug: Record<string, unknown> = {
-    state: () => ({ state, spot: court.spots[spotIdx].name, spotIdx, hearts, score, streak, touched, scored, ball: ball.p.toArray().map((v) => +v.toFixed(2)) }),
+    state: () => ({ state, mode, spot: court.spots[spotIdx].name, spotIdx, hearts, maxHearts: maxHearts(), score, streak, touched, scored, ball: ball.p.toArray().map((v) => +v.toFixed(2)) }),
     /** 脚本用：直接按力度 / 偏角投篮（跳过拖动）；power 0.5 ≈ 无风时正好进 */
     shoot: (pw = 0.5, yw = 0) => { if (state !== 'ready') return false; power = pw; yaw = yw; release(); return true; },
     perfectPower: () => {
@@ -453,6 +472,20 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
     },
     tap() { /* 篮球用拖动 */ },
     restart: () => { newRound(); syncHud(); },
+    get modes() { return HOOP_MODES.map(({ id, label }) => ({ id, label })); },
+    get mode() { return mode; },
+    /** 切玩法：立刻按新玩法重开一局 */
+    setMode(id: string) {
+      if ((id !== 'easy' && id !== 'one') || id === mode) return;
+      mode = id;
+      if (!active) { syncHud(); return; }
+      aim.opacity = 0;
+      dragFrom = null;
+      rig.crouch(0);
+      newRound();
+      syncHud();
+      popText(id === 'one' ? '一命挑战 · 只有 1 颗心' : '轻松换点 · 每个点 3 颗心', 'good');
+    },
     pointer(type, _ray, screen) {
       if (!active || state === 'result') return;
       if (type === 'down') {
@@ -465,7 +498,8 @@ export function createHoop(court: CourtVenue, sv: GameServices, aimScene: THREE.
       const dist = Math.hypot(dx, dy);
       if (type === 'move' || type === 'down') {
         power = THREE.MathUtils.clamp(dist / 240, 0, 1);
-        yaw = THREE.MathUtils.clamp(-dx / 900, -0.2, 0.2);
+        const ax = Math.max(0, Math.abs(dx) - YAW_DEAD); // 死区外再按同样的斜率接上，不会一出死区就跳一下
+        yaw = THREE.MathUtils.clamp((-Math.sign(dx) * ax) / 900, -0.2, 0.2);
         pendingV = shotVelocity(releasePoint());
         aim.set(preview(pendingV));
         aim.opacity = dist > 8 ? 1 : 0.3;

@@ -55,7 +55,7 @@ export interface CourtVenue {
   netKick(power: number): void;
 }
 
-export interface GameResult { game: string; score: number; best: number; isRecord: boolean }
+export interface GameResult { game: string; score: number; best: number; isRecord: boolean; mode?: string }
 
 export interface GameServices {
   camera: THREE.PerspectiveCamera;
@@ -105,4 +105,8 @@ export interface ParkGame extends SportGame {
   pointer?(type: 'down' | 'move' | 'up', ray: THREE.Ray, screen: { x: number; y: number }): void;
   /** 结算卡上的"再来一局" */
   restart?(): void;
+  /** 玩法自带的模式标签（如红土篮球：轻松换点 / 一命挑战）；没有就用场地的玩法标签 */
+  readonly modes?: { id: string; label: string }[];
+  readonly mode?: string;
+  setMode?(id: string): void;
 }
