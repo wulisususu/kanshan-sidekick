@@ -11,7 +11,7 @@ import { loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel, errorText, hhmm } from '../../lib/format';
 import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-marker';
 import { distinctAuthorCount } from '../../lib/sources';
-import { Markdown } from '../../lib/Markdown';
+import { MarkdownView } from '../../lib/MarkdownView';
 import { sourcePeopleLine } from '../../../../shared/people';
 import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, PersonMark, SourceCardView, StateView, Tag } from '../../design-system';
 import { IconChevron, IconClose } from '../../design-system/icons';
@@ -94,7 +94,7 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
                   </Button>
                 )}
               </div>
-              {text ? <Markdown className="answer" text={text} /> : !isTerminal(task.status) ? <p className="t-meta">正在回答…</p> : null}
+              {text ? <MarkdownView className="answer" text={text} /> : !isTerminal(task.status) ? <p className="t-meta">正在回答…</p> : null}
               {task.status === 'cancelled' && <p className="t-meta">已停止生成</p>}
             </div>
           )}

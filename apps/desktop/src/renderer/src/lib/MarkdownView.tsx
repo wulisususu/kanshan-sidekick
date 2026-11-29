@@ -80,7 +80,7 @@ function renderBlock(b: Block, i: number): ReactNode {
   }
 }
 
-export function Markdown({ text, className }: { text: string; className?: string }) {
+export function MarkdownView({ text, className }: { text: string; className?: string }) {
   const blocks = useMemo(() => parseMarkdown(text), [text]);
   return <div className={className ? `md ${className}` : 'md'}>{blocks.map(renderBlock)}</div>;
 }

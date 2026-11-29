@@ -10,7 +10,8 @@ npm install          # Electron 二进制走 GitHub 下载；有代理时 Node �
 npm run dev          # 开发（热更新）
 npm run build        # 构建到 out/
 npm start            # 预览构建产物
-npm run typecheck    # 主进程 + 渲染进程类型检查
+npm run typecheck    # 跨平台大小写重名检查 + 主进程 + 渲染进程类型检查
+npm run check:case   # 只跑大小写重名检查（Windows / macOS 文件系统不区分大小写）
 npm test             # Vitest 单元测试
 npm run test:e2e     # 构建后用 Playwright 启动 Electron 冒烟测试（Linux 需 X 显示，如 Xvfb）
 npm run check:bundle # 检查产物里没有图片素材、密钥特征、本机路径
@@ -18,6 +19,8 @@ npm run api:lint      # 校验 OpenAPI 契约
 npm run api:types     # 生成 OpenAPI TypeScript 类型
 npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 ```
+
+**文件命名（跨平台）**：同一目录里不要有只差大小写、或去掉扩展名后只差大小写的文件（反例：`markdown.ts` + `Markdown.tsx`）。Linux 上能构建，Windows / macOS 上 `import './Markdown'` 会解析到 `markdown.ts` 直接构建失败。`npm run typecheck` 会先跑 `scripts/check-case-collisions.mjs` 拦住这类重名。
 
 ## 运行模式
 
