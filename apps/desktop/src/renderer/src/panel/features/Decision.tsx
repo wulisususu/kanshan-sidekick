@@ -585,7 +585,7 @@ function SummaryCard({ report, deep }: { report: DecisionReport; deep: boolean }
           {deep ? '深入版 · ' : ''}AI 归纳 · {b.label}
         </span>
       </div>
-      {b.systemNote ? <p className="t-meta">{report.summary}</p> : <p className="serif-title sum-card__head">{report.summary}</p>}
+      {b.systemNote ? <p className="t-meta">{report.summary}</p> : <p className={Array.from(report.summary).length > 60 ? 'serif-title sum-card__head sum-card__head--long' : 'serif-title sum-card__head'}>{report.summary}</p>}
       {pts.length > 0 && (
         <ol className="sum-pts">
           {pts.map((p, i) => (
