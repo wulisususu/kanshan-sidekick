@@ -13,7 +13,7 @@ function launchEnv(userData: string): Record<string, string> {
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = userData;
   env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_DISABLE_ONBOARDING = '1';
+  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
   return env;
 }
 

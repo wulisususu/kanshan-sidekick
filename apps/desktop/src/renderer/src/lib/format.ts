@@ -1,4 +1,4 @@
-import type { DataMode } from '../../../shared/api/types';
+import type { DataMode, UsageData } from '../../../shared/api/types';
 
 export function hhmm(iso: string | null | undefined): string {
   if (!iso) return '—';
@@ -46,10 +46,22 @@ export function errorText(code: string | undefined, fallback?: string): string {
     case 'ZHIHU_NOT_BOUND':
       return '还没有绑定知乎账号（或还没确认），到 设置 › 知乎账号 完成绑定。';
     case 'ACCESS_CODE_REQUIRED':
-      return '需要体验码：到 设置 › 体验码 填写（体验码缺失、填错或已停用）。';
+      return '看山服务正在维护，暂时只对部分设备开放，稍后再试。岛上的运动公园、听雨亭照常能玩。';
     case 'ZHIHU_AUTH_EXPIRED':
       return '知乎授权已过期，到 设置 › 知乎账号 重新授权。';
     default:
       return fallback || '出了点问题，稍后再试。';
   }
+}
+
+/** 今日剩余额度：只挑用户关心的几项（这台设备的随手问 / 帮我拿主意次数），没有就不显示。 */
+export function quotaLine(u: UsageData | null): string | null {
+  if (!u) return null;
+  const left = (key: string) => u.resources.find((r) => r.key === key)?.remaining;
+  const parts: string[] = [];
+  const ask = left('askDevice');
+  const decision = left('decisionDevice');
+  if (typeof ask === 'number') parts.push(`随手问还剩 ${ask} 次`);
+  if (typeof decision === 'number') parts.push(`帮我拿主意还剩 ${decision} 次`);
+  return parts.length ? parts.join(' · ') : null;
 }

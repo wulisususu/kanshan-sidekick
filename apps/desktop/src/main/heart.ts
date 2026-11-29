@@ -80,7 +80,7 @@ const FALLBACK: Partial<Record<ApiErrorCode | 'TIMEOUT' | 'EMPTY', string>> = {
   RATE_LIMITED: '找的人有点多，真实检索要等一会儿。先给你看几扇示意的窗（标了［示意］）。',
   NETWORK_ERROR: '真实服务这会儿没接上，先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
   UPSTREAM_UNAVAILABLE: '知乎那边暂时没回应，先给你看几扇示意的窗（标了［示意］）。',
-  ACCESS_CODE_REQUIRED: '还没连上真实服务（需要体验码），先给你看几扇示意的窗（标了［示意］）。',
+  ACCESS_CODE_REQUIRED: '看山服务正在维护，先给你看几扇示意的窗（标了［示意］）。',
   TIMEOUT: '找得有点久，看山先回来了。先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
   EMPTY: '这会儿没找到合适的真实回答。先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
 };

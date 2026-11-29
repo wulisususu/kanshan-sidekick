@@ -17,7 +17,7 @@ if [ -n "$old" ]; then kill $old; for _ in $(seq 1 40); do ss -ltn | grep -q "$H
 set -a
 . "$HOME/.config/kanshan/deepseek.env"
 [ -f "$HOME/.config/kanshan/zhihu-oauth.env" ] && . "$HOME/.config/kanshan/zhihu-oauth.env"
-# 体验码摘要（公网部署必需；NODE_ENV=production 时默认要求体验码）
+# 体验码摘要（可选：默认公开免码；只有设了 REQUIRE_ACCESS_CODE=true 应急收紧时才要求体验码）
 [ -f "$HOME/.config/kanshan/access-codes.env" ] && . "$HOME/.config/kanshan/access-codes.env"
 set +a
 nohup python3 scripts/with-keyring-secret.py -- env \

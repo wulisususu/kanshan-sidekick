@@ -2,18 +2,24 @@ import { describe, expect, it } from 'vitest';
 import { effectiveApiMode, probeService } from '../api/service-mode';
 import { prefsPatch } from '../validate';
 
-describe('服务模式判定（P0 首次使用闭环）', () => {
-  it('矩阵：环境变量强制 / 用户选择 / 演示开关压制', () => {
-    expect(effectiveApiMode({ envForced: false, useRealService: false, demoMode: false })).toBe('mock');
-    expect(effectiveApiMode({ envForced: false, useRealService: false, demoMode: true })).toBe('mock');
-    // 环境变量强制：即使没做选择也走真实
-    expect(effectiveApiMode({ envForced: true, useRealService: false, demoMode: false })).toBe('http');
-    // 用户在向导 / 设置里选择真实
-    expect(effectiveApiMode({ envForced: false, useRealService: true, demoMode: false })).toBe('http');
-    // 演示开关一票压回 mock（A4 行为保留）
-    expect(effectiveApiMode({ envForced: true, useRealService: true, demoMode: true })).toBe('mock');
+describe('服务模式判定：下载即直连真实服务，Mock 只给开发 / 自动化测试', () => {
+  it('什么都不传（普通用户打包运行）→ 真实服务', () => {
+    expect(effectiveApiMode({})).toBe('http');
+    expect(effectiveApiMode({ apiMode: '', mockScenario: '' })).toBe('http');
+    expect(effectiveApiMode({ apiMode: 'http' })).toBe('http');
   });
+  it('只有显式 KANSHAN_API_MODE=mock 或 KANSHAN_MOCK_SCENARIO 才用本地演示数据', () => {
+    expect(effectiveApiMode({ apiMode: 'mock' })).toBe('mock');
+    expect(effectiveApiMode({ apiMode: ' MOCK ' })).toBe('mock');
+    expect(effectiveApiMode({ mockScenario: 'default' })).toBe('mock');
+    // 两个都给时 KANSHAN_API_MODE=http 优先
+    expect(effectiveApiMode({ apiMode: 'http', mockScenario: 'default' })).toBe('http');
+    // 不认识的取值不会意外落进演示
+    expect(effectiveApiMode({ apiMode: 'demo' })).toBe('http');
+  });
+});
 
+describe('偏好兼容', () => {
   it('prefsPatch 接受 useRealService / onboardedAt，拒绝错误类型', () => {
     expect(prefsPatch({ useRealService: true })).toEqual({ useRealService: true });
     expect(prefsPatch({ useRealService: false })).toEqual({ useRealService: false });

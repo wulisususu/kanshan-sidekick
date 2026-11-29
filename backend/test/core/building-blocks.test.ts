@@ -12,7 +12,7 @@ const db = () => {
   return d;
 };
 
-const limits = { zhihuSearch: 5000, hotList: 100, questionDiscovery: 100, zhihuDirect: 100, zhihuDirectDevice: 5, generalModel: 500 };
+const limits = { zhihuSearch: 5000, hotList: 100, questionDiscovery: 100, zhihuDirect: 100, zhihuDirectDevice: 5, generalModel: 500, askDevice: 40, planDevice: 30, decisionDevice: 12, aiTasksPerIp: 600 };
 
 describe('额度管理（V1.2 §5.3）', () => {
   it('可用预算 = 剩余 − max(5, ceil(总额 × 20%))', () => {

@@ -40,13 +40,13 @@ if (process.env.KANSHAN_USER_DATA) app.setPath('userData', process.env.KANSHAN_U
 if (!app.requestSingleInstanceLock()) app.quit();
 
 const isDev = !app.isPackaged;
-/** 内置默认服务地址：评委拿到应用即可在首次使用向导里连接真实服务，环境变量可覆盖。 */
+/** 内置默认服务地址：下载打开即直连（匿名 deviceId 自动领会话，不填体验码），环境变量可覆盖。 */
 const DEFAULT_API_BASE = 'https://kanshan.wulisu.icu';
 const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
 /** 生效服务地址（env 覆盖 > 内置默认）。 */
 const apiBase = () => API_BASE ?? DEFAULT_API_BASE;
-/** KANSHAN_API_MODE=http 且提供 API_BASE：启动器 / CI 强制真实模式，应用内不可切换。 */
-const envMode = process.env.KANSHAN_API_MODE === 'http' && API_BASE ? 'http' : 'mock';
+/** 默认真实服务；只有开发 / 自动化测试显式传 KANSHAN_API_MODE=mock（或 KANSHAN_MOCK_SCENARIO）才走本地演示数据。 */
+const envMode = effectiveApiMode({ apiMode: process.env.KANSHAN_API_MODE, mockScenario: process.env.KANSHAN_MOCK_SCENARIO });
 let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default';
 
 let prefs: PrefsStore;
@@ -79,8 +79,8 @@ let accessSource: AppInfo['accessCode'] = 'none';
 let ensureHttpClient: (() => HttpApiClient) | null = null;
 
 function client(): ApiClient {
-  // 环境变量强制真实，或用户在首次使用向导 / 设置里选择「连接真实服务」；demoMode（A4）始终可压回演示。
-  if (effectiveApiMode({ envForced: envMode === 'http', useRealService: prefs.get().useRealService, demoMode: prefs.get().demoMode }) === 'http' && ensureHttpClient) return ensureHttpClient();
+  // 模式只由启动环境决定（见 envMode）：偏好里旧的 useRealService / demoMode 不再影响，用户界面也没有切换入口。
+  if (envMode === 'http' && ensureHttpClient) return ensureHttpClient();
   return mockClient!;
 }
 
@@ -100,7 +100,8 @@ function appInfo(): AppInfo {
     platform: process.platform,
     apiMode: client().mode,
     apiBase: apiBase(),
-    serviceForced: envMode === 'http',
+    // 模式由启动环境决定，应用内不可切换
+    serviceForced: true,
     mockScenario: client().mode === 'mock' ? mockScenario : null,
     mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
     assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
@@ -113,11 +114,10 @@ function appInfo(): AppInfo {
 }
 
 /**
- * 用当前体验码真实领取一次会话，作为“可连接”的校验。
+ * 真实领取一次会话，作为“可连接”的校验（匿名 deviceId 即可，不需要体验码；有应急体验码时一并带上）。
  * 使用一次性客户端，不污染当前 mock/http 客户端的会话；超时由 AbortSignal 控制。
  */
 async function probeRealSession(): Promise<SessionProbe> {
-  if (!accessCode) return { ok: false, latencyMs: null, reason: 'access-code', message: '还没有填写体验码' };
   const started = Date.now();
   const client = new HttpApiClient({
     baseUrl: apiBase(),
@@ -282,7 +282,7 @@ function registerIpc(): void {
   h(IPC.appProbeService, () => probeService(apiBase(), (input, init) => net.fetch(input, init)));
   h(IPC.appProbeSession, () => probeRealSession());
   h(IPC.appSetAccessCode, (_e, code: unknown) => {
-    // 演示模式下也允许保存体验码：首次使用向导里先填码、再选择「开始体验」切换到真实服务。
+    // 普通界面已没有体验码入口；保留给服务端应急开启 REQUIRE_ACCESS_CODE 时由维护者 / 启动器写入。
     if (!accessStore) return { ok: false, message: '存储还没准备好，稍后再试' };
     if (accessSource === 'env') return { ok: false, message: '体验码由环境变量 KANSHAN_ACCESS_CODE 提供，不能在这里修改' };
     if (code === null) {
@@ -561,7 +561,7 @@ app.whenReady().then(() => {
     accessCode = accessStore.load();
     accessSource = accessCode ? 'saved' : 'none';
   }
-  // http 客户端惰性创建：环境变量强制或用户已选真实模式时启动即建；否则等首次使用向导切换时再建。
+  // http 客户端：默认真实模式下启动即建（自动领取匿名会话）。
   let httpEnsured = false;
   ensureHttpClient = () => {
     if (!httpEnsured) {
@@ -588,7 +588,7 @@ app.whenReady().then(() => {
     }
     return httpClient!;
   };
-  if (envMode === 'http' || prefs.get().useRealService) ensureHttpClient();
+  if (envMode === 'http') ensureHttpClient();
 
   const assetSets = resolveAssetSets();
   availableOutfits = completeOutfits(assetSets);
@@ -618,8 +618,8 @@ app.whenReady().then(() => {
     },
     onFinished: onTaskFinished,
   });
-  // 恢复上次退出时还在进行的真实任务（演示模式不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
-  if (httpClient && !prefs.get().demoMode && sessionState.tasks.length) runtime.restore(sessionState.tasks);
+  // 恢复上次退出时还在进行的真实任务（演示数据不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
+  if (httpClient && envMode === 'http' && sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
   prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
   registerIpc();
@@ -628,22 +628,7 @@ app.whenReady().then(() => {
   registerQuickAsk(prefs.get().quickAskShortcut);
   registerMenuShortcut();
 
-  // 首次使用闭环（P0）：未强制真实模式、也没完成过引导时，启动 3 秒后自动打开首次使用向导。
-  // 只在空闲（面板没开 / 菜单没展开 / 不在颠球 / 桌宠可见）时弹；用户正在操作就只给一个
-  // 不打断的气泡提示，本次不强切界面，下次启动空闲时再弹。KANSHAN_DISABLE_ONBOARDING 供 e2e 隔离。
-  if (envMode !== 'http' && !prefs.get().onboardedAt && process.env.KANSHAN_DISABLE_ONBOARDING !== '1') {
-    setTimeout(() => {
-      if (prefs.get().onboardedAt) return;
-      if (windows.isIdle()) {
-        windows.openPanel({ route: 'onboarding' });
-        return;
-      }
-      windows.sendPet({
-        type: 'bubble',
-        bubble: { id: 'onboard-hint', kind: 'info', text: '第一次来？点这里 30 秒连上真实服务', target: 'onboarding', createdAt: Date.now(), expiresAt: Date.now() + 60_000 },
-      });
-    }, 3000);
-  }
+  // 不再自动弹首次使用向导：下载打开就直连真实服务，没有要填的体验码、也没有要选的演示模式。
 
   // 热榜缓存（供颠球掉落卡使用，不额外请求上游）
   const refreshBriefCache = async () => {

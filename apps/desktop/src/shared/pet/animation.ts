@@ -131,5 +131,4 @@ export type PanelRoute =
   | 'high-vote'
   | 'memory'
   | 'settings'
-  | 'favorites'
-  | 'onboarding';
+  | 'favorites';

@@ -8,7 +8,6 @@
 import { useCallback, useState, type ReactElement } from 'react';
 import type { PanelRoute } from '../../../shared/pet/animation';
 import { PageDirection, PanelMenuBack, Toast, useToast, type PageEnter } from '../design-system';
-import { usePanel } from '../panel/store';
 import type { PageIntent, PageProps } from '../panel/types';
 import { QuickAsk } from '../panel/features/QuickAsk';
 import { Decision } from '../panel/features/Decision';
@@ -18,7 +17,6 @@ import { HighVote } from '../panel/features/HighVote';
 import { Memory } from '../panel/features/Memory';
 import { Settings } from '../panel/features/Settings';
 import { Favorites } from '../panel/features/Favorites';
-import { Onboarding } from '../panel/features/Onboarding';
 
 export const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
   'quick-ask': QuickAsk,
@@ -29,7 +27,6 @@ export const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = 
   memory: Memory,
   settings: Settings,
   favorites: Favorites,
-  onboarding: Onboarding,
 };
 
 export interface LiveTab {
@@ -54,7 +51,6 @@ const layer = (route: PanelRoute, enter: PageEnter, intent: Omit<PageIntent, 'no
 export function LiveHost({ route, tabs, onClose }: { route: PanelRoute; tabs?: LiveTab[]; onClose: () => void }) {
   const [stack, setStack] = useState<Layer[]>(() => [layer(route, 'forward')]);
   const [toastMsg, toast] = useToast();
-  const apiMode = usePanel((s) => s.info?.apiMode);
   const current = stack[stack.length - 1];
 
   const navigate = useCallback<PageProps['navigate']>((r, i) => {
@@ -81,11 +77,6 @@ export function LiveHost({ route, tabs, onClose }: { route: PanelRoute; tabs?: L
             </button>
           ))}
         </div>
-      )}
-      {apiMode === 'mock' && current.route !== 'onboarding' && (
-        <button type="button" className="xy-demo" onClick={() => navigate('onboarding')}>
-          演示数据 · 未连接真实服务<span>去连接</span>
-        </button>
       )}
       {/* 第一页没有"返回"（关闭在标题栏右侧）；页面内跳转后返回上一页 */}
       <PanelMenuBack.Provider value={stack.length > 1 ? back : rootRoutes.has(current.route) ? undefined : onClose}>

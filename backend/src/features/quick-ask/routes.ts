@@ -8,6 +8,7 @@ import { mockAskEngine, type AskTaskInput, type QuickAskEnginePort, type QuickAs
 import { AppError } from '../../core/errors.js';
 import { successMeta } from '../../core/http.js';
 import { withIdempotency } from '../../core/idempotency.js';
+import { aiTaskCharges } from '../../core/quota.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
 import type { AskRequest, AskTaskCreated } from '../../core/types.js';
 import { ConversationStore } from './conversations.js';
@@ -41,7 +42,7 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
   purge.unref();
   app.addHook('onClose', async () => clearInterval(purge));
 
-  app.post<{ Body: AskRequest }>('/ask', { schema: { body: ref('AskRequest') } }, async (req, reply) => {
+  app.post<{ Body: AskRequest }>('/ask', { config: { rateLimit: { max: app.config.taskRateLimitPerMinute, timeWindow: 60_000 } }, schema: { body: ref('AskRequest') } }, async (req, reply) => {
     requireFeature(req, 'quickAsk');
     const session = sessionOf(req);
     const question = normalizeQuestion(req.body.question);
@@ -59,6 +60,8 @@ export const quickAskRoutes: FastifyPluginAsync = async (app) => {
 
     return withIdempotency(req, reply, 'ask', () => {
       const conversationId = conversations.resolve(req.body.conversationId, session.ownerKey, mode);
+      // 真实数据才扣单设备 / 单 IP 配额；放在幂等回调里，重放不重复扣；追问会话校验通过后再扣
+      if (mode !== 'mock') app.quota.consumeAll(aiTaskCharges('askDevice', session.quotaKey, req.ip));
       const input: AskTaskInput = { question, conversationId, sourceContext: req.body.sourceContext ?? 'panel' };
       const snap = app.tasks.create<AskTaskInput>({
         kind: 'ask',

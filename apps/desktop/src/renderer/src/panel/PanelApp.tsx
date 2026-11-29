@@ -13,7 +13,6 @@ import { HighVote } from './features/HighVote';
 import { Memory } from './features/Memory';
 import { Settings } from './features/Settings';
 import { Favorites } from './features/Favorites';
-import { Onboarding } from './features/Onboarding';
 
 const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
   'quick-ask': QuickAsk,
@@ -24,7 +23,6 @@ const PAGES: Record<PanelRoute, (p: PageProps) => ReactElement | null> = {
   memory: Memory,
   settings: Settings,
   favorites: Favorites,
-  onboarding: Onboarding,
 };
 
 /** 一个页面实例。id 只在路由变化（或面板重新出现）时递增，同一路由带新意图时不重建页面。 */
@@ -42,7 +40,6 @@ export function PanelApp() {
   const init = usePanel((s) => s.init);
   const motion = usePanel((s) => s.prefs.animation);
   const theme = usePanel((s) => s.prefs.theme);
-  const apiMode = usePanel((s) => s.info?.apiMode);
   const [current, setCurrent] = useState<Layer | null>(null);
   const [exiting, setExiting] = useState<{ layer: Layer; dir: 'forward' | 'back' } | null>(null);
   const seq = useRef(0);
@@ -117,18 +114,10 @@ export function PanelApp() {
 
   if (!current) return null;
   const layers = exiting && exiting.layer.id !== current.id ? [exiting.layer, current] : [current];
-  // 未连接真实服务时所有页面顶部保持一条不刺眼的演示提示（P0）；引导页本身不重复显示。
-  const showDemoStrip = apiMode === 'mock' && current.route !== 'onboarding';
   return (
     <>
       <PanelMenuBack.Provider value={returnToMenu}>
         <div className="panel-stack">
-          {showDemoStrip && (
-            <button type="button" className="demo-strip" data-testid="demo-strip" onClick={() => navigate('onboarding')}>
-              <span>演示数据 · 未连接真实服务</span>
-              <span className="demo-strip__action">去连接</span>
-            </button>
-          )}
           <div className="routes">
             {layers.map((l) => {
               const Page = PAGES[l.route];

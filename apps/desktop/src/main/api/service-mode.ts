@@ -1,21 +1,26 @@
 /**
- * 服务模式判定与可达性探测（P0 首次使用闭环）。
+ * 服务模式判定与可达性探测。
  * 纯逻辑抽出来便于测试：主进程接线见 index.ts（client() / app:probe-service）。
  */
 import type { ServiceProbe } from '../../shared/ipc';
 
-export interface ServiceModeInput {
-  /** 环境变量 KANSHAN_API_MODE=http（启动器 / CI 强制真实模式）。 */
-  envForced: boolean;
-  /** 用户在首次使用向导 / 设置里选择「连接真实服务」。 */
-  useRealService: boolean;
-  /** 演示开关（A4）：始终可把真实模式压回演示。 */
-  demoMode: boolean;
+export interface ServiceModeEnv {
+  /** KANSHAN_API_MODE：mock = 开发 / 自动化测试用本地演示数据；http = 显式真实服务。 */
+  apiMode?: string;
+  /** KANSHAN_MOCK_SCENARIO：自动化测试的 Mock 场景名（给了就意味着走本地演示数据）。 */
+  mockScenario?: string;
 }
 
-/** 生效模式：环境变量强制或用户选择 → http；demoMode 一票压回 mock。 */
-export function effectiveApiMode(i: ServiceModeInput): 'http' | 'mock' {
-  return (i.envForced || i.useRealService) && !i.demoMode ? 'http' : 'mock';
+/**
+ * 生效模式：普通用户下载打开即直连真实服务（零门槛，不填体验码、不默认落入演示）。
+ * 只有开发 / 自动化测试显式传 KANSHAN_API_MODE=mock（或 KANSHAN_MOCK_SCENARIO）才用本地演示数据；
+ * 两个都给时 KANSHAN_API_MODE=http 优先。应用里没有任何开关能把它切回演示。
+ */
+export function effectiveApiMode(env: ServiceModeEnv): 'http' | 'mock' {
+  const mode = env.apiMode?.trim().toLowerCase();
+  if (mode === 'http') return 'http';
+  if (mode === 'mock') return 'mock';
+  return env.mockScenario?.trim() ? 'mock' : 'http';
 }
 
 export type ProbeFetch = (input: string, init?: RequestInit) => Promise<Response>;

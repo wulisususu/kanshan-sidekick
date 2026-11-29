@@ -11,6 +11,7 @@ import { AppError, validationError } from '../../core/errors.js';
 import { iso, sendOk, successMeta } from '../../core/http.js';
 import { newId } from '../../core/ids.js';
 import { withIdempotency } from '../../core/idempotency.js';
+import { aiTaskCharges } from '../../core/quota.js';
 import { dataModeOf, requireFeature, sessionOf } from '../../core/session.js';
 import type { DecisionPlan, DecisionRequest, DecisionTaskCreated, DeepenRequest, PlanRequest, SearchAngle, SourceRef } from '../../core/types.js';
 import { sanitizeZhihuUrl } from '../../core/zhihu/url.js';
@@ -51,16 +52,21 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
     return live;
   };
 
-  app.post<{ Body: PlanRequest }>('/decision/plan', { schema: { body: ref('PlanRequest') } }, async (req, reply) => {
+  // 创建 AI 任务的接口单独限流（每 IP 每分钟），比全局限流更紧
+  const taskLimit = { rateLimit: { max: app.config.taskRateLimitPerMinute, timeWindow: 60_000 } };
+
+  app.post<{ Body: PlanRequest }>('/decision/plan', { config: taskLimit, schema: { body: ref('PlanRequest') } }, async (req, reply) => {
     requireFeature(req, 'decision');
     const question = cleanQuestion(req.body.question);
     const sourceRef = cleanSourceRef(req.body.sourceRef);
+    // 真实数据才扣单设备 / 单 IP 配额（演示数据不消耗上游）；参数校验通过之后再扣
+    if (dataModeOf(req) !== 'mock') app.quota.consumeAll(aiTaskCharges('planDevice', sessionOf(req).quotaKey, req.ip));
     const angles = await engineFor(req).plan({ question, sourceContext: req.body.sourceContext, sourceRef });
     const data: DecisionPlan = { planId: newId('plan'), question, angles, expiresAt: iso(app.clock.now() + PLAN_TTL_MS) };
     return sendOk(req, reply, data, dataModeOf(req));
   });
 
-  app.post<{ Body: DecisionRequest }>('/decision', { schema: { body: ref('DecisionRequest') } }, async (req, reply) => {
+  app.post<{ Body: DecisionRequest }>('/decision', { config: taskLimit, schema: { body: ref('DecisionRequest') } }, async (req, reply) => {
     requireFeature(req, 'decision');
     const session = sessionOf(req);
     const engine = engineFor(req);
@@ -74,6 +80,8 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
     };
     const mode = dataModeOf(req);
     return withIdempotency(req, reply, 'decision', () => {
+      // 放在幂等回调里：同一个 Idempotency-Key 重放不重复扣
+      if (mode !== 'mock') app.quota.consumeAll(aiTaskCharges('decisionDevice', session.quotaKey, req.ip));
       const snap = app.tasks.create<DecisionTaskInput>({ kind: 'decision', ownerKey: session.ownerKey, deviceId: session.quotaKey, dataMode: mode, input, engine: (ctx) => engine.run(ctx) });
       if (mode === 'mock') app.mockTransport.register(snap.taskId, req.mockProfile!.stream);
       const data: DecisionTaskCreated = { taskId: snap.taskId, status: 'submitting', kind: 'decision', parentTaskId: null, createdAt: snap.createdAt };
@@ -84,6 +92,7 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
   app.post<{ Params: { taskId: string }; Body: DeepenRequest }>(
     '/decision/:taskId/deepen',
     {
+      config: taskLimit,
       schema: {
         params: { type: 'object', required: ['taskId'], properties: { taskId: { type: 'string', minLength: 1, maxLength: 128 } } },
         body: ref('DeepenRequest'),
@@ -105,6 +114,7 @@ export const decisionRoutes: FastifyPluginAsync = async (app) => {
       const input: DecisionTaskInput = { ...base, depth: req.body.depth };
       const mode = dataModeOf(req);
       return withIdempotency(req, reply, `decision.deepen:${parentMeta.taskId}`, () => {
+        if (mode !== 'mock') app.quota.consumeAll(aiTaskCharges('decisionDevice', session.quotaKey, req.ip));
         const snap = app.tasks.create<DecisionTaskInput>({
           kind: 'decision',
           ownerKey: session.ownerKey,

@@ -101,7 +101,7 @@ test.beforeAll(async () => {
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-e2e-stage-'));
   env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_DISABLE_ONBOARDING = '1';
+  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
   app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
   // 记录渲染进程意外退出（排查用：小岛窗口在测试中途消失时能看到原因）
   await app.evaluate(({ app: a }) => {

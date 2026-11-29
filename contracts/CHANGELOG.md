@@ -1,5 +1,10 @@
 # API Contract Changelog
 
+## 2026-11-29 — V1.2.1（公开免码，只改说明与默认值，接口形状不变）
+- 服务端 `REQUIRE_ACCESS_CODE` 默认改为 false：不带 `accessCode` 也能 `POST /sessions`；体验码保留为应急收紧开关。
+- 创建 AI 任务的接口（`POST /ask`、`/decision/plan`、`/decision`、`/decision/{taskId}/deepen`）在真实数据下按计数主体（有体验码按体验码，否则按 deviceId）扣单设备每日额度、按出口 IP 扣每日总数，并单独每 IP 每分钟限流；超出返回已文档化的 429 `QUOTA_EXHAUSTED` / `RATE_LIMITED`。
+- `GET /usage` 新增设备级资源 `askDevice`、`planDevice`、`decisionDevice`（`scope: device`）；IP 级计数不在 `/usage` 里出现。向后兼容：旧客户端按 key 取用，忽略不认识的资源即可。
+
 ## 2026-11-16 — V1.2（知乎账号绑定与收藏夹）
 - 新增 tag `Zhihu Account`：`GET/DELETE /api/v1/zhihu/account`、`POST /api/v1/zhihu/account/bind`、`POST /api/v1/zhihu/account/confirm`、公开的 `GET /api/v1/zhihu/oauth/begin`（302）与 `GET /api/v1/zhihu/oauth/callback`（HTML）、`GET /api/v1/zhihu/favlists`、`GET /api/v1/zhihu/favlists/{favlistId}/items`、`GET /api/v1/zhihu/collections/recent`。
 - 新组件：`ZhihuAccountStatus`、`ZhihuAccount`、`ZhihuAccountData`（含 `lastFailure`、`remoteRevoke`）、`ZhihuBindStart`、`ZhihuConfirmRequest`、`ZhihuFavlist(s)Data`、`ZhihuFavItem`、`ZhihuFavItemsData`；响应 `ZhihuNotBound`。

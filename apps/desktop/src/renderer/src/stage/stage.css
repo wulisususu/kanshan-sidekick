@@ -96,13 +96,7 @@ body.desk.tiny .win-btn[data-act='size'] { font-size: 11px; padding: 5px 7px; }
 }
 .xy-live .btn, .xy-live button.primary { border-radius: 13px 10px 14px 9px / 9px 14px 10px 13px; }
 
-/* 页面上方的小条：演示数据提示、同路人小屋的两个入口 */
-.xy-demo {
-  display: flex; justify-content: space-between; align-items: center; gap: 8px; margin: 0 4px; padding: 4px 10px;
-  font: inherit; font-size: 12px; color: #5b3cc4; background: rgba(241, 238, 255, 0.7); border: 1px dashed rgba(91, 60, 196, 0.35);
-  border-radius: 10px 8px 11px 7px; cursor: pointer;
-}
-.xy-demo span { text-decoration: underline; }
+/* 页面上方的小条：同路人小屋的两个入口 */
 .xy-tabs { display: flex; gap: 6px; margin: 0 4px; }
 .xy-tab {
   font-family: var(--serif); font-size: 14px; color: #2b2233; cursor: pointer; padding: 5px 14px;

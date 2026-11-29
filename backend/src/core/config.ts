@@ -38,6 +38,15 @@ export interface QuotaLimits {
   zhihuDirect: number;
   zhihuDirectDevice: number;
   generalModel: number;
+  /**
+   * 匿名公开模式的防刷配额（按会话的计数主体：有体验码按体验码，否则按 deviceId；只在真实数据时扣）。
+   * 全局硬封顶仍是上面的上游资源（generalModel / zhihuSearch / zhihuDirect）。
+   */
+  askDevice: number;
+  planDevice: number;
+  decisionDevice: number;
+  /** 同一出口 IP 每天能创建的 AI 任务总数（防止换 deviceId 绕过单设备额度；按 NAT / 场馆网络留足余量）。 */
+  aiTasksPerIp: number;
 }
 
 export interface AppConfig {
@@ -61,9 +70,11 @@ export interface AppConfig {
   rateLimitPerMinute: number;
   /** POST /sessions 单独的每 IP 每分钟上限（体验码不能被反复猜）。 */
   sessionRateLimitPerMinute: number;
+  /** 创建 AI 任务的接口（随手问、拿主意的计划 / 分析 / 深入）每 IP 每分钟上限。 */
+  taskRateLimitPerMinute: number;
   /**
-   * 体验码访问控制（公网部署时防止陌生人领取会话、消耗共享额度）。
-   * required 默认在 NODE_ENV=production 时开启；codes 只含摘要（ACCESS_CODES="标签:sha256,…"）。
+   * 体验码访问控制。默认关闭（公开免码：下载即用，靠单设备 / 单 IP / 全局三层配额防刷）；
+   * 需要时在服务器上设 REQUIRE_ACCESS_CODE=true 应急收紧。codes 只含摘要（ACCESS_CODES="标签:sha256,…"）。
    */
   access: {
     required: boolean;
@@ -324,8 +335,9 @@ export function loadConfig(env: Env = process.env): AppConfig {
     sessionRenewGraceHours: int(env, 'SESSION_RENEW_GRACE_HOURS', 24, 1, 24 * 30),
     rateLimitPerMinute: int(env, 'RATE_LIMIT_PER_MINUTE', 120, 1),
     sessionRateLimitPerMinute: int(env, 'SESSION_RATE_LIMIT_PER_MINUTE', 20, 1),
+    taskRateLimitPerMinute: int(env, 'TASK_RATE_LIMIT_PER_MINUTE', 30, 1),
     access: {
-      required: bool(env, 'REQUIRE_ACCESS_CODE', nodeEnv === 'production'),
+      required: bool(env, 'REQUIRE_ACCESS_CODE', false),
       codes: accessCodes(env),
     },
     trustedProxies: trustedProxies(env),
@@ -343,6 +355,10 @@ export function loadConfig(env: Env = process.env): AppConfig {
         zhihuDirect: int(env, 'QUOTA_ZHIHU_DIRECT', 100),
         zhihuDirectDevice: int(env, 'QUOTA_ZHIHU_DIRECT_PER_DEVICE', 5),
         generalModel: int(env, 'QUOTA_GENERAL_MODEL', 500),
+        askDevice: int(env, 'QUOTA_ASK_PER_DEVICE', 40),
+        planDevice: int(env, 'QUOTA_PLAN_PER_DEVICE', 30),
+        decisionDevice: int(env, 'QUOTA_DECISION_PER_DEVICE', 12),
+        aiTasksPerIp: int(env, 'QUOTA_AI_TASKS_PER_IP', 600),
       },
     },
     zhihu: {
@@ -405,7 +421,10 @@ export function liveWarnings(c: AppConfig): string[] {
   if (c.zhihu.baseUrl !== OFFICIAL_ZHIHU_BASE) out.push('ZHIHU_API_BASE 不是知乎开放平台官方地址：返回的数据只能用于开发联调');
   if (c.deepseek.baseUrl !== OFFICIAL_DEEPSEEK_BASE) out.push('DEEPSEEK_API_BASE 不是 DeepSeek 官方地址：只能用于开发联调');
   if (c.access.required && c.access.codes.length === 0) out.push('已开启体验码访问控制但 ACCESS_CODES 为空：所有会话申请都会被拒绝（用 deploy/access/codes.sh add <标签> 生成）');
-  if (!c.access.required && c.env === 'production') out.push('REQUIRE_ACCESS_CODE=false：任何人都能领取会话并消耗共享额度，不适合公网部署');
+  const q = c.quota.limits;
+  if (!c.access.required && (q.askDevice === 0 || q.decisionDevice === 0)) {
+    out.push('公开免码模式下单设备额度被设成了 0（QUOTA_ASK_PER_DEVICE / QUOTA_DECISION_PER_DEVICE）：对应功能对所有人都会直接提示额度用完');
+  }
   if (!c.jobs.enabled) out.push('BACKGROUND_JOBS 已关闭：高赞题包不会自动刷新，额度不会与官方校准');
   if (c.zhihuOAuth.enabled && !oauthReady(c)) out.push(`知乎账号绑定已开启但缺少配置（${oauthMissing(c).join('、')}），绑定入口保持关闭`);
   if (c.zhihuOAuth.baseUrl !== OFFICIAL_ZHIHU_OAUTH_BASE) out.push('ZHIHU_OAUTH_BASE 不是知乎官方地址：只能用于开发联调');
@@ -430,7 +449,9 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
     zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
     zhihuOAuth: oauthReady(c) ? 'ready' : c.zhihuOAuth.enabled ? 'incomplete' : 'off',
-    accessCodes: c.access.required ? `required (${c.access.codes.length})` : `optional (${c.access.codes.length})`,
+    accessCodes: c.access.required ? `required (${c.access.codes.length})` : `open (${c.access.codes.length} optional)`,
+    perDevice: { ask: c.quota.limits.askDevice, plan: c.quota.limits.planDevice, decision: c.quota.limits.decisionDevice },
+    perIp: { aiTasksPerDay: c.quota.limits.aiTasksPerIp, tasksPerMinute: c.taskRateLimitPerMinute },
     quotaTimeZone: c.quota.timeZone,
     backgroundJobs: c.jobs.enabled,
   };

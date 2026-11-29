@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadConfig } from '../../src/core/config.js';
+import { liveWarnings, loadConfig } from '../../src/core/config.js';
 import { expectContract, makeApp } from '../helpers.js';
 
 const sha = (s: string) => createHash('sha256').update(s).digest('hex');
@@ -32,10 +32,17 @@ describe('体验码访问控制（公网部署）', () => {
     expectContract(app, ok, 'SessionData');
   });
 
-  it('生产环境默认开启；体验码列表为空时拒绝所有会话并给出启动警告', async () => {
-    const c = loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live', DATABASE_PATH: ':memory:' });
-    expect(c.access.required).toBe(true);
+  it('生产环境默认公开免码（下载即用）；REQUIRE_ACCESS_CODE=true 是应急开关，体验码列表为空时拒绝所有会话并给出启动警告', async () => {
+    const open = loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live', DATABASE_PATH: ':memory:' });
+    expect(open.access.required).toBe(false);
+    expect(liveWarnings(open).join('\n')).not.toMatch(/REQUIRE_ACCESS_CODE|不适合公网/);
     app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live' });
+    expect((await create(body())).statusCode).toBe(200);
+    await app.close();
+    const locked = loadConfig({ NODE_ENV: 'production', KANSHAN_MODE: 'live', REQUIRE_ACCESS_CODE: 'true', DATABASE_PATH: ':memory:' });
+    expect(locked.access.required).toBe(true);
+    expect(liveWarnings(locked).join('\n')).toContain('ACCESS_CODES 为空');
+    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', REQUIRE_ACCESS_CODE: 'true' });
     expect((await create(body())).statusCode).toBe(403);
   });
 

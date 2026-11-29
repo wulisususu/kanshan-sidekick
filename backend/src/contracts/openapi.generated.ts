@@ -459,7 +459,7 @@ export interface components {
             /** @default false */
             demoMode: boolean;
             /**
-             * @description 体验码（V1.2）。服务端开启访问控制（公网部署默认开启）时必填，错误、缺失或已停用返回 403 ACCESS_CODE_REQUIRED；
+             * @description 体验码（V1.2，可选）。服务端默认公开免码；只有开启访问控制（REQUIRE_ACCESS_CODE=true，应急收紧）时必填，错误、缺失或已停用返回 403 ACCESS_CODE_REQUIRED；
              *     每个体验码单独计算设备级每日额度，更换 deviceId 不会得到新额度。服务端只保存体验码的摘要。
              */
             accessCode?: string;

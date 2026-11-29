@@ -28,8 +28,9 @@ export interface Prefs {
   quickAskShortcut: string | null;
   selectionShortcutEnabled: boolean;
   selectionShortcut: string;
+  /** 已废弃：生效模式只由启动环境决定（KANSHAN_API_MODE=mock 才用演示数据），保留字段只为兼容旧的偏好文件。 */
   demoMode: boolean;
-  /** 首次使用引导里选择「开始体验」后为 true：请求走真实后端（环境变量强制 http 时忽略）。 */
+  /** 已废弃：默认 true，普通用户下载即直连真实服务；不再影响生效模式，保留字段只为兼容旧的偏好文件。 */
   useRealService: boolean;
   topics: { followed: string[]; customKeywords: string[] };
   petPosition: { displayId: number; rx: number; ry: number } | null;
@@ -69,7 +70,7 @@ export const DEFAULT_PREFS: Prefs = {
   selectionShortcutEnabled: false,
   selectionShortcut: 'CommandOrControl+Shift+J',
   demoMode: false,
-  useRealService: false,
+  useRealService: true,
   topics: { followed: [], customKeywords: [] },
   petPosition: null,
   panelSize: null,

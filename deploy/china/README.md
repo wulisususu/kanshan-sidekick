@@ -39,13 +39,16 @@ ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-backend.sh'
 # 3) 密钥（在服务器终端里交互输入，不回显）
 ssh -t zzz 'cd /opt/kanshan-sidekick && bash deploy/china/set-secrets.sh && systemctl restart kanshan-backend'
 
-# 4) 体验码（每个评委一个，生成时只显示一次）
+# 4) 体验码（可选，应急用）：默认公开免码，桌面端下载即直连、没有体验码输入框。
+#    只有遇到刷量等异常需要收紧时，才在 /etc/kanshan/secrets.env 里加 REQUIRE_ACCESS_CODE=true 并生成体验码
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh add judge-01'
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh list'
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh remove judge-01'
 ```
 
 改体验码后要 `systemctl restart kanshan-backend` 才生效；停用的体验码重启后其会话立即失效。
+
+**公开免码模式的防刷**（默认值见 `backend/.env.example`，可在 `/etc/kanshan/secrets.env` 覆盖）：单设备每日（`QUOTA_ASK_PER_DEVICE=40`、`QUOTA_PLAN_PER_DEVICE=30`、`QUOTA_DECISION_PER_DEVICE=12`）+ 单 IP 每日（`QUOTA_AI_TASKS_PER_IP=600`）+ 创建 AI 任务每 IP 每分钟（`TASK_RATE_LIMIT_PER_MINUTE=30`）+ 全局上游硬封顶（`QUOTA_GENERAL_MODEL` / `QUOTA_ZHIHU_SEARCH` / `QUOTA_ZHIHU_DIRECT`，各留 20% 预留）。
 
 ## HTTPS 上线（需要 DNS 先就位）
 

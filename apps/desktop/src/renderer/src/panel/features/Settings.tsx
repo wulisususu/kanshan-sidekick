@@ -7,7 +7,6 @@ import type { Prefs, SessionProbe, ThemeMode } from '../../../../shared/ipc';
 import type { AnimationMode } from '../../../../shared/pet/animation';
 import type { Outfit } from '../../../../shared/pet/outfit';
 import { bridge } from '../../lib/bridge';
-import { SESSION_FAIL_TEXT } from './Onboarding';
 import { clearHighVoteProgress } from '../../lib/highvote-progress';
 import { clearQaMarker } from '../../lib/qa-marker';
 import { Banner, Button, ConfirmDialog, PanelPage, Segmented, Switch, Tag } from '../../design-system';
@@ -15,7 +14,8 @@ import { IconChevron } from '../../design-system/icons';
 import { usePanel } from '../store';
 import type { PageProps } from '../types';
 import { ZhihuAccountPage } from './ZhihuAccount';
-import type { ZhihuAccountStatus } from '../../../../shared/api/types';
+import type { UsageData, ZhihuAccountStatus } from '../../../../shared/api/types';
+import { quotaLine } from '../../lib/format';
 
 type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'about';
 
@@ -81,61 +81,14 @@ function Row({ title, hint, children }: { title: string; hint?: string; children
   );
 }
 
-const ACCESS_LABEL: Record<'env' | 'saved' | 'session' | 'none', string> = {
-  env: '已由环境变量提供',
-  saved: '已填写（本机加密保存）',
-  session: '已填写（只在本次运行有效）',
-  none: '未填写',
+/** 连接校验失败的原因（普通用户看到的话：只说发生了什么、能做什么，不出现体验码 / 演示模式）。 */
+const CONNECT_FAIL_TEXT: Record<NonNullable<SessionProbe['reason']>, string> = {
+  network: '连不上看山服务，请检查网络',
+  timeout: '看山服务响应超时',
+  server: '看山服务暂时不可用',
+  'access-code': '看山服务正在维护，暂时只对部分设备开放',
+  quota: '今天的公共额度用完了，明天再来',
 };
-
-/** 体验码：连接公网后端时由维护者发放；只交给主进程保存，渲染进程读不回原文。 */
-function AccessCodeRow({ source, toast }: { source: 'env' | 'saved' | 'session' | 'none'; toast: PageProps['toast'] }) {
-  const refreshInfo = usePanel((s) => s.refreshInfo);
-  const [editing, setEditing] = useState(false);
-  const [value, setValue] = useState('');
-  const [msg, setMsg] = useState<string | null>(null);
-  const save = async (code: string | null) => {
-    const r = await bridge.app.setAccessCode(code);
-    if (!r.ok) {
-      setMsg(r.message ?? '没有保存');
-      return;
-    }
-    setMsg(null);
-    setValue('');
-    setEditing(false);
-    await refreshInfo();
-    toast(r.message ?? (code ? '体验码已保存' : '体验码已清除'));
-  };
-  return (
-    <Row title="体验码" hint={msg ?? `连接看山服务需要维护者发放的体验码。${ACCESS_LABEL[source]}`}>
-      {source === 'env' ? null : editing ? (
-        <div style={{ display: 'flex', gap: 6 }}>
-          <input
-            className="input"
-            type="password"
-            autoComplete="off"
-            aria-label="体验码"
-            style={{ height: 30, width: 150, padding: '0 8px', fontSize: 12 }}
-            value={value}
-            maxLength={128}
-            onChange={(e) => setValue(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' && value.trim()) void save(value.trim());
-              if (e.key === 'Escape') setEditing(false);
-            }}
-            autoFocus
-          />
-          <Button size="sm" variant="primary" disabled={!value.trim()} onClick={() => void save(value.trim())}>保存</Button>
-        </div>
-      ) : (
-        <div style={{ display: 'flex', gap: 6 }}>
-          <Button size="sm" onClick={() => setEditing(true)}>{source === 'none' ? '填写' : '更换'}</Button>
-          {source !== 'none' && <Button size="sm" variant="text" onClick={() => void save(null)}>清除</Button>}
-        </div>
-      )}
-    </Row>
-  );
-}
 
 export function Settings({ close, toast, navigate, intent }: PageProps) {
   const prefs = usePanel((s) => s.prefs);
@@ -145,8 +98,9 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   const [sub, setSub] = useState<Sub>(intent.section === 'account' ? 'account' : 'home');
   const [error, setError] = useState<string | null>(null);
   const [zhihu, setZhihu] = useState<ZhihuAccountStatus | 'disabled' | null>(null);
-  // 服务连接行（P0）：开关切换必须先真实领取一次会话验证通过，成功才提交真实模式。
+  // 服务连接行：下载即直连真实服务，这里只如实显示连接状态和今日剩余额度（没有开关、没有体验码）。
   const [session, setSession] = useState<SessionProbe | null>(null);
+  const [usage, setUsage] = useState<UsageData | null>(null);
   const [verifying, setVerifying] = useState(false);
   const verifySeq = useRef(0);
 
@@ -154,7 +108,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
     if (intent.section === 'account') setSub('account');
   }, [intent.nonce, intent.section]);
 
-  /** 用当前体验码领取会话做真实验证（与首次向导同一条链路，一次性客户端，不影响当前会话）。 */
+  /** 真实领取一次会话做验证（一次性客户端，不影响当前会话）；顺带刷新今日剩余额度。 */
   const verifyService = useCallback(async (): Promise<SessionProbe> => {
     const seq = ++verifySeq.current;
     setVerifying(true);
@@ -167,10 +121,14 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
     if (verifySeq.current !== seq) return r;
     setSession(r);
     setVerifying(false);
+    if (r.ok) {
+      const u = await bridge.api.usage().catch(() => null);
+      if (verifySeq.current === seq) setUsage(u && u.ok ? u.data : null);
+    }
     return r;
   }, []);
 
-  // 打开设置首页且已处于真实模式时自动验证一次，状态如实显示（不凭 apiMode 宣称“已连接”）。
+  // 打开设置首页时自动检测一次，状态如实显示（不凭 apiMode 宣称“已连接”）。
   useEffect(() => {
     if (sub !== 'home' || info?.apiMode !== 'http' || session !== null) return;
     void verifyService();
@@ -205,7 +163,6 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   if (sub === 'privacy') return <Privacy prefs={prefs} apply={apply} onBack={back} close={close} toast={toast} />;
   if (sub === 'account') return <ZhihuAccountPage onBack={back} close={close} navigate={navigate} toast={toast} />;
   if (sub === 'about') {
-    const mockOnly = info?.apiMode === 'mock' && !info.serviceForced;
     return (
       <PanelPage title="关于看山" onBack={back} onClose={close}>
         <Row title="版本"><span className="t-meta">{info?.version ?? '—'}（参赛预览）</span></Row>
@@ -213,9 +170,6 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
           <Tag tone={service === 'available' ? 'live' : service === 'degraded' ? 'cache' : 'err'}>
             {service === 'available' ? '已连接' : service === 'degraded' ? '已降级' : service === 'quota_exhausted' ? '额度用完' : service === 'offline' ? '离线' : '暂不可用'}
           </Tag>
-        </Row>
-        <Row title="演示模式" hint={mockOnly ? '还没有连接后端，所有内容都是演示数据，每个面板都会显示“演示数据”标签。' : '使用预置数据，每个面板会显示“演示数据”标签。网络或额度出问题时用于演示。'}>
-          <Switch label="演示模式" checked={mockOnly || prefs.demoMode} disabled={mockOnly} onChange={(v) => void apply({ demoMode: v })} />
         </Row>
         {info && info.mockScenarios.length > 0 && info.apiMode === 'mock' && (
           <Row title="Mock 场景（开发）" hint="切换后对新的请求生效">
@@ -301,84 +255,52 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
         <Button size="sm" onClick={() => void bridge.stage.invite().then(() => toast('看山去递请帖了'))}>递一张今晚的请帖</Button>
       </Row>
       {info && (() => {
-        // 五态：演示模式 / 正在验证 / 已连接且认证成功 / 连接失败 / 授权失效（体验码被拒）。
-        // apiMode 只是“使用模式”，是否真的连上以会话验证结果为准；最近一次验证失败优先于模式文案展示。
-        const http = info.apiMode === 'http';
+        // 只读状态：正在检测 / 已连接 / 连接失败（离线、超时、维护、额度用完）。网络断开或额度用完时，
+        // 运动公园、听雨亭、心事剧场示意剧本这些本地陪伴照常能用。
+        if (info.apiMode === 'mock') {
+          return (
+            <Row title="服务连接" hint="开发 / 自动化测试启动（KANSHAN_API_MODE=mock）：不连服务器，内容来自本地预置数据。">
+              <Tag tone="mock">本地数据</Tag>
+            </Row>
+          );
+        }
         const failed = session !== null && !session.ok;
-        const failText = failed
-          ? `${session!.reason === 'access-code' ? '体验码未通过服务校验，更换后重试' : SESSION_FAIL_TEXT[session!.reason ?? 'network']}${session!.message ? `（${session!.message}）` : ''}`
-          : null;
         const tag = verifying ? (
-          <Tag>正在验证…</Tag>
+          <Tag>正在检测…</Tag>
         ) : failed ? (
-          session!.reason === 'access-code' ? <Tag tone="err">授权失效</Tag> : <Tag tone="err">连接失败</Tag>
-        ) : !http ? (
-          <Tag tone="mock">演示模式</Tag>
+          <Tag tone="err">{session!.reason === 'quota' ? '额度用完' : session!.reason === 'network' || session!.reason === 'timeout' ? '离线' : '暂不可用'}</Tag>
         ) : session?.ok ? (
           <Tag tone="live">已连接</Tag>
         ) : (
-          <Tag>未验证</Tag>
+          <Tag>未检测</Tag>
         );
         const hint = verifying
-          ? '正在用当前体验码领取会话验证连接…'
-          : failText
-            ? `${failText}${http ? '，回答可能失败，重试或更换体验码' : '，仍使用演示数据'}`
-            : info.serviceForced
-              ? '由启动器指定连接真实服务，不能在这里切换。'
-              : !http
-                ? session?.ok
-                  ? '验证通过，打开「连接真实服务」即可使用真实回答。'
-                  : '尚未连接真实服务：当前所有内容都是演示数据。'
-                : session?.ok
-                  ? '已连接且认证成功：回答与数据都是实时的。'
-                  : '真实模式还没做过连接验证。';
-        const retryable = failed && !verifying;
+          ? '正在连接看山服务…'
+          : failed
+            ? `${CONNECT_FAIL_TEXT[session!.reason ?? 'network']}。岛上的运动公园、听雨亭和心事剧场照常能玩。`
+            : session?.ok
+              ? '回答和数据都来自知乎实时内容。'
+              : '还没有检测连接。';
+        const quota = session?.ok ? quotaLine(usage) : null;
         return (
-          <Row title="服务连接" hint={hint}>
-            <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
-              {tag}
-              {retryable && <Button size="sm" onClick={() => void verifyService()}>重试</Button>}
-              {http && !retryable && !verifying && !session?.ok && (
-                <Button size="sm" disabled={info.accessCode === 'none'} onClick={() => void verifyService()}>验证</Button>
-              )}
-              {!info.serviceForced && (
-                <Switch
-                  label="连接真实服务"
-                  disabled={verifying}
-                  checked={prefs.useRealService}
-                  onChange={(v) => {
-                    if (!v) {
-                      void apply({ useRealService: false });
-                      return;
-                    }
-                    if (info.accessCode === 'none') {
-                      setError('先填好体验码，再连接真实服务');
-                      return;
-                    }
-                    // 打开开关 ≠ 连接成功：先真实领取会话，通过才提交真实模式；失败保持演示并可重试。
-                    void (async () => {
-                      const r = await verifyService();
-                      if (!r.ok) {
-                        toast(r.reason === 'access-code' ? '体验码未通过校验，仍使用演示数据' : '没能连上服务，仍使用演示数据');
-                        return;
-                      }
-                      if (await apply({ useRealService: true, demoMode: false })) toast('已连接真实服务');
-                    })();
-                  }}
-                />
-              )}
-            </div>
-          </Row>
+          <>
+            <Row title="服务连接" hint={hint}>
+              <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                {tag}
+                {!verifying && <Button size="sm" onClick={() => void verifyService()}>重新检测</Button>}
+              </div>
+            </Row>
+            {quota && (
+              <Row title="今日剩余额度" hint="每天 0 点（北京时间）恢复">
+                <span className="t-meta" data-testid="quota-left">{quota}</span>
+              </Row>
+            )}
+          </>
         );
       })()}
-      {info && <AccessCodeRow source={info.accessCode} toast={toast} />}
       <Row title="把看山放回右下角">
         <Button size="sm" onClick={() => void bridge.prefs.resetPetPosition()}>复位</Button>
       </Row>
-      <button type="button" className="nav-row" onClick={() => navigate('onboarding')}>
-        <span className="grow">首次使用向导</span>
-        <IconChevron width={14} height={14} />
-      </button>
       {(
         [
           ['shortcuts', '快捷键'],

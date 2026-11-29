@@ -23,9 +23,10 @@ npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 
 | 环境变量 | 作用 |
 |---|---|
-| 不设置 | 默认 **Mock 模式**：所有数据 `dataMode=mock`，界面显示“演示数据” |
-| `KANSHAN_API_MODE=http` + `KANSHAN_API_BASE=https://…` | 连接真实后端（F8 联调） |
-| `KANSHAN_MOCK_SCENARIO=<name>` | 选择 Mock 场景，见仓库根目录 `contracts/mock/scenarios.json`（开发版也可在“设置 › 关于看山”切换） |
+| 不设置 | 默认 **真实服务**：直连内置的 `https://kanshan.wulisu.icu`，匿名 deviceId 自动领会话，不需要体验码；首启不弹向导 |
+| `KANSHAN_API_MODE=mock` | 开发 / 自动化测试用本地 Mock：所有数据 `dataMode=mock`，界面显示“演示数据”（E2E 全部显式传这个，不消耗真实额度） |
+| `KANSHAN_API_BASE=https://…` | 改连其他后端（联调 / 自建服务器） |
+| `KANSHAN_MOCK_SCENARIO=<name>` | 选择 Mock 场景（给了就走本地 Mock），见仓库根目录 `contracts/mock/scenarios.json`（开发版也可在“设置 › 关于看山”切换） |
 | `KANSHAN_ASSETS_DIR=<dir>` | 官方刘看山动作 GIF 所在目录；默认读仓库根目录未入库的 `刘看山素材/刘看山动态` |
 | `KANSHAN_AURORA_DIR=<dir>` | 极光套装动作目录；默认读仓库 `assets/aurora`（动画 WebP）。设置 › 看山的套装 可在经典 / 极光间切换，选中的套装缺素材时退回另一套 |
 | `KANSHAN_USER_DATA=<dir>` | 隔离本地数据目录（测试用） |

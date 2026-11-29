@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 在服务器本机验证「nginx 站点 + 后端」链路，不依赖公网 DNS / Let's Encrypt。
 # 做法：用自签证书把同一份 nginx location 规则装到临时端口
-#   8443 → 生产后端（127.0.0.1:8790，live）：健康检查、体验码、授权入口、404、HSTS、日志脱敏
+#   8443 → 生产后端（127.0.0.1:8790，live）：健康检查、会话领取（公开免码 / 应急体验码）、授权入口、404、HSTS、日志脱敏
 #   8444 → 临时 mock 后端（127.0.0.1:8792，mock）：SSE 是否真的不缓冲、代理路由标记
 # 跑完自动删除临时站点并 reload，不影响任何已有站点。
 # 用法（root）：bash deploy/china/verify-proxy.sh [域名]
@@ -70,7 +70,10 @@ echo "== 生产后端（:8443）=="
 t "健康检查 200" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" https://127.0.0.1:8443/api/v1/health)" "200"
 t "非 API 路径 404" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" https://127.0.0.1:8443/)" "404"
 t "HSTS 头存在" "$(curl -sk --noproxy '*' -m 8 -D - -o /dev/null -H "Host: $DOMAIN" https://127.0.0.1:8443/api/v1/health | grep -ci '^strict-transport-security')" "1"
-t "无体验码领不到会话 403" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" -H 'Content-Type: application/json' -d '{"deviceId":"11111111-2222-4333-8444-555555555555","appVersion":"0.1.0","platform":"windows"}' https://127.0.0.1:8443/api/v1/sessions)" "403"
+# 默认公开免码（下载即用）：无体验码也能领会话；/etc/kanshan 里显式 REQUIRE_ACCESS_CODE=true（应急收紧）时才应 403
+REQUIRE_CODE=$(grep -hs '^REQUIRE_ACCESS_CODE=' /etc/kanshan/secrets.env /etc/kanshan/access-codes.env | tail -1 | cut -d= -f2 | tr -d '"' | tr 'A-Z' 'a-z')
+if [ "$REQUIRE_CODE" = "true" ]; then SESSION_LABEL="应急收紧：无体验码领不到会话 403"; SESSION_EXPECT=403; else SESSION_LABEL="公开免码：无体验码直接领到会话 200"; SESSION_EXPECT=200; fi
+t "$SESSION_LABEL" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" -H 'Content-Type: application/json' -d '{"deviceId":"11111111-2222-4333-8444-555555555555","appVersion":"0.1.0","platform":"windows"}' https://127.0.0.1:8443/api/v1/sessions)" "$SESSION_EXPECT"
 t "无效授权入口返回说明页 400" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" "https://127.0.0.1:8443/api/v1/zhihu/oauth/begin?k=$(printf 'x%.0s' {1..43})")" "400"
 t "无 Cookie 回调被拒 400" "$(curl -sk --noproxy '*' -m 8 -o /dev/null -w '%{http_code}' -H "Host: $DOMAIN" "https://127.0.0.1:8443/api/v1/zhihu/oauth/callback?authorization_code=test")" "400"
 t "健康检查不带 SSE 路由标记" "$(curl -sk --noproxy '*' -m 8 -D - -o /dev/null -H "Host: $DOMAIN" https://127.0.0.1:8443/api/v1/health | grep -ci 'X-Kanshan-Proxy-Route')" "0"
