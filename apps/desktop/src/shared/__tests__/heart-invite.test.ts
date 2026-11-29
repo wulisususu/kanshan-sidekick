@@ -2,7 +2,7 @@
  * 桌宠请帖频控与「过几天问问我」闭环（V5.0 模块 3）。
  */
 import { describe, expect, it } from 'vitest';
-import { heartMemoryDraft, inviteDue, isHeartMemory, revisitPatch } from '../heart';
+import { heartMemoryDraft, inviteDue, isHeartMemory, MEMORY_ORIGIN_LABEL, memoryOrigin, revisitPatch } from '../heart';
 
 const at = (h: number, m = 0, d = 29) => new Date(2026, 10, d, h, m);
 const base = { lastInviteDay: null, reminderBubbles: true, idle: true, stageOpen: false };
@@ -38,5 +38,15 @@ describe('写给自己 → 看山记得', () => {
     expect(revisitPatch('better', '2026-12-02')).toEqual({ status: 'muted' });
     expect(revisitPatch('same', '2026-12-02')).toEqual({ revisitAt: '2026-12-05' });
     expect(revisitPatch('forget', '2026-12-02')).toBe('remove');
+  });
+});
+
+describe('看山记得：标出记忆从哪里来', () => {
+  it('帮我拿主意 / 同路人小屋 / 自己记的', () => {
+    expect(memoryOrigin({ topic: '要不要换工作', sourceTaskId: 'tsk_1' })).toBe('decision');
+    expect(memoryOrigin({ topic: '心事剧场 · 累了的一晚', sourceTaskId: null })).toBe('heart');
+    expect(memoryOrigin({ topic: '周末去爬山', sourceTaskId: null })).toBe('manual');
+    expect(MEMORY_ORIGIN_LABEL.heart).toBe('来自同路人小屋');
+    expect(MEMORY_ORIGIN_LABEL.manual).toBeNull();
   });
 });

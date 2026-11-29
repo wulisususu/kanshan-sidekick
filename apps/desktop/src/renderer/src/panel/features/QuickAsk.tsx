@@ -4,6 +4,7 @@
  */
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
+import { clipContextTitle, withAskContext } from '../../../../shared/text/ask-context';
 import type { TaskView } from '../../../../shared/task/model';
 import { isTerminal } from '../../../../shared/api/types';
 import { bridge } from '../../lib/bridge';
@@ -182,16 +183,19 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const follow = useRef(false);
   const programmatic = useRef(false);
   const [moreBelow, setMoreBelow] = useState(false);
+  /** 从报告页「继续追问」带进来的话题：显示成输入区上方的「接续自」小条，发送时才接到问题前面。 */
+  const [askCtx, setAskCtx] = useState<string | null>(intent.askContext?.title ?? null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   // 拖放 / 划词预填：不自动发送（A3）
   useEffect(() => {
+    setAskCtx(intent.askContext?.title ?? null);
     if (intent.prefill) {
       setInput(intent.prefill.text);
       setNotice(intent.prefill.exceedsLimit ? `原文 ${intent.prefill.originalLength} 字，已只保留前 ${TEXT_LIMIT} 字。检查后再发送。` : null);
     } else if (intent.followUp) setInput(intent.followUp);
     inputRef.current?.focus();
-  }, [intent.nonce, intent.prefill, intent.followUp]);
+  }, [intent.nonce, intent.prefill, intent.followUp, intent.askContext]);
 
   // 跨功能带入的问题默认新话题，不继承随手问当前会话；显式恢复/继续时才沿用。
   useEffect(() => {
@@ -341,7 +345,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     setSubmitError(null);
     setSending(true);
     try {
-      const r = await bridge.tasks.ask({ question: check.question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
+      const r = await bridge.tasks.ask({ question: withAskContext(check.question, askCtx), conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
       if (!r.ok) {
         setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
         return;
@@ -351,6 +355,8 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       writeQaMarker(m);
       setInput('');
       setNotice(null);
+      // 话题已经接进这段对话了，之后的追问不用再带
+      setAskCtx(null);
       anchor.current = r.data.taskId;
     } finally {
       sendingRef.current = false;
@@ -413,12 +419,20 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       ) : (
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {askCtx && (
+              <div className="ask-ctx">
+                <span className="ask-ctx__text" title={askCtx}>接续自 ·《{clipContextTitle(askCtx)}》</span>
+                <button type="button" className="ask-ctx__x" aria-label="不接续这个话题" onClick={() => setAskCtx(null)}>
+                  <IconClose width={12} height={12} />
+                </button>
+              </div>
+            )}
             <textarea
               ref={inputRef}
               className="textarea"
               rows={2}
               value={input}
-              placeholder={turns.length ? '继续追问' : '想问点什么？也可以把文字拖到看山身上'}
+              placeholder={askCtx ? '接着这个话题，想问什么？' : turns.length ? '继续追问' : '想问点什么？也可以把文字拖到看山身上'}
               aria-label={turns.length ? '继续追问' : '输入问题'}
               aria-invalid={!!inputError}
               onChange={(e) => setInput(e.target.value)}

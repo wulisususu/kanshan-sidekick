@@ -4,6 +4,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, groupOf, localDay, type KanshanMemory, type MemoryDraft, type MemoryFailure } from '../../../../shared/memory';
+import { MEMORY_ORIGIN_LABEL, memoryOrigin } from '../../../../shared/heart';
 import { bridge } from '../../lib/bridge';
 import { clearDraft, loadDraft, saveDraft } from '../../lib/drafts';
 import { dateLabel } from '../../lib/format';
@@ -172,7 +173,7 @@ export function Memory({ intent, navigate, close, toast }: PageProps) {
               <p className="clamp-2" style={{ margin: 0, fontSize: 14, fontWeight: 700, lineHeight: '21px' }}>{m.topic}</p>
               <p className="t-meta">
                 {m.revisitAt && m.status === 'active' ? `下次问问：${m.revisitAt === today ? '今天' : m.revisitAt}` : '不提醒'}
-                {m.sourceTaskId ? ' · 来自帮我拿主意' : ''}
+                {MEMORY_ORIGIN_LABEL[memoryOrigin(m)] ? ` · ${MEMORY_ORIGIN_LABEL[memoryOrigin(m)]}` : ''}
               </p>
             </div>
           </button>
@@ -259,10 +260,22 @@ function Detail({ m, today, onBack, close, onChanged, onDelete, confirmDelete, s
       }
     >
       {failure && <Banner tone="err">{FAIL_TEXT[failure]}</Banner>}
-      {m.sourceTaskId && (
-        <Button size="sm" variant="link" onClick={() => navigate('decision', { taskId: m.sourceTaskId! })}>
-          再看一次那份整理
-        </Button>
+      {memoryOrigin(m) === 'decision' && (
+        <div className="row">
+          <span className="t-meta grow">{MEMORY_ORIGIN_LABEL.decision}</span>
+          <Button size="sm" variant="link" onClick={() => navigate('decision', { taskId: m.sourceTaskId! })}>
+            再看一次那份整理
+          </Button>
+        </div>
+      )}
+      {memoryOrigin(m) === 'heart' && (
+        <div className="row">
+          <span className="t-meta grow">{MEMORY_ORIGIN_LABEL.heart} · 那晚写给自己的话</span>
+          {/* 打开水彩小岛（已经开着就聚焦）：面板 ↔ 小岛的记忆回访 */}
+          <Button size="sm" variant="link" onClick={() => void bridge.stage.open()}>
+            去小岛坐坐
+          </Button>
+        </div>
       )}
       <TextField label="主题" value={d.topic} max={120} onChange={(topic) => setD({ ...d, topic })} onBlur={() => d.topic.trim() && void save({ topic: d.topic })} />
       <TextField label="当时的想法 / 选择" value={d.choice} onChange={(choice) => setD({ ...d, choice })} onBlur={() => void save({ choice: d.choice })} />

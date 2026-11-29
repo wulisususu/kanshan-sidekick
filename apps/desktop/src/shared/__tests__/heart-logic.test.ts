@@ -3,8 +3,8 @@
  */
 import { describe, expect, it } from 'vitest';
 import {
-  HOTLINES, MAX_LAMPS, MOODS, SIT_LINES, addLamp, clearSkyAt, detectCrisis, easeWeather, extractFollowup, isLampList, isLateNight,
-  lampLabel, noFollowupLine, openingLine, searchQuery, tidyText, votesLine, weatherFor,
+  HOTLINES, ISLAND_GREETING, MAX_LAMPS, MOODS, SIT_LINES, addLamp, canGreet, clearSkyAt, detectCrisis, easeWeather, extractFollowup, isLampList, isLateNight,
+  lampLabel, laterText, nextTarget, noFollowupLine, openingLine, searchQuery, storyText, tidyText, votesLine, weatherFor, withIslandGreeting,
 } from '../../../../xieyao-stage/src/heart/logic';
 import { sampleStories } from '../../../../xieyao-stage/src/heart/samples';
 
@@ -73,6 +73,18 @@ describe('诚实的「后来呢」', () => {
     expect(noFollowupLine({ voteUpCount: null, createTime: null, editTime: null })).toContain('不替 TA 编一个结局');
     expect(noFollowupLine({ voteUpCount: 5, createTime: '2020-01-01T00:00:00Z', editTime: '2023-01-01T00:00:00Z' })).toContain('改过这条回答，但没写之后的事');
   });
+  it('第 2 幕卡片只放当时的经历，后续留到第 3 幕「后来呢」，两幕不重复', () => {
+    const real = { excerpt: '那年我在出租屋里熬了一整个冬天，每天都觉得撑不下去。更新：现在搬到了有阳光的房子，养了一只猫。', followup: '更新：现在搬到了有阳光的房子，养了一只猫。' };
+    expect(storyText(real)).toBe('那年我在出租屋里熬了一整个冬天，每天都觉得撑不下去。');
+    expect(storyText(real)).not.toContain('更新');
+    expect(laterText(real)).toBe('更新：现在搬到了有阳光的房子，养了一只猫。');
+    // 示意剧本：经历和后续本来就分开放
+    const sample = sampleStories('tired')[0]!;
+    expect(storyText(sample)).toBe(sample.excerpt);
+    expect(laterText(sample)).toBe(sample.followup);
+    // 没有后续：第 3 幕拿到 null，界面走「TA 后来没再更新」
+    expect(laterText({ excerpt: '我只是想说，那天晚上我一个人在江边坐到了天亮，什么都没想。', followup: null })).toBeNull();
+  });
   it('赞同数读作「N 人在这条回答下按过赞同」，不说「和你一样」', () => {
     expect(votesLine(3412)).toBe('3,412 人在这条回答下按过赞同');
     expect(votesLine(0)).toBeNull();
@@ -136,5 +148,24 @@ describe('示意剧本与听雨亭文案', () => {
     expect(SIT_LINES.length).toBeGreaterThanOrEqual(8);
     expect(SIT_LINES.length).toBeLessThanOrEqual(10);
     for (const l of SIT_LINES) expect(l).not.toMatch(/你应该|你要|必须|症/);
+  });
+});
+
+describe('写给下一个同路人', () => {
+  it('「谢邀，人在岛上」只在平静 / 想透口气时可选，默认不加，难过局绝不出现', () => {
+    expect(MOODS.filter((m) => canGreet(m.id)).map((m) => m.id)).toEqual(['calm', 'breathe']);
+    expect(withIslandGreeting('今晚的风很好', 'calm', true)).toBe(`${ISLAND_GREETING}\n\n今晚的风很好`);
+    expect(withIslandGreeting('今晚的风很好', 'calm', false)).toBe('今晚的风很好');
+    for (const m of ['tired', 'annoyed', 'down', 'torn'] as const) expect(withIslandGreeting('我也是这样过来的', m, true)).toBe('我也是这样过来的');
+    expect(withIslandGreeting('   ', 'breathe', true)).toBe('   ');
+  });
+  it('真实回答有问题页时，如实告诉用户将打开哪个知乎问题', () => {
+    const t = nextTarget({ sample: false, questionUrl: 'https://www.zhihu.com/question/104', url: 'https://www.zhihu.com/question/104/answer/4', questionTitle: '特别累的时候怎么办？' });
+    expect(t.url).toBe('https://www.zhihu.com/question/104');
+    expect(t.line).toContain('将打开知乎原问题：《特别累的时候怎么办？》');
+    const s = nextTarget(sampleStories('calm')[0]!);
+    expect(s.line).not.toContain('原问题：《');
+    expect(s.url).toContain('zhihu.com/search');
+    expect(nextTarget(null).url).toBe('');
   });
 });

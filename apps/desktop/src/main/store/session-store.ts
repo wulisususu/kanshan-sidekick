@@ -12,6 +12,7 @@ import { join } from 'node:path';
 import type { DataMode, DecisionDepth, DecisionSourceContext, SearchAngle, TaskKind } from '../../shared/api/types';
 import type { Cipher } from './memory';
 import { readBuffer, writeBuffer } from './json-file';
+import { isZhihuUrl } from '../../shared/zhihu/url';
 
 export interface PersistedTask {
   taskId: string;
@@ -21,6 +22,7 @@ export interface PersistedTask {
   depth: DecisionDepth | null;
   parentTaskId: string | null;
   sourceContext?: DecisionSourceContext | null;
+  sourceUrl?: string | null;
   createdAt: string;
   dataMode: DataMode;
   angles?: SearchAngle[];
@@ -55,6 +57,7 @@ function sanitizeTask(v: unknown): PersistedTask | null {
     depth: t.depth === 'compact' || t.depth === 'full' ? t.depth : null,
     parentTaskId: isStr(t.parentTaskId, 80) ? t.parentTaskId : null,
     ...(SOURCE_CONTEXTS.includes(t.sourceContext as DecisionSourceContext) ? { sourceContext: t.sourceContext as DecisionSourceContext } : {}),
+    ...(isZhihuUrl(t.sourceUrl) ? { sourceUrl: t.sourceUrl } : {}),
     createdAt: t.createdAt,
     dataMode: t.dataMode,
     angles: Array.isArray(t.angles) ? (t.angles as SearchAngle[]).filter((a) => a && isStr(a.angleId, 50) && isStr(a.query, 200)).slice(0, 3) : undefined,

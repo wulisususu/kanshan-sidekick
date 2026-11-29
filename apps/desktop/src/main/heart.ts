@@ -10,6 +10,7 @@
  */
 import type { ApiErrorCode, ZhihuEvidence } from '../shared/api/types';
 import { isTerminal } from '../shared/api/types';
+import { cleanZhihuEmoji } from '../shared/zhihu/emoji';
 import type { ApiClient } from './api/client';
 import {
   cleanNote, detectCrisis, extractFollowup, isFirstPerson, isHeavy, isMood, searchQuery,
@@ -46,7 +47,8 @@ export function pickStories(evidence: ZhihuEvidence[], limit = 3): HeartStory[] 
   for (const e of ranked) {
     if (out.length >= limit) break;
     if (e.sourceType !== 'answer' || !e.excerpt) continue;
-    const text = e.excerpt.trim();
+    // 知乎方括号表情码（[红心][捂脸]…）先换成 Unicode 表情，摘录和评论里都不留爬虫味
+    const text = cleanZhihuEmoji(e.excerpt).trim();
     if (text.length < 30 || !isFirstPerson(text) || isHeavy(text) || detectCrisis(text)) continue;
     const author = e.authorName?.trim() || null;
     if (author && seenAuthor.has(author)) continue;
@@ -54,19 +56,23 @@ export function pickStories(evidence: ZhihuEvidence[], limit = 3): HeartStory[] 
     if (seenAnswer.has(ans)) continue;
     if (author) seenAuthor.add(author);
     seenAnswer.add(ans);
-    const { followup } = extractFollowup(text);
-    const cmt = e.featuredComments.find((c) => c.content && c.content.length <= 80 && !isHeavy(c.content) && !detectCrisis(c.content));
+    // 经历和后续分开放：卡片（第 2 幕）只给经历，后续留到第 3 幕「后来呢」
+    const { story, followup } = extractFollowup(text);
+    const cmt = e.featuredComments
+      .map((c) => ({ ...c, content: cleanZhihuEmoji(c.content ?? '').trim() }))
+      .find((c) => c.content && c.content.length <= 80 && !isHeavy(c.content) && !detectCrisis(c.content));
     out.push({
       id: e.evidenceId,
       authorName: author,
       authorHeadline: e.authorHeadline?.trim() || null,
+      authorBadgeText: e.authorBadgeText?.trim() || null,
       questionTitle: e.questionTitle?.trim() || '一条知乎回答',
-      excerpt: trimExcerpt(text),
+      excerpt: trimExcerpt(story),
       followup: followup ? trimExcerpt(followup) : null,
       url: e.url,
       questionUrl: e.questionId ? `https://www.zhihu.com/question/${encodeURIComponent(e.questionId)}` : null,
       voteUpCount: e.voteUpCount,
-      comment: cmt ? { authorName: cmt.authorName, content: cmt.content.trim() } : null,
+      comment: cmt ? { authorName: cmt.authorName, content: cmt.content } : null,
       createTime: e.createTime,
       editTime: e.editTime,
       sample: false,

@@ -33,6 +33,8 @@ export interface TaskView {
   parentTaskId: string | null;
   /** 决策任务从哪里发起（看山报 / 高赞 / 面板 / 桌宠）；决定报告页的标题和是否显示“记下我的倾向”。未知为 null。 */
   sourceContext: DecisionSourceContext | null;
+  /** 决策任务对应的知乎原问题（看山报 / 高赞带入时的 sourceRef.url，已校验为知乎链接）；报告页「去知乎看原问题」用。 */
+  sourceUrl: string | null;
   status: TaskStatus;
   /** 服务端 UI 阶段字符串，不代表任务状态。 */
   stage: string | null;
@@ -72,6 +74,7 @@ export interface NewTaskInput {
   depth?: DecisionDepth | null;
   parentTaskId?: string | null;
   sourceContext?: DecisionSourceContext | null;
+  sourceUrl?: string | null;
   createdAt: string;
   dataMode: DataMode;
   angles?: SearchAngle[];
@@ -89,6 +92,7 @@ export function createTaskView(input: NewTaskInput): TaskView {
     depth: input.depth ?? null,
     parentTaskId: input.parentTaskId ?? null,
     sourceContext: input.sourceContext ?? null,
+    sourceUrl: input.sourceUrl ?? null,
     status: 'submitting',
     stage: null,
     stream: 'connected',

@@ -6,6 +6,7 @@ import { IconBack, IconCheck, IconClose, IconExternal } from './icons';
 import { PetStill } from './PetStill';
 import { HeaderSnow } from './winter';
 import type { PetAction } from '../../../shared/pet/animation';
+import { cleanZhihuEmoji } from '../../../shared/zhihu/emoji';
 
 type Variant = 'primary' | 'secondary' | 'text' | 'link' | 'danger' | 'play';
 
@@ -210,10 +211,14 @@ export function ExternalLink({ url, children, onOpen }: { url: string; children:
   );
 }
 
-/** 人物卡（A3）：先是谁、什么身份，再是 TA 的原话；数字放最后。 */
-export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[] }) {
+/**
+ * 人物卡（A3）：先是谁、什么身份，再是 TA 的原话；数字放最后。
+ * comments：露出几条评论区回应。列表里 1 条保持克制，来源抽屉里精读时 2 条（知乎「答主 + 评论区」的真实互动）。
+ * 摘录和评论里的知乎方括号表情码统一换成 Unicode 表情。
+ */
+export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo, comments = 1 }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[]; comments?: number }) {
   const role = e.authorBadgeText ?? e.authorHeadline;
-  const comment = e.featuredComments[0];
+  const shownComments = compact ? [] : e.featuredComments.filter((c) => c.content?.trim()).slice(0, comments);
   return (
     <article className="card person-card" id={`ev-${e.evidenceId}`} style={highlighted ? { borderColor: 'var(--accent)' } : undefined}>
       <div className="person-card__head">
@@ -225,13 +230,14 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: 
         <span className="ev-ref" style={{ cursor: 'default' }}>{e.evidenceId}</span>
       </div>
       {!compact && e.questionTitle && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>在「{e.questionTitle}」下回答</p>}
-      <blockquote className={`quote ${compact ? 'clamp-2' : 'clamp-3'}`}>{e.excerpt}</blockquote>
+      <blockquote className={`quote ${compact ? 'clamp-2' : 'clamp-3'}`}>{cleanZhihuEmoji(e.excerpt)}</blockquote>
       {similarTo && similarTo.length > 0 && <p className="t-meta">与 {similarTo.join('、')} 内容几乎相同（转载或搬运），只算一条来源</p>}
-      {!compact && comment && (
-        <p className="t-meta clamp-2" style={{ background: 'var(--paper-sub)', borderRadius: 8, padding: '6px 8px', color: 'var(--ink-2)' }}>
-          评论区有人回应 · {author(comment.authorName)}：{comment.content}
+      {shownComments.map((c, i) => (
+        <p key={i} className="t-meta clamp-2 ev-comment" style={{ background: 'var(--paper-sub)', borderRadius: 8, padding: '6px 8px', color: 'var(--ink-2)' }}>
+          {i === 0 ? '评论区有人回应' : '也有人说'} · {author(c.authorName)}
+          {c.likeCount ? <span className="num">（{count(c.likeCount)} 赞）</span> : null}：{cleanZhihuEmoji(c.content)}
         </p>
-      )}
+      ))}
       <div className="t-meta" style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
         <span className="num">赞同 {count(e.voteUpCount)}</span>
         <span className="num">评论 {count(e.commentCount)}</span>
@@ -248,8 +254,8 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo }: 
 export function SourceCardView({ s, onOpenUrl }: { s: SourceCardData; onOpenUrl: (url: string) => void }) {
   return (
     <article className="card" style={{ gap: 4 }}>
-      <p className="clamp-2" style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: '20px' }}>{s.title}</p>
-      {s.excerpt && <p className="t-meta clamp-2" style={{ color: 'var(--ink-2)' }}>{s.excerpt}</p>}
+      <p className="clamp-2" style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: '20px' }}>{cleanZhihuEmoji(s.title)}</p>
+      {s.excerpt && <p className="t-meta clamp-3" style={{ color: 'var(--ink-2)', lineHeight: '19px' }}>{cleanZhihuEmoji(s.excerpt)}</p>}
       <div className="t-meta" style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
         <PersonMark name={s.authorName} size={20} />
         <span style={{ color: s.authorName?.trim() ? 'var(--ink)' : undefined, fontWeight: 700 }}>{author(s.authorName)}</span>

@@ -51,6 +51,7 @@ export interface TaskMeta {
   depth?: DecisionDepth | null;
   parentTaskId?: string | null;
   sourceContext?: DecisionSourceContext | null;
+  sourceUrl?: string | null;
   angles?: SearchAngle[];
   evidence?: ZhihuEvidence[];
 }
@@ -109,6 +110,7 @@ export class TaskRuntime {
       depth: meta.depth ?? null,
       parentTaskId: meta.parentTaskId ?? null,
       sourceContext: meta.sourceContext ?? null,
+      sourceUrl: meta.sourceUrl ?? null,
       createdAt: created.createdAt,
       dataMode,
       angles: meta.angles,
@@ -151,7 +153,7 @@ export class TaskRuntime {
     return [...this.entries.values()]
       .map((e) => e.view)
       .filter((v) => !isTerminal(v.status) && v.dataMode !== 'mock')
-      .map((v) => ({ taskId: v.taskId, kind: v.kind, question: v.question, conversationId: v.conversationId, depth: v.depth, parentTaskId: v.parentTaskId, sourceContext: v.sourceContext, createdAt: v.createdAt, dataMode: v.dataMode, angles: v.angles }));
+      .map((v) => ({ taskId: v.taskId, kind: v.kind, question: v.question, conversationId: v.conversationId, depth: v.depth, parentTaskId: v.parentTaskId, sourceContext: v.sourceContext, sourceUrl: v.sourceUrl, createdAt: v.createdAt, dataMode: v.dataMode, angles: v.angles }));
   }
 
   /** 用户点击“取消分析 / 停止生成”。 */

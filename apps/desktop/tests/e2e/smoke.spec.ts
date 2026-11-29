@@ -182,7 +182,7 @@ test('桌宠菜单展开与关闭', async () => {
   await expect(menu).toBeHidden();
 });
 
-test('跨功能衔接：看山报 → 看懂大家（检索计划）；高赞 → 带入帮我拿主意（问题带过去）', async () => {
+test('跨功能衔接：看山报 → 看懂大家（检索计划）；高赞 → 看看大家在聊什么（问题带过去）', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'daily-brief' }));
   const panel = await windowByPath('panel');
@@ -202,10 +202,15 @@ test('跨功能衔接：看山报 → 看懂大家（检索计划）；高赞 �
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'high-vote' }));
   await expect(panel.getByRole('button', { name: '选 B' })).toBeVisible({ timeout: 10_000 });
   const stem = (await panel.locator('.t-heading').first().textContent())?.replace(/^［示意］/, '').trim() ?? '';
+  await expect(panel.locator('.hv-card__who')).toHaveCount(0);
   await panel.getByRole('button', { name: '选 B' }).click();
-  await panel.getByRole('button', { name: /带入帮我拿主意/ }).click();
+  // 揭晓后才亮出答主身份对照
+  await expect(panel.locator('.hv-card__who').first()).toBeVisible();
+  await panel.getByRole('button', { name: /看看大家在聊什么/ }).click();
   await expect(panel.getByLabel('检索角度 1')).toBeVisible({ timeout: 10_000 });
   await expect(panel.getByText(stem.slice(0, 6)).first()).toBeVisible();
+  // 高赞带进来的也是「看懂大家在聊什么」，不是帮我拿主意
+  await expect(panel.locator('.page__title')).toHaveText('看懂大家在聊什么');
 });
 
 test('极光套装：设置里切换后桌宠立即换装，6 个动作都能完整解码', async () => {

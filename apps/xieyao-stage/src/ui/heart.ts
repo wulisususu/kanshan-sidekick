@@ -15,8 +15,8 @@
 import type { WeatherId } from '../painted/palette';
 import { host, type HeartHost, type HeartNote } from '../host';
 import {
-  ATTITUDES, HOTLINES, MOODS, cleanNote, clearSkyAt, detectCrisis, displayName, easeWeather, extractFollowup, isLateNight, moodLabel,
-  noFollowupLine, openingLine, tidyText, votesLine, weatherFor, NOTE_MAX, SAMPLE_TAG,
+  ATTITUDES, HOTLINES, ISLAND_GREETING, MOODS, canGreet, cleanNote, clearSkyAt, detectCrisis, displayName, easeWeather, isLateNight, laterText, moodLabel,
+  nextTarget, noFollowupLine, openingLine, storyText, tidyText, votesLine, weatherFor, withIslandGreeting, NOTE_MAX, SAMPLE_TAG,
   type HeartStoriesResult, type HeartStory, type MoodId, type WeatherAttitude,
 } from '../heart/logic';
 import { sampleStories } from '../heart/samples';
@@ -327,8 +327,8 @@ export class HeartTheatre {
 
   private card(s: HeartStory, focus = false): string {
     const votes = votesLine(s.voteUpCount);
-    const { story } = extractFollowup(s.excerpt);
-    const text = s.followup ? s.excerpt : story;
+    // 只放当时的经历；写过的后续留给第 3 幕「后来呢」，不提前剧透
+    const text = storyText(s);
     const src = s.sample
       ? `<span class="heart-card__src">示意剧本 · 没有原文链接</span>`
       : `<button type="button" class="btn-link" data-open="${esc(s.url)}">去知乎看原回答</button>`;
@@ -336,6 +336,7 @@ export class HeartTheatre {
       <article class="heart-card${focus ? ' heart-card--focus' : ''}" data-story="${esc(s.id)}">
         <header>
           <b class="heart-card__who">${esc(displayName(s))}</b>
+          ${s.authorBadgeText ? `<span class="heart-card__badge" title="知乎认证">${esc(s.authorBadgeText)}</span>` : ''}
           ${s.authorHeadline ? `<span class="heart-card__hl">${esc(s.authorHeadline)}</span>` : ''}
           ${s.sample ? `<span class="heart-card__tag">${SAMPLE_TAG}</span>` : ''}
         </header>
@@ -376,8 +377,7 @@ export class HeartTheatre {
     this.act = 'later';
     this.chosen = s;
     this.stage.setWeather(easeWeather(this.stage.weather()));
-    const { followup: inText } = extractFollowup(s.excerpt);
-    const followup = s.followup ?? inText;
+    const followup = laterText(s);
     this.paint(`
       <section class="heart__act heart__act--later" data-act="later">
         ${this.card(s, true)}
@@ -401,6 +401,11 @@ export class HeartTheatre {
   private renderReply() {
     this.act = 'reply';
     const late = isLateNight(this.stage.now());
+    const target = nextTarget(this.chosen ?? this.stories[0] ?? null);
+    // 轻松局才有这句开场白，默认不勾；难过局整行都不出现
+    const greet = canGreet(this.mood)
+      ? `<label class="exit__opt heart__greet"><input type="checkbox" class="heart__greet-on" /> 开头加上「${esc(ISLAND_GREETING.replace(/。$/, ''))}」</label>`
+      : '';
     this.paint(`
       <section class="heart__act heart__act--reply" data-act="reply">
         <p class="ks-say"><b>看山说</b>${late ? '夜深了，早点休息。' : ''}换你来答，今晚想留一句话吗？</p>
@@ -419,7 +424,9 @@ export class HeartTheatre {
           </div>
           <div class="exit">
             <button type="button" class="btn-ink btn-ink--soft" data-go="next">写给下一个同路人</button>
-            <small>明天也会有人在这个问题下难过。你留下的这句话，也许正好接住下一个同路人。（复制你的原话，打开知乎问题页，发不发由你）</small>
+            ${greet}
+            <small>明天也会有人在这个问题下难过。你留下的这句话，也许正好接住下一个同路人。</small>
+            <small class="heart__target" data-target="${target.url ? 'yes' : 'none'}">${esc(target.line)}</small>
           </div>
           <div class="exit">
             <button type="button" class="btn-link" data-go="night">不写了，晚安</button>
@@ -483,8 +490,9 @@ export class HeartTheatre {
     const text = this.text();
     if (!text) { this.msg('写一句再带过去吧。'); return; }
     const s = this.chosen ?? this.stories[0] ?? null;
-    const copied = (await this.h.copy?.(text)) ?? false;
-    const url = s ? s.questionUrl || s.url : '';
+    const greetOn = this.body.querySelector<HTMLInputElement>('.heart__greet-on')?.checked ?? false;
+    const copied = (await this.h.copy?.(withIslandGreeting(text, this.mood, greetOn))) ?? false;
+    const { url } = nextTarget(s);
     const opened = url ? (await this.h.openExternal?.(url)) ?? false : false;
     if (!this.alive) return;
     this.exit = 'next';

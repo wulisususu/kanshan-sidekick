@@ -290,3 +290,17 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 .deep-prog__steps li[data-state='active'] .deep-prog__dot { background: var(--accent); border-color: var(--accent); }
 .deep-prog__time { margin-left: auto; }
 .rep__main > .segmented { align-self: flex-start; }
+
+/* ======== 知乎生态贴合（2026-11-29 第二轮） ======== */
+/* 报告页：副信息行 + 「去知乎看原问题 ↗」轻按钮（看山报 / 高赞带入且是知乎链接时才有） */
+.rep__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 12px; }
+.rep__zhihu { display: inline-flex; align-items: center; gap: 3px; height: 24px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 12px; background: transparent; font: inherit; font-size: 12px; color: var(--accent); cursor: pointer; }
+.rep__zhihu:hover { background: var(--accent-soft); border-color: var(--accent); }
+/* 随手问：「接续自 ·《…》」上下文小条 */
+.ask-ctx { display: flex; align-items: center; gap: 4px; align-self: flex-start; max-width: 100%; height: 26px; padding: 0 4px 0 10px; border-radius: 13px; background: var(--accent-soft); color: var(--accent-pressed); font-size: 12px; }
+.ask-ctx__text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ask-ctx__x { width: 20px; height: 20px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 10px; background: transparent; color: inherit; cursor: pointer; }
+.ask-ctx__x:hover { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+/* 高赞猜猜猜：揭晓后的答主身份对照（作答前不渲染） */
+.hv-card__who { margin: -2px 0 0; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
+.hv-card__hl { color: var(--ink-2); font-weight: 500; }

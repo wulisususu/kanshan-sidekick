@@ -34,6 +34,14 @@ export const INVITE_DECLINED_TEXT = '好，岛一直在。';
 export const HEART_TOPIC_PREFIX = '心事剧场';
 export const isHeartMemory = (m: Pick<KanshanMemory, 'topic'>): boolean => m.topic.startsWith(HEART_TOPIC_PREFIX);
 
+/** 一条记忆从哪里来：帮我拿主意（有 sourceTaskId）、同路人小屋（心事剧场写给自己）、或者自己记的。看山记得的列表和详情据此标来源、给回访入口。 */
+export type MemoryOrigin = 'decision' | 'heart' | 'manual';
+export function memoryOrigin(m: Pick<KanshanMemory, 'topic' | 'sourceTaskId'>): MemoryOrigin {
+  if (m.sourceTaskId) return 'decision';
+  return isHeartMemory(m) ? 'heart' : 'manual';
+}
+export const MEMORY_ORIGIN_LABEL: Record<MemoryOrigin, string | null> = { decision: '来自帮我拿主意', heart: '来自同路人小屋', manual: null };
+
 /** 写给自己 → 看山记得：原话原样放进「当时的想法」，不改一个字；过几天问问我写进 revisitAt */
 export function heartMemoryDraft(note: HeartNote, today: string): MemoryDraft {
   return {

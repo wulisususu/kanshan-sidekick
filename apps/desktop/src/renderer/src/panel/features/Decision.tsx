@@ -10,6 +10,7 @@ import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
 import { COMPACT_EVIDENCE, deltaText, FULL_EVIDENCE, riskTotal } from '../../../../shared/decision/delta';
+import { decisionTitle, isBrowseContext, zhihuBackLink } from '../../../../shared/decision/source';
 import { evidencePeople, reportMetaLine } from '../../../../shared/people';
 import { bridge } from '../../lib/bridge';
 import { clearDraft, loadDraft, saveDraft, saveDraftNow } from '../../lib/drafts';
@@ -28,7 +29,7 @@ import {
   StateView,
   type TimelineStep,
 } from '../../design-system';
-import { IconCheck, IconChevron, IconClose } from '../../design-system/icons';
+import { IconCheck, IconChevron, IconClose, IconExternal } from '../../design-system/icons';
 import { latestTask, openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
@@ -428,10 +429,6 @@ type SectionId = 'core' | 'views' | 'risks' | 'quotes';
 
 const KICKER: Record<DecisionSourceContext, string> = { 'hot-topic': '今日看山报', 'high-vote': '高赞猜猜猜', panel: '你的纠结', pet: '你的纠结' };
 
-/** 从看山报进来叫「看懂大家在聊什么」（只是想了解讨论全貌），其他入口仍是「帮我拿主意」。 */
-export function decisionTitle(ctx: DecisionSourceContext | null | undefined): string {
-  return ctx === 'hot-topic' ? '看懂大家在聊什么' : '帮我拿主意';
-}
 
 function steps(t: TaskView, now: number): TimelineStep[] {
   const searching = t.searchProgress;
@@ -645,6 +642,15 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   const showDeep = deepReady && (version ?? 'deep') === 'deep';
   const shown = showDeep && deep ? deep : t;
 
+  // 深入分析做完自动换成深入版时，进度卡消失、内容整块替换：平滑回到报告顶部，标题不会被滚到顶栏下面。
+  const autoSwitched = useRef<string | null>(null);
+  useEffect(() => {
+    if (!deepReady || !deep || version !== null || autoSwitched.current === deep.taskId) return;
+    autoSwitched.current = deep.taskId;
+    const el = scrollRef.current;
+    if (el && el.scrollTop > 0) el.scrollTo({ top: 0, behavior: motion === 'off' ? 'auto' : 'smooth' });
+  }, [deepReady, deep, version, motion]);
+
   // 进入页面若断线过，按 task_id 查快照（API-10）
   useEffect(() => {
     if (t && !isTerminal(t.status) && t.stream !== 'connected') void bridge.tasks.resync(t.taskId);
@@ -698,7 +704,9 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     );
   }
 
-  const hot = t.sourceContext === 'hot-topic';
+  const hot = isBrowseContext(t.sourceContext);
+  // 读完结论一键回知乎原问题（点赞 / 评论 / 作答）：只在看山报 / 高赞带进来、且确实是知乎链接时出现
+  const zhihuUrl = zhihuBackLink(t);
   const running = !isTerminal(t.status);
   const searchEmpty = t.status === 'succeeded' && t.evidence.length === 0 && !t.report;
   // 证据来自搜索缓存或父任务时显示“缓存”，不能因为任务是 live 就标成实时。
@@ -753,7 +761,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   } else if (t.status === 'succeeded' && t.report) {
     footer = (
       <>
-        <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { followUp: `关于“${t.question}”，`, qaIntent: 'new-topic' })}>继续追问</Button>
+        <Button size="sm" variant="text" onClick={() => navigate('quick-ask', { askContext: { title: t.question }, qaIntent: 'new-topic' })}>继续追问</Button>
         {canDeepen && t.evidenceComplete !== false && (
           <Button size="sm" disabled={deepening} title="复用已经找到的回答，读全部回答重新整理一遍" onClick={() => void deepen()}>
             深入分析
@@ -827,11 +835,21 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
           <div className="rep__head">
             <p className="kicker">{KICKER[t.sourceContext ?? 'panel']}</p>
             <h2 className="serif-title rep__title">{t.question}</h2>
-            {metaLine && (
-              <p className="t-meta">
-                {metaLine}
-                {dataTag?.at ? ` · ${hhmm(dataTag.at)}` : ''}
-              </p>
+            {(metaLine || zhihuUrl) && (
+              <div className="rep__meta">
+                {metaLine && (
+                  <p className="t-meta">
+                    {metaLine}
+                    {dataTag?.at ? ` · ${hhmm(dataTag.at)}` : ''}
+                  </p>
+                )}
+                {zhihuUrl && (
+                  <button type="button" className="rep__zhihu" onClick={() => openUrl(zhihuUrl)}>
+                    去知乎看原问题
+                    <IconExternal width={12} height={12} aria-hidden="true" />
+                  </button>
+                )}
+              </div>
             )}
           </div>
 
@@ -1030,7 +1048,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
             </div>
             <div className="drawer__body">
               {view.evidence.filter((e) => e.evidenceId === drawer).map((e) => (
-                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
+                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} comments={2} />
               ))}
             </div>
           </div>

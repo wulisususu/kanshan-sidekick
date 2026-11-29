@@ -120,6 +120,8 @@ export interface HeartStory {
   /** 知友昵称；匿名回答为 null（显示「匿名知友」） */
   authorName: string | null;
   authorHeadline: string | null;
+  /** 知乎官方认证头衔（「优秀答主」「机构认证」等，来自 ZhihuEvidence.authorBadgeText）；没有就不显示 */
+  authorBadgeText?: string | null;
   questionTitle: string;
   /** 回答原话摘录（经历部分） */
   excerpt: string;
@@ -162,6 +164,40 @@ export function extractFollowup(excerpt: string): { story: string; followup: str
   const followup = text.slice(at).trim();
   if (story.length < 12 || followup.replace(/[【】\[\]\s]/g, '').length < 8) return { story: text, followup: null };
   return { story, followup };
+}
+
+/**
+ * 第 2 幕卡片上的原话：只放「当时的经历」，回答里写过的后续留到第 3 幕「后来呢」再揭晓，不提前剧透。
+ * - 单独给了 followup（示意剧本、主进程拆好的真实回答）：excerpt 就是经历；万一 excerpt 里还连着这段后续，切掉它。
+ *   （不能见「后来」就切：示意剧本的经历里本身就有「后来我给自己定了个规矩」这种句子。）
+ * - 没给 followup：从摘录里找后续标记，只留前半段。
+ */
+export function storyText(s: Pick<HeartStory, 'excerpt' | 'followup'>): string {
+  if (!s.followup) return extractFollowup(s.excerpt).story;
+  const head = s.followup.replace(/…$/, '').slice(0, 12);
+  const at = head ? s.excerpt.indexOf(head) : -1;
+  return at > 0 ? s.excerpt.slice(0, at).trim() : s.excerpt;
+}
+
+/** 第 3 幕「后来呢」的原话：优先用数据里单独给的 followup，再从摘录里找；都没有就是 null（如实说，不编）。 */
+export const laterText = (s: Pick<HeartStory, 'excerpt' | 'followup'>): string | null => s.followup ?? extractFollowup(s.excerpt).followup;
+
+// ---------- 第 4 幕：写给下一个同路人 ----------
+
+/** 只有轻松局才给「谢邀，人在岛上」的开场白勾选；累 / 烦躁 / 失落 / 纠结绝不出现（V0.2 难过局不轻佻） */
+export const GREETING_MOODS: readonly MoodId[] = Object.freeze(['calm', 'breathe']);
+export const ISLAND_GREETING = '谢邀，人在岛上。';
+export const canGreet = (mood: MoodId | null | undefined): boolean => !!mood && GREETING_MOODS.includes(mood);
+/** 复制给下一个同路人的原话：勾了且是轻松局才在开头加一句，其余一字不改 */
+export function withIslandGreeting(text: string, mood: MoodId | null | undefined, on: boolean): string {
+  return on && canGreet(mood) && text.trim() ? `${ISLAND_GREETING}\n\n${text}` : text;
+}
+
+/** 「写给下一个同路人」会打开哪里：真实回答且有知乎问题页时，把问题标题如实告诉用户 */
+export function nextTarget(s: Pick<HeartStory, 'sample' | 'questionUrl' | 'url' | 'questionTitle'> | null): { url: string; line: string } {
+  if (!s) return { url: '', line: '复制你的原话，发不发由你。' };
+  if (!s.sample && s.questionUrl) return { url: s.questionUrl, line: `复制你的原话，将打开知乎原问题：《${s.questionTitle}》。发不发由你。` };
+  return { url: s.questionUrl || s.url, line: s.sample ? '复制你的原话，打开知乎站内搜索这个问题（示意剧本没有原问题）。发不发由你。' : '复制你的原话，打开 TA 的知乎回答。发不发由你。' };
 }
 
 /** 回答在发出很久以后（30 天以上）编辑过：可以如实说「TA 后来改过这条回答」，但不代表写了后续 */

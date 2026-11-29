@@ -34,11 +34,13 @@ describe('SessionStore（加密、原子、不可用不降级）', () => {
   it('决策任务的来源（看山报 / 高赞…）跨重启保留；不认识的来源丢掉', () => {
     const dir = mkdtempSync(join(tmpdir(), 'kanshan-sess-'));
     const s = new SessionStore(dir, fakeCipher());
-    const hot = task({ taskId: 'tsk_dec_1', kind: 'decision', conversationId: null, depth: 'compact', sourceContext: 'hot-topic' });
-    const odd = { ...task({ taskId: 'tsk_dec_2', kind: 'decision', conversationId: null, depth: 'full' }), sourceContext: 'somewhere' } as unknown as PersistedTask;
+    const hot = task({ taskId: 'tsk_dec_1', kind: 'decision', conversationId: null, depth: 'compact', sourceContext: 'hot-topic', sourceUrl: 'https://www.zhihu.com/question/123' });
+    const odd = { ...task({ taskId: 'tsk_dec_2', kind: 'decision', conversationId: null, depth: 'full' }), sourceContext: 'somewhere', sourceUrl: 'https://evil.example/q' } as unknown as PersistedTask;
     expect(s.save({ token: null, tasks: [hot, odd] })).toBe(true);
     const r = new SessionStore(dir, fakeCipher()).load();
     expect(r.ok && r.state.tasks.map((t) => t.sourceContext)).toEqual(['hot-topic', undefined]);
+    // 原问题链接也跟着保留；不是知乎链接的丢掉
+    expect(r.ok && r.state.tasks.map((t) => t.sourceUrl)).toEqual(['https://www.zhihu.com/question/123', undefined]);
   });
 
   it('系统安全存储不可用：不写任何文件，读取返回 unavailable（不降级明文）', () => {

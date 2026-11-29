@@ -84,6 +84,25 @@ describe('心事剧场数据', () => {
     ]);
     expect(list.map((s) => s.id)).toEqual(['e4']);
   });
+  it('带上知乎认证头衔；摘录和评论里的方括号表情码换成表情', () => {
+    const [s] = pickStories([
+      ev(1, {
+        authorBadgeText: ' 优秀答主 ',
+        excerpt: '那一年我每天加班到很晚[捂脸]，回家路上总是一个人走过那座桥，看着河水发呆，第二个冬天才慢慢缓过来[红心]。',
+        featuredComments: [{ authorName: '路人', content: '抱抱你[抱抱][抱抱][抱抱]', likeCount: 9 }],
+      }),
+    ]);
+    expect(s?.authorBadgeText).toBe('优秀答主');
+    expect(s?.excerpt).toContain('加班到很晚🤦');
+    expect(s?.excerpt).not.toMatch(/\[(捂脸|红心)\]/);
+    expect(s?.comment?.content).toBe('抱抱你🤗🤗');
+    expect(pickStories([ev(2)])[0]?.authorBadgeText).toBeNull();
+  });
+  it('回答里写过后续：excerpt 只放经历，后续单独放在 followup（第 2 幕不剧透）', () => {
+    const [s] = pickStories([ev(1, { excerpt: '那一年我每天加班到很晚，回家路上总是一个人走过那座桥，看着河水发呆。更新：现在换了工作，每天能看到晚霞了。' })]);
+    expect(s?.excerpt).toBe('那一年我每天加班到很晚，回家路上总是一个人走过那座桥，看着河水发呆。');
+    expect(s?.followup).toBe('更新：现在换了工作，每天能看到晚霞了。');
+  });
   it('超时：降级到示意剧本并说明；分析还在跑就取消', async () => {
     const c = fakeClient('http', [{ evidence: [] }]);
     const r = await heartStories('torn', '', deps(c));

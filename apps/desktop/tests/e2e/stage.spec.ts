@@ -149,6 +149,7 @@ test('小岛是独立的不透明无边框窗口：安全边界、默认与最�
 });
 
 test('第一档：广场看山 / 热榜码头 / 旧书店 → 宣纸浮层里是真实的随手问 / 看山报 / 高赞猜猜猜', async () => {
+  test.setTimeout(240_000); // 软件渲染下每次开合宣纸都要十几秒，这里连开四次
   const stage = await readyStage();
   const cases: [string, string, string][] = [
     ['kanshan', '随手问', 'paper-ask'],
@@ -167,6 +168,26 @@ test('第一档：广场看山 / 热榜码头 / 旧书店 → 宣纸浮层里是
     await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 20_000 });
     await expect(stage.locator('.paper--open')).toHaveCount(0);
   }
+  // 旧书店宣纸态的高赞猜猜猜：作答前不亮答主身份，揭晓后才有；宣纸里没有横向滚动条（截图留验）
+  await stage.evaluate(() => window.__stage.open('book'));
+  const vote = stage.locator('.paper--open .xy-live .page');
+  await expect(vote.getByRole('button', { name: '选 A' })).toBeVisible({ timeout: 20_000 });
+  await expect(vote.locator('.hv-card__who')).toHaveCount(0);
+  await vote.getByRole('button', { name: '选 A' }).click();
+  await expect(vote.locator('.hv-card__who').first()).toBeVisible({ timeout: 10_000 });
+  await expect(vote.getByRole('button', { name: /看看大家在聊什么/ })).toBeVisible();
+  await stage.waitForTimeout(1200);
+  const overflow = await vote.locator('.page__body').evaluate((el) => el.scrollWidth - el.clientWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+  await vote.locator('.page__body').evaluate((el) => (el.scrollTop = 0));
+  await stage.waitForTimeout(400);
+  await stage.screenshot({ path: join(SHOTS, 'stage-paper-vote-reveal.png') });
+  await vote.locator('.page__body').evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await stage.waitForTimeout(400);
+  await stage.screenshot({ path: join(SHOTS, 'stage-paper-vote-sheet.png') });
+  await stage.keyboard.press('Escape');
+  await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 20_000 });
+
   // 看山报里的真实数据（Mock 后端）已经渲染出条目
   await stage.evaluate(() => window.__stage.open('matou'));
   await expect(stage.locator('.paper--open .xy-live .list-item').first()).toBeVisible({ timeout: 20_000 });
@@ -346,6 +367,8 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await room.getByRole('radio', { name: '纠结' }).click();
   await room.getByRole('button', { name: '推开窗看看' }).click();
   await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
+  // 第 2 幕不剧透：写过后续的那位，卡片上只有当时的经历，「更新：……」留到第 3 幕
+  await expect(room.locator('.heart-card').first().locator('.heart-card__quote')).not.toContainText('更新：回来三年了');
   // 选一位写过后续的：后续原话原样给出；暴雨缓成细雨（不强行放晴）
   await stage.evaluate(() => window.__stage.setWeather('storm'));
   await room.locator('.heart-card').first().getByRole('button', { name: '我更像 TA' }).click();
@@ -355,6 +378,9 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-later.png') });
   await room.getByRole('button', { name: '换我说说' }).click();
   const TEXT = '我也纠结过一整年，后来选了，也还行。';
+  // 纠结局：没有「谢邀，人在岛上」的勾选；示意剧本如实说打开的是站内搜索，不假装是原问题
+  await expect(room.locator('.heart__greet')).toHaveCount(0);
+  await expect(room.locator('.heart__target')).toContainText('站内搜索');
   await room.locator('.heart__text').fill(TEXT);
   await room.getByRole('button', { name: '写给下一个同路人' }).click();
   await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
@@ -377,6 +403,9 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await room.getByRole('button', { name: '跳过，随便看看' }).click();
   await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
   await room.getByRole('button', { name: '都不太像，只是看看' }).click();
+  // 「跳过」= 想透口气（轻松局）：开场白勾选出现，但默认不勾
+  await expect(room.locator('.heart__greet-on')).toBeVisible();
+  await expect(room.locator('.heart__greet-on')).not.toBeChecked();
   await room.getByRole('button', { name: '不写了，晚安' }).click();
   await expect(room.locator('[data-act="done"] .ks-say')).toContainText('晚安');
   await room.getByRole('button', { name: '还是有点闷？去听雨亭再坐会儿' }).click();

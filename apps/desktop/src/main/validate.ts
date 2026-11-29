@@ -5,6 +5,7 @@ import type { PanelOpenRequest, PrefsPatch } from '../shared/ipc';
 import type { MemoryDraft } from '../shared/memory';
 import type { PanelRoute } from '../shared/pet/animation';
 import { TEXT_LIMIT } from '../shared/text/limit';
+import { isZhihuUrl } from '../shared/zhihu/url';
 
 const isStr = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length <= max;
 const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings', 'favorites'];
@@ -82,16 +83,8 @@ export function panelOpen(v: unknown): PanelOpenRequest | null {
   return out;
 }
 
-/** 只允许打开知乎官方 https 链接（接口规范 2.3）。 */
-export function isZhihuUrl(v: unknown): boolean {
-  if (!isStr(v, 2000)) return false;
-  try {
-    const u = new URL(v);
-    return u.protocol === 'https:' && (u.hostname === 'zhihu.com' || u.hostname.endsWith('.zhihu.com'));
-  } catch {
-    return false;
-  }
-}
+/** 只允许打开知乎官方 https 链接（接口规范 2.3）；实现在 shared，渲染进程也用同一份。 */
+export { isZhihuUrl };
 
 export function memoryDraft(v: unknown): MemoryDraft | null {
   const d = v as MemoryDraft;

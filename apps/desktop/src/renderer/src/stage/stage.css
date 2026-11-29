@@ -90,6 +90,15 @@ body.desk.tiny .win-btn[data-act='size'] { font-size: 11px; padding: 5px 7px; }
 .xy-live .page__title { font-family: var(--serif); font-size: 18px; letter-spacing: 0.05em; }
 .xy-live .page__body { padding: 10px 10px; }
 .xy-live .page__footer { padding: 10px; border-top-color: rgba(43, 34, 51, 0.14); }
+/* 高赞结果区在面板里靠 -16px 外边距贴边；宣纸里正文内边距只有 10px，跟着收，不撑出横向滚动 */
+.xy-live .hv-sheet { margin-left: -10px; margin-right: -10px; margin-bottom: -10px; }
+/* 高赞猜猜猜在宣纸里换暖色：结果托盘用墨紫（不是冷灰蓝），猜对的卡片用宣纸白 + 松绿边（不是薄荷绿），对比条也降一点饱和 */
+.xy-live { --sheet-bg: #30283a; --sheet-ink-2: #d9cdbf; }
+.xy-live .hv-card--right { background: rgba(255, 251, 240, 0.96); border-color: #4f7d5c; box-shadow: 3px 4px 0 rgba(79, 125, 92, 0.16); }
+.xy-live .hv-votes--right { background: #4f7d5c; }
+.xy-live .hv-cmp__fill--right { background: #8cbf96; }
+.xy-live .hv-sheet__cta { background: #fff5e2; color: #30283a; border-radius: 13px 10px 14px 9px / 9px 14px 10px 13px; }
+.xy-live .hv-verdict__icon--right { background: #4f7d5c; }
 .xy-live .flake, .xy-live .page__drift, .xy-live .winter-only { display: none !important; }
 .xy-live textarea, .xy-live input[type='text'], .xy-live input:not([type]) {
   background: rgba(255, 252, 244, 0.85); border-radius: 12px 9px 13px 8px / 8px 13px 9px 12px;

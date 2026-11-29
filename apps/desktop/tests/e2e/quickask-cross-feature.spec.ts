@@ -60,8 +60,11 @@ test('从帮我拿主意「继续追问」进入随手问的问题使用独立�
 
     const input = panel.getByLabel('输入问题');
     await expect(input).toBeVisible({ timeout: 10_000 });
-    const qb = (await input.inputValue()).trim();
-    expect(qb.length).toBeGreaterThan(3);
+    // 话题不再硬塞进输入框：输入区上方是「接续自 ·《…》」小条，可点 × 清除；发送时才接到问题前面
+    await expect(input).toHaveValue('');
+    await expect(panel.locator('.ask-ctx')).toContainText('接续自 ·《毕业后第一份工作');
+    await input.fill('那如果先去创业公司呢？');
+    const qb = '关于“毕业后第一份工作，去大厂还是去创业公司？”：那如果先去创业公司呢？';
     // 新话题页面不应显示旧会话 A 的问答
     await expect(panel.getByText(qa, { exact: true })).toHaveCount(0);
 
@@ -71,6 +74,8 @@ test('从帮我拿主意「继续追问」进入随手问的问题使用独立�
     const convB = await marker(panel);
     expect(convB).toBeTruthy();
     expect(convB).not.toBe(convA);
+    // 话题已经接进这段对话，小条随之消失
+    await expect(panel.locator('.ask-ctx')).toHaveCount(0);
 
     const tasks = await panel.evaluate(() => window.kanshan.tasks.list());
     expect(tasks.find((t) => t.question === qa)?.conversationId).toBe(convA);

@@ -3,7 +3,7 @@ import { placePanel, clampIntoWorkArea } from '../geometry/panel';
 import { prepareText, checkQuestion } from '../text/limit';
 import { applyTopicFilter } from '../brief/keywords';
 import { MOCK_PACK, MOCK_TOPICS } from '../mock/fixtures';
-import { answer, isPlayable, isResumable, startGame, toPrompt, currentQuestion } from '../game/highVote';
+import { answer, isPlayable, isResumable, revealedAuthor, startGame, toPrompt, currentQuestion } from '../game/highVote';
 import { kick, serve, step } from '../game/juggle';
 import { dilate, hit, maskFromAlpha } from '../pet/hitmap';
 import { addDays, dueMemories, dueReminders, groupOf, type KanshanMemory } from '../memory';
@@ -77,10 +77,26 @@ describe('高赞猜猜猜（API-05）', () => {
   it('Mock 题包全部满足同题、3 倍、≥20 规则', () => {
     expect(MOCK_PACK.questions.every(isPlayable)).toBe(true);
   });
-  it('作答前的视图对象不含赞同数和正确答案', () => {
+  it('作答前的视图对象不含赞同数、正确答案、答主身份简介和回答日期', () => {
     const s = startGame(MOCK_PACK, new Set());
-    const json = JSON.stringify(toPrompt(currentQuestion(s)!));
-    expect(json).not.toMatch(/voteUpCount|correctOptionId|sourceUrl/);
+    const q = currentQuestion(s)!;
+    const json = JSON.stringify(toPrompt(q));
+    expect(json).not.toMatch(/voteUpCount|correctOptionId|sourceUrl|authorHeadline|createTime/);
+    for (const o of q.options) if (o.authorHeadline) expect(json).not.toContain(o.authorHeadline);
+  });
+  it('揭晓后才能拿到两位答主的身份简介和回答日期', () => {
+    const s0 = startGame(MOCK_PACK, new Set());
+    const q = currentQuestion(s0)!;
+    const s1 = answer(s0, 'A');
+    for (const id of ['A', 'B'] as const) {
+      const o = q.options.find((x) => x.optionId === id)!;
+      expect(revealedAuthor(s1.reveal!, id)).toEqual({ headline: o.authorHeadline?.trim() || null, createTime: o.createTime });
+    }
+  });
+  it('作答前的摘录里知乎表情码换成表情', () => {
+    const q0 = MOCK_PACK.questions[0]!;
+    const q = { ...q0, options: [{ ...q0.options[0], excerpt: '我也是这么过来的[抱抱][赞]' }, q0.options[1]] } as typeof q0;
+    expect(toPrompt(q).options[0].excerpt).toBe('我也是这么过来的🤗👍');
   });
   it('不合格的题被跳过并计数', () => {
     const bad = { ...MOCK_PACK.questions[0], id: 'bad', options: [MOCK_PACK.questions[0].options[0], { ...MOCK_PACK.questions[0].options[1], sourceUrl: 'https://www.zhihu.com/question/1/answer/2' }] } as typeof MOCK_PACK.questions[0];

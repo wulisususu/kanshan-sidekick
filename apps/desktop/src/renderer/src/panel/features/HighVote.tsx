@@ -5,7 +5,7 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { GamePack, OptionId } from '../../../../shared/api/types';
-import { answer, currentQuestion, isFinished, isResumable, keyAction, next, recordLean, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
+import { answer, currentQuestion, isFinished, isResumable, keyAction, next, recordLean, revealedAuthor, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
 import { bridge } from '../../lib/bridge';
 import { clearHighVoteProgress, readHighVoteProgress, saveHighVoteProgress, type HighVoteProgress } from '../../lib/highvote-progress';
 import { decorativeMotion } from '../../lib/appearance';
@@ -276,6 +276,13 @@ export function HighVote({ navigate, close, toast }: PageProps) {
     choose(opt);
   };
 
+  // 雪花绽放播完就卸掉：飞出卡片的雪花（opacity 停在 0）留在页面里会把内容撑宽，宣纸浮层里会出现横向滚动
+  useEffect(() => {
+    if (!burst) return;
+    const t = window.setTimeout(() => setBurst((b) => (b?.key === burst.key ? null : b)), 1100);
+    return () => window.clearTimeout(t);
+  }, [burst]);
+
   // 揭晓后把结果区滚进视野（雪花先在按钮处绽放，约 250ms 后再滚）；卡片仍留在上方可以回看。
   useEffect(() => {
     if (!state?.reveal) return;
@@ -438,6 +445,8 @@ export function HighVote({ navigate, close, toast }: PageProps) {
         const right = !!r && o.optionId === r.correct;
         const mine = !!r && o.optionId === r.chosen;
         const cls = ['hv-card', right && 'hv-card--right', mine && !right && 'hv-card--wrong', mine && !right && decor && 'option-card--shake', isOpen && !r && 'hv-card--open'].filter(Boolean).join(' ');
+        // 揭晓后才亮出答主身份对照（作答前 prompt 里根本没有这两个字段，DOM 里也就不会有）
+        const who = r ? revealedAuthor(r, o.optionId) : null;
         return (
           <div key={o.optionId} className="hv-card-wrap" data-card={o.optionId} style={{ zIndex: mine ? 2 : 1 }}>
             <article className={cls} aria-label={`回答 ${o.optionId}`}>
@@ -448,6 +457,12 @@ export function HighVote({ navigate, close, toast }: PageProps) {
                 {mine && <span className="t-meta">你选的</span>}
                 {full && <span className={right ? 'hv-votes hv-votes--right num' : 'hv-votes num'}>{right ? `高赞 · ${count(full.voteUpCount)}` : count(full.voteUpCount)}</span>}
               </div>
+              {who && (who.headline || who.createTime) && (
+                <p className="hv-card__who">
+                  {who.headline && <span className="hv-card__hl">{who.headline}</span>}
+                  {who.createTime && <span className="num">回答于 {dateLabel(who.createTime)}</span>}
+                </p>
+              )}
               <p className={isOpen ? 'hv-card__text' : `hv-card__text ${r ? 'clamp-2' : 'clamp-3'}`} style={r && !right ? { color: 'var(--ink-2)' } : undefined}>{o.excerpt}</p>
               {!r && (
                 <p className="hv-card__note">
@@ -468,7 +483,6 @@ export function HighVote({ navigate, close, toast }: PageProps) {
                   </button>
                 ) : (
                   <>
-                    {full && <span className="t-meta">回答于 {dateLabel(full.createTime)}</span>}
                     <Button size="sm" variant="link" disabled={mode?.offline} onClick={() => full && openUrl(full.sourceUrl)}>
                       看完整回答 ↗
                     </Button>
@@ -531,13 +545,13 @@ export function HighVote({ navigate, close, toast }: PageProps) {
             </div>
 
             <div className="row">
-              <p className="hv-sheet__hint grow">两条回答的完整内容在上面卡片里看（“看完整回答”）</p>
+              <p className="hv-sheet__hint grow">两条回答的完整内容在上面卡片里看（“看完整回答”）；想知道这个问题下大家都怎么说：</p>
               <button
                 type="button"
                 className="hv-sheet__cta"
                 onClick={() => navigate('decision', { handoff: { question: q.stem.replace(/^［示意］/, ''), sourceContext: 'high-vote', questionId: q.questionId, url: `https://www.zhihu.com/question/${q.questionId}` } })}
               >
-                带入帮我拿主意 →
+                看看大家在聊什么 →
               </button>
             </div>
 

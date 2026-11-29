@@ -3,11 +3,15 @@
  * 作答前的视图对象不含 voteUpCount / correctOptionId，组件拿不到也就渲染不进 DOM。
  */
 import type { GamePack, GameQuestion, OptionId } from '../api/types';
+import { cleanZhihuEmoji } from '../zhihu/emoji';
 
+/**
+ * 作答前能给界面的选项：只有昵称和摘录。答主身份简介（authorHeadline）、赞同数、回答日期、原文链接都不在这里——
+ * 身份一亮出来（「XX 公司 CEO」「千万粉丝答主」）就等于提示了答案，揭晓后才通过 revealedAuthor() 拿。
+ */
 export interface HiddenOption {
   optionId: OptionId;
   authorName: string | null;
-  authorHeadline: string | null;
   excerpt: string;
 }
 
@@ -29,10 +33,16 @@ export function toPrompt(q: GameQuestion): QuestionPrompt {
   const hide = (o: GameQuestion['options'][number]): HiddenOption => ({
     optionId: o.optionId,
     authorName: o.authorName,
-    authorHeadline: o.authorHeadline,
-    excerpt: o.excerpt,
+    // 知乎方括号表情码换成 Unicode 表情（摘录原样，只换表情）
+    excerpt: cleanZhihuEmoji(o.excerpt),
   });
   return { id: q.id, stem: q.stem, options: [hide(q.options[0]), hide(q.options[1])] };
+}
+
+/** 揭晓后的「答主身份对照」：只接受 Reveal（作答后才有），作答前拿不到。没有简介 / 日期时对应字段为 null。 */
+export function revealedAuthor(r: Reveal, id: OptionId): { headline: string | null; createTime: string | null } {
+  const o = r.options.find((x) => x.optionId === id);
+  return { headline: o?.authorHeadline?.trim() || null, createTime: o?.createTime ?? null };
 }
 
 const SAME_QUESTION = /\/question\/(\d+)\/answer\/(\d+)/;
