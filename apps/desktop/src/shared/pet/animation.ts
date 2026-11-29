@@ -88,10 +88,20 @@ export function computeAnimation(input: AnimationInput): AnimationOutput {
 
 export type BubbleKind = 'warn' | 'progress' | 'info';
 
+/** 气泡里的小按钮（请帖「赴约 / 今晚不了」、回访「好多了 / 还那样 / 别提了」） */
+export interface BubbleAction {
+  id: string;
+  label: string;
+}
+
 export interface Bubble {
   id: string;
   kind: BubbleKind;
   text: string;
+  /** 有按钮的气泡：点气泡本身不跳转，只响应按钮 */
+  actions?: BubbleAction[];
+  /** 回访气泡对应的记忆 */
+  memoryId?: string;
   /** 点击后打开的面板页面；警告气泡点击关闭。 */
   target?: PanelRoute;
   createdAt: number;

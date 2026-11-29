@@ -5,6 +5,8 @@
  *
  * 这里只放"挂载点"约定，不引用任何桌面端代码：xieyao-stage 自己不依赖 React / Electron。
  */
+import type { HeartStoriesResult, IslandLamp, MoodId } from './heart/logic';
+
 export type PaperKind = 'ask' | 'brief' | 'vote';
 export type RoomId = 'fencha' | 'tonglu';
 export type BestGame = 'penalty' | 'hoop' | 'hoopOne';
@@ -20,6 +22,38 @@ export interface StageHost {
   bests?: { load(game: BestGame): Promise<number>; save(game: BestGame, best: number): void };
   /** 看山序列帧的地址前缀（默认 'kanshan/'；桌面端走 kanshan://stage/ 协议）。 */
   assetBase?: string;
+  /** M7 同路人小屋 · 心事剧场的数据与出口。不给就用内置示意剧本（网页原型）。 */
+  heart?: HeartHost;
+  /** M7 岛的记忆灯：桌面端存 prefs.islandLamps（最多 7 条 { day, weather }）；不给就存本机 localStorage。 */
+  lamps?: { load(): Promise<IslandLamp[]>; save(list: IslandLamp[]): void };
+  /** 开场直达某个地标（桌宠请帖「赴约」、调试）：'tonglu' 推门进心事剧场，'rain' 去听雨亭陪坐。 */
+  startAt?: 'tonglu' | 'rain' | null;
+}
+
+/** 写给自己时存下的内容（桌面端存进加密的「看山记得」；网页原型只留在当前页面里） */
+export interface HeartNote {
+  mood: MoodId;
+  /** 用户的话（默认原话；用户自己点了「用整理后的」才是整理稿） */
+  text: string;
+  /** 过几天问问我：0 = 不问，3 / 7 天后 */
+  revisitDays: 0 | 3 | 7;
+  /** 那晚更像哪一位（可能没选） */
+  like: { name: string; question: string } | null;
+}
+
+export interface HeartHost {
+  /** 找同路人：Mock 返回示意剧本，Live 走后端检索真实回答（失败降级要说明）。note 只用于这一次检索，不保存。 */
+  stories(mood: MoodId, note: string): Promise<HeartStoriesResult>;
+  /** 写给自己：存进「看山记得」。 */
+  saveSelf(note: HeartNote): Promise<{ ok: boolean; message?: string }>;
+  /** 打开知乎原回答 / 问题页（只允许知乎域名）。 */
+  openExternal?(url: string): Promise<boolean>;
+  /** 把原话复制到剪贴板。 */
+  copy?(text: string): Promise<boolean>;
+  /** 「看山记得」页签：挂真实页面；不给就显示本页存下的几句。返回卸载函数。 */
+  mountMemory?(el: HTMLElement, back: () => void): () => void;
+  /** 数据模式：mock 时卡片上标「示意剧本 · 演示数据」 */
+  mode?(): 'mock' | 'live';
 }
 
 export const host: StageHost = {};

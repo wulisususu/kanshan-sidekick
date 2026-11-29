@@ -1,4 +1,5 @@
 /** IPC 入参校验：渲染进程的数据一律视为不可信。 */
+import { isLampList } from '../../../xieyao-stage/src/heart/logic';
 import type { AskRequest, DecisionRequest, PlanRequest, SearchAngle } from '../shared/api/types';
 import type { PanelOpenRequest, PrefsPatch } from '../shared/ipc';
 import type { MemoryDraft } from '../shared/memory';
@@ -107,7 +108,7 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 
 const PREF_KEYS = new Set([
   'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'outfit', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
-  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'penaltyBest', 'hoopBest', 'hoopOneBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder',
+  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'penaltyBest', 'hoopBest', 'hoopOneBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder', 'islandLamps',
 ]);
 
 export function prefsPatch(v: unknown): PrefsPatch | null {
@@ -128,6 +129,7 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   if (p.hoopBest !== undefined && (!Number.isInteger(p.hoopBest) || p.hoopBest < 0 || p.hoopBest > 1_000_000)) return null;
   if (p.hoopOneBest !== undefined && (!Number.isInteger(p.hoopOneBest) || p.hoopOneBest < 0 || p.hoopOneBest > 1_000_000)) return null;
   if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
+  if (p.islandLamps !== undefined && !isLampList(p.islandLamps)) return null;
   if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
   if (p.highVoteLeans !== undefined) {
     const m = p.highVoteLeans as unknown;

@@ -72,6 +72,8 @@ export interface Island {
   sports: SportsIslet;
   /** 听雨亭座位 */
   rainSeat: THREE.Vector3;
+  /** M7 岛的记忆灯：广场南沿 7 个纸灯笼的灯心（岛坐标）。灯笼本体进了 env 合批，亮不亮只靠辉光层 */
+  lampSpots: THREE.Vector3[];
   /** 屋檐避雨区（xyz 檐口中心，w 半径）：雨系统据此在檐下不下雨 */
   shelters: THREE.Vector4[];
   update(t: number): void;
@@ -194,8 +196,8 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     return { front: new THREE.Vector3(Math.sin(g.rotation.y), 0, Math.cos(g.rotation.y)), box };
   };
   const rooms: Landmark[] = [
-    { id: 'tonglu', tier: 'room', name: '同路人小屋', tagline: '谢邀·入戏：说说心事，看山记得', group: r1.group, pick: [r1.group], glows: r1.glows, ...meta(r1.group) },
-    { id: 'fencha', tier: 'room', name: '分岔剧场', tagline: '帮我拿主意：每条路背后是一派真实回答', group: r2.group, pick: [r2.group], glows: r2.glows, ...meta(r2.group) },
+    { id: 'tonglu', tier: 'room', name: '同路人小屋', tagline: '心事剧场：今晚哪扇窗还亮着，看山记得', group: r1.group, pick: [r1.group], glows: r1.glows, ...meta(r1.group) },
+    { id: 'fencha', tier: 'room', name: '分岔剧场', tagline: '这里不判对错，只看看走过每条路的人提醒你什么', group: r2.group, pick: [r2.group], glows: r2.glows, ...meta(r2.group) },
     { id: 'matou', tier: 'overlay', name: '热榜码头', tagline: '今日看山报：不离岛，摊开一张纸看看岛外', group: r3.group, pick: [r3.group], glows: r3.glows, ...meta(r3.group) },
   ];
   for (const r of rooms) root.add(r.group!);
@@ -270,6 +272,17 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     const a = (i / 7) * Math.PI * 2 + 0.3, rr = 0.7 + (i % 2) * 0.35;
     const sx = PLAZA.x + Math.cos(a) * rr, sz = PLAZA.y + Math.sin(a) * rr;
     env.cyl(0.36, 0.4, 0.08, 8, '#E7DAC0', [sx, topY(sx, sz) + 0.02, sz], { cls: CLS.detail, scale: [1.15, 1, 0.85], rot: [0, a, 0], vary: 0.08 });
+  }
+
+  // ---- M7 岛的记忆灯：广场南沿一排 7 盏小纸灯笼（不亮时就是安静的木桩 + 纸罩；亮灯只走辉光层，不占墙面回弹名额） ----
+  const lampSpots: THREE.Vector3[] = [];
+  for (let i = 0; i < 7; i++) {
+    const a = Math.PI * (0.22 + (i / 6) * 0.56), rr = 2.2 + (i % 2) * 0.12;
+    const x = PLAZA.x + Math.cos(a) * rr, z = PLAZA.y + Math.sin(a) * rr, y = topY(x, z);
+    env.cyl(0.035, 0.045, 0.62, 6, '#5A4636', [x, y + 0.31, z], { cls: CLS.detail });
+    env.cyl(0.09, 0.075, 0.2, 8, '#EADCC2', [x, y + 0.72, z], { cls: CLS.detail, vary: 0.05 });
+    env.cyl(0.05, 0.1, 0.05, 8, '#6A4A3A', [x, y + 0.845, z], { cls: CLS.detail });
+    lampSpots.push(new THREE.Vector3(x, y + 0.72, z));
   }
 
   // ---- 路灯：广场两盏、拱桥头、木桥头 ----
@@ -530,6 +543,7 @@ export function buildIsland(glows: GlowLayer, opts: { low?: boolean } = {}): Isl
     kanshanSpot,
     sports,
     rainSeat: islets.rainSeat,
+    lampSpots,
     shelters,
     update(t: number) {
       const wind = WORLD.uWind.value;

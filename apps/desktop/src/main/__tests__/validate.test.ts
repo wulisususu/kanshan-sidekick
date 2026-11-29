@@ -26,6 +26,14 @@ describe('IPC 入参校验', () => {
     expect(prefsPatch({ hoopBest: -2 })).toBeNull();
     expect(prefsPatch({ hoopOneBest: 9 })).toEqual({ hoopOneBest: 9 });
     expect(prefsPatch({ hoopOneBest: 1.5 })).toBeNull();
+    // M7 记忆灯：最多 7 盏，只有日期和天气；请帖日期只由主进程写入
+    const lamps = [{ day: '2026-11-29', weather: 'drizzle' }];
+    expect(prefsPatch({ islandLamps: lamps })).toEqual({ islandLamps: lamps });
+    expect(prefsPatch({ islandLamps: Array.from({ length: 8 }, (_, i) => ({ day: `2026-11-${String(i + 10)}`, weather: 'night' })) })).toBeNull();
+    expect(prefsPatch({ islandLamps: [{ day: '2026-11-29', weather: 'sunny' }] })).toBeNull();
+    expect(prefsPatch({ islandLamps: [{ day: '昨天', weather: 'night' }] })).toBeNull();
+    expect(prefsPatch({ islandLamps: [{ day: '2026-11-29', weather: 'night', streak: 3 }] })).toBeNull();
+    expect(prefsPatch({ lastInviteDay: '2026-11-29' })).toBeNull();
     expect(prefsPatch({ animation: 'disco' })).toBeNull();
     expect(prefsPatch({ theme: 'winter' })).toEqual({ theme: 'winter' });
     expect(prefsPatch({ theme: 'default' })).toEqual({ theme: 'default' });

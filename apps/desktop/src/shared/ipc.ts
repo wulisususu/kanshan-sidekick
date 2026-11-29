@@ -9,6 +9,7 @@ import type { Outfit } from './pet/outfit';
 import type { KanshanMemory, MemoryDraft, MemoryResult } from './memory';
 import type { PreparedText } from './text/limit';
 import type { Rect, Size } from './geometry/panel';
+import type { HeartStoriesResult, IslandLamp } from '../../../xieyao-stage/src/heart/logic';
 
 export type ApiMode = 'mock' | 'http';
 
@@ -50,6 +51,10 @@ export interface Prefs {
   briefOrder: 'interest' | 'original';
   /** 「谢邀·入戏」水彩小岛窗口上次的位置与大小（小窗状态；展开大窗时不覆盖）。只由主进程写入。 */
   stageBounds: Rect | null;
+  /** 「谢邀·入戏」岛的记忆灯：最近 7 晚 { day: 'YYYY-MM-DD', weather }，同一天只更新颜色。只有日期和天气，不做天数统计。 */
+  islandLamps: IslandLamp[];
+  /** 桌宠晚间请帖：今天已经递过（或婉拒过）的本地日期；每天最多一次。 */
+  lastInviteDay: string | null;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -80,6 +85,8 @@ export const DEFAULT_PREFS: Prefs = {
   onboardedAt: null,
   briefOrder: 'interest',
   stageBounds: null,
+  islandLamps: [],
+  lastInviteDay: null,
 };
 
 export type PrefsPatch = Partial<Omit<Prefs, 'petPosition' | 'stageBounds'>>;
@@ -163,7 +170,9 @@ export type PetEvent =
   | { type: 'open-menu' }
   | { type: 'celebrate' }
   | { type: 'greet' }
-  | { type: 'memory-due'; memory: KanshanMemory };
+  | { type: 'memory-due'; memory: KanshanMemory }
+  /** 「谢邀，今晚岛上有戏，来吗？」晚间请帖（每天最多一次；设置页可手动递一张） */
+  | { type: 'invite' };
 
 /**
  * 桌宠窗口坐标系里的光标位置。inside=false 表示光标离开了桌宠窗口。
@@ -295,6 +304,12 @@ export interface DesktopBridge {
     minimize(): void;
     close(): void;
     onState(cb: (s: StageState) => void): () => void;
+    /** 让桌宠递一张今晚的请帖（设置页 / 路演一键触发，不受每天一次的限制）。 */
+    invite(): Promise<void>;
+  };
+  /** 同路人小屋 · 心事剧场：Mock 返回示意剧本，Live 复用后端检索 / 证据链路找真实回答。note 只用于这一次检索，不落库。 */
+  heart: {
+    stories(mood: string, note: string): Promise<HeartStoriesResult>;
   };
   memory: {
     list(): Promise<MemoryResult<KanshanMemory[]>>;
@@ -376,6 +391,8 @@ export const IPC = {
   stageStateChanged: 'stage:state-changed',
   stageMinimize: 'stage:minimize',
   stageClose: 'stage:close',
+  stageInvite: 'stage:invite',
+  heartStories: 'heart:stories',
   memoryList: 'memory:list',
   memoryCreate: 'memory:create',
   memoryUpdate: 'memory:update',

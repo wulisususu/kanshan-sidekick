@@ -11,6 +11,8 @@ import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
 import { doneBubbleText } from '../shared/people';
+import { inviteDue } from '../shared/heart';
+import { heartStories } from './heart';
 import type { TaskView } from '../shared/task/model';
 import { scenarioNames } from '../shared/mock/scenarios';
 import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
@@ -244,6 +246,17 @@ function checkReminders(): void {
   }
 }
 
+/** 晚间请帖（V5.0 模块 3.1）：19 点以后、桌宠空闲 / 用户刚回到电脑时递一次，每天最多一次（force = 设置页手动递） */
+function sendInvite(force = false): void {
+  const p = prefs.get();
+  const now = new Date();
+  const stage = windows.stage;
+  const stageOpen = !!stage && !stage.isDestroyed() && stage.isVisible() && !stage.isMinimized();
+  if (!force && !inviteDue({ now, lastInviteDay: p.lastInviteDay, reminderBubbles: p.reminderBubbles, idle: windows.isIdle(), stageOpen })) return;
+  prefs.update({ lastInviteDay: localDay(now) });
+  windows.sendPet({ type: 'invite' });
+}
+
 function pollPresence(): void {
   const idle = powerMonitor.getSystemIdleTime();
   if (idle >= 30 * 60) wasAway = true;
@@ -251,7 +264,12 @@ function pollPresence(): void {
     wasAway = false;
     windows.sendPet({ type: 'greet' });
     checkReminders();
+    // 刚回到电脑：问候之后过一会儿再递请帖，不和问候气泡挤在一起
+    setTimeout(() => sendInvite(), 8_000);
+    return;
   }
+  // 桌宠活跃（用户最近几分钟动过电脑）且空闲时自然递出
+  if (idle < 5 * 60) sendInvite();
 }
 
 // ---------- IPC ----------
@@ -451,6 +469,9 @@ function registerIpc(): void {
   h(IPC.stageState, () => windows.stageState());
   ipcMain.on(IPC.stageMinimize, () => windows.minimizeStage());
   ipcMain.on(IPC.stageClose, () => windows.closeStage());
+  h(IPC.stageInvite, () => sendInvite(true));
+  // 心事剧场：危机表达在 heartStories 里再拦一次（不调任何接口）；补充句只用于这一次请求，不写任何存储
+  h(IPC.heartStories, (_e, mood: unknown, note: unknown) => heartStories(mood, note, { client: client() }));
 
   h(IPC.memoryList, () => memory.list());
   h(IPC.memoryCreate, (_e, raw: unknown) => {

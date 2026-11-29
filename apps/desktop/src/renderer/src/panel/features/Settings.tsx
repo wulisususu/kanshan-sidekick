@@ -294,8 +294,11 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
           onChange={(v) => void apply({ outfit: v })}
         />
       </Row>
-      <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成">
+      <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成；晚上 7 点后每天最多一张「谢邀·入戏」请帖">
         <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
+      </Row>
+      <Row title="今晚的请帖" hint="让看山现在就递一张「谢邀，今晚岛上有戏」（演示用，不占每天一次）">
+        <Button size="sm" onClick={() => void bridge.stage.invite().then(() => toast('看山去递请帖了'))}>递一张今晚的请帖</Button>
       </Row>
       {info && (() => {
         // 五态：演示模式 / 正在验证 / 已连接且认证成功 / 连接失败 / 授权失效（体验码被拒）。

@@ -16,6 +16,13 @@ html, body { background: transparent; overflow: hidden; user-select: none; width
 }
 .bubble--right { border-radius: 16px 16px 4px 16px; }
 .bubble--warn { background: var(--warn-soft); color: var(--warn); }
+/* 带按钮的气泡（晚间请帖 / 心事回访）：像一张小请帖，不截断、不整张可点 */
+.bubble--card { display: flex; flex-direction: column; gap: 8px; cursor: default; -webkit-line-clamp: unset; max-width: 250px; background: #fbf3e4; box-shadow: var(--shadow-pop), inset 0 0 0 1px #ead9bd; }
+.bubble__text { margin: 0; color: #2b2233; }
+.bubble__acts { display: flex; flex-wrap: wrap; gap: 6px; }
+.bubble__act { font: inherit; font-size: 13px; padding: 3px 12px; border-radius: 12px; border: 1px solid #dcc39c; background: #fffaf0; color: #57495a; cursor: pointer; }
+.bubble__act--main { background: #35588f; border-color: #35588f; color: #fff; }
+.bubble__act:hover { filter: brightness(0.97); }
 @keyframes pop { from { opacity: 0; transform: translateY(4px) scale(0.98); } to { opacity: 1; transform: none; } }
 .menu {
   position: absolute; z-index: 30; width: 240px; background: var(--paper); border-radius: 16px;

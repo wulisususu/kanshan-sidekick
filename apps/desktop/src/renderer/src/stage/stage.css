@@ -121,3 +121,8 @@ body.desk .hud__modes { top: 124px; }
 body.desk.compact .hud__modes { top: 104px; }
 /* 小岛自带的 ≤640px 规则把开关挪到 top: 54px；桌面端要重置 top，否则 top + bottom 同时生效会把两个按钮竖着拉满全屏 */
 body.desk .sound { top: auto; right: 12px; bottom: 12px; }
+
+/* M7：听雨亭角落的小灯（声音开关上面一点）；心事剧场纸卡里的「看山记得」页签挂真实页面 */
+body.desk .sit-story { right: 12px; bottom: 48px; }
+body.desk.compact .sit-story { bottom: 42px; }
+.heart__memory .xy-live { font-size: 14px; }

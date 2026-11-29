@@ -24,6 +24,7 @@ import { petTaskSignal, type TaskView } from '../../../shared/task/model';
 import { prepareText, type PreparedText } from '../../../shared/text/limit';
 import { localDay, localDayOf, dueMemories as dueMemoryList, dueReminders, type KanshanMemory } from '../../../shared/memory';
 import { bridge } from '../lib/bridge';
+import { INVITE_DECLINED_TEXT, INVITE_TEXT, isHeartMemory, REVISIT_AFTER, REVISIT_TEXT, revisitPatch, type RevisitReply } from '../../../shared/heart';
 import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
 import { IconBall, IconBookmark, IconChat, IconGear, IconIsland, IconNews, IconScale } from '../design-system/icons';
@@ -97,7 +98,7 @@ export function PetApp() {
     });
   }
   const hoverTimer = useRef<number | null>(null);
-  const bubbleRef = useRef<HTMLButtonElement>(null);
+  const bubbleRef = useRef<HTMLElement | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const previewRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
@@ -190,8 +191,24 @@ export function PetApp() {
         break;
       case 'memory-due':
         setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: false });
-        pushBubble({ id: `mem-${e.memory.memoryId}`, kind: 'info', text: `该问问了：${e.memory.topic}`, target: 'memory', createdAt: t, expiresAt: t + 6000 });
+        if (isHeartMemory(e.memory)) {
+          // 心事剧场「过几天问问我」：温和回访，三个轻回应（不追问、不打卡）
+          pushBubble({
+            id: `mem-${e.memory.memoryId}`, kind: 'info', text: REVISIT_TEXT, memoryId: e.memory.memoryId, createdAt: t, expiresAt: t + 120_000,
+            actions: [{ id: 'revisit-better', label: '好多了' }, { id: 'revisit-same', label: '还那样' }, { id: 'revisit-forget', label: '别提了' }],
+          });
+        } else {
+          pushBubble({ id: `mem-${e.memory.memoryId}`, kind: 'info', text: `该问问了：${e.memory.topic}`, target: 'memory', createdAt: t, expiresAt: t + 6000 });
+        }
         void refreshMemories();
+        break;
+      case 'invite':
+        // 晚间请帖：信息级（低于警告与任务进度），不打断操作；90 秒没理就自己收起
+        setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: false });
+        pushBubble({
+          id: 'invite', kind: 'info', text: INVITE_TEXT, createdAt: t, expiresAt: t + 90_000,
+          actions: [{ id: 'invite-go', label: '赴约' }, { id: 'invite-skip', label: '今晚不了' }],
+        });
         break;
     }
   }
@@ -518,6 +535,31 @@ export function PetApp() {
     void openPreview(prepared);
   };
 
+  const onBubbleAction = async (b: Bubble, act: string) => {
+    const t = Date.now();
+    setLastInteraction(t);
+    dropBubble(b.id);
+    if (act === 'invite-go' || act === 'go-island') {
+      setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: true });
+      await bridge.stage.open();
+      return;
+    }
+    if (act === 'invite-skip') {
+      pushBubble({ id: 'invite-bye', kind: 'info', text: INVITE_DECLINED_TEXT, createdAt: t, expiresAt: t + 3500 });
+      return;
+    }
+    if (act.startsWith('revisit-') && b.memoryId) {
+      const reply = act.slice('revisit-'.length) as RevisitReply;
+      const patch = revisitPatch(reply, localDay(new Date()));
+      const r = patch === 'remove' ? await bridge.memory.remove(b.memoryId) : await bridge.memory.update(b.memoryId, patch);
+      pushBubble({
+        id: 'revisit-after', kind: 'info', text: r.ok ? REVISIT_AFTER[reply] : '这条没改成，可以在「看山记得」里再看看。', createdAt: Date.now(), expiresAt: Date.now() + (reply === 'same' ? 9000 : 4000),
+        actions: r.ok && reply === 'same' ? [{ id: 'go-island', label: '去小岛坐坐' }] : undefined,
+      });
+      void refreshMemories();
+    }
+  };
+
   if (!layout) return null;
 
   const briefUnread = localDayOf(prefs.briefSeenAt) !== localDay(new Date());
@@ -533,10 +575,27 @@ export function PetApp() {
 
   return (
     <div style={{ position: 'absolute', inset: 0 }} onDragOver={onDragOver} onDragLeave={() => setDropState('none')} onDrop={onDrop}>
-      {bubble && (
+      {bubble?.actions?.length ? (
+        <div
+          ref={(el) => { bubbleRef.current = el; }}
+          className="bubble bubble--card"
+          role="dialog"
+          aria-label={bubble.text}
+          data-testid={`bubble-${bubble.id.startsWith('mem-') ? 'revisit' : bubble.id}`}
+          style={{ left: Math.max(4, layout.petX - 40), bottom: layout.height - layout.petY + 6 }}
+        >
+          <p className="bubble__text">{bubble.text}</p>
+          <div className="bubble__acts">
+            {bubble.actions.map((a, i) => (
+              <button key={a.id} type="button" className={`bubble__act${i === 0 ? ' bubble__act--main' : ''}`} onClick={() => void onBubbleAction(bubble, a.id)}>{a.label}</button>
+            ))}
+          </div>
+        </div>
+      ) : bubble && (
         <button
-          ref={bubbleRef}
+          ref={(el) => { bubbleRef.current = el; }}
           type="button"
+          data-testid={`bubble-${bubble.id}`}
           className={`bubble${bubble.kind === 'warn' ? ' bubble--warn' : ''}`}
           style={{ left: Math.max(4, layout.petX - 40), bottom: layout.height - layout.petY + 6 }}
           onClick={() => {

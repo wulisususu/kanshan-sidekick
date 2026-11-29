@@ -3,12 +3,14 @@
  *
  * 交互（M4 三档分层）：
  *   第一档  广场刘看山 / 热榜码头 / 旧书店：不转场，镜头轻轻一偏，侧边滑出半透明宣纸浮层（Esc / 点空白收起）
- *   第二档  分岔剧场 / 同路人小屋：推门 + 毛边圆形转场进剧场
- *   陪坐    西侧听雨亭：镜头滑过去，看山坐在亭里陪你看雨，不弹任何窗
+ *   第二档  分岔剧场 / 同路人小屋：推门 + 毛边圆形转场进剧场（M7：同路人小屋是「心事剧场」，见 ui/heart.ts）
+ *   陪坐    西侧听雨亭：镜头滑过去，看山坐在亭里陪你看雨，不弹任何窗（M7：偶尔浮一句固定文案的小气泡；角落小灯可去心事剧场）
+ *   记忆灯  广场南沿 7 盏纸灯笼：心事剧场谢幕（写给自己 / 写给下一个同路人）点亮今晚那盏，只有日期和天气
  *   第三档  看山运动公园：两段式——① 直达切岛运镜上岛，旋转中心切到副岛，像主岛一样 360° 自由绕岛 / 缩放；
  *           ② 漫游时再点草地足球场，才切到观赛机位开踢（点击 / 空格颠球）。退出球局回到副岛漫游，左上角或点远处主岛飞回
  * 拖动转视角、滚轮远近；按下后移动超过 6px 算拖动，松手不触发点击。1–4 换天气。
- * 查询参数：?q=low 低画质；?boil=0 关掉毛边；?w=storm 初始天气；?freeze=3.2 冻结时间（截图回归用）；?dtmax=1 软件渲染截图机上让小游戏按真实时间走。
+ * 查询参数：?q=low 低画质；?boil=0 关掉毛边；?w=storm 初始天气；?freeze=3.2 冻结时间（截图回归用）；?dtmax=1 软件渲染截图机上让小游戏按真实时间走；
+ *          ?open=tonglu|rain 开场直达心事剧场 / 听雨亭；?clock=2026-11-29T23:00 拨钟（验天色跟时间走）。
  */
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -32,6 +34,10 @@ import { getHub } from './audio/hub';
 import { mountSoundToggles } from './ui/sound';
 import { Kanshan } from './scene/kanshan';
 import { PaperOverlay, type PaperKind } from './ui/paper';
+import { HeartTheatre } from './ui/heart';
+import { SitCompanion } from './ui/sitCompanion';
+import { MemoryLamps } from './scene/memoryLamps';
+import { addLamp, isLampList, localDay, type IslandLamp } from './heart/logic';
 
 THREE.ColorManagement.enabled = false; // 像画家一样直接在显示色里调色，不做线性/伽马换算
 
@@ -223,6 +229,11 @@ const roomCard = document.querySelector<HTMLElement>('.room')!;
 const sitBack = document.querySelector<HTMLButtonElement>('.sit-back')!;
 const isletBack = document.querySelector<HTMLButtonElement>('.islet-back')!;
 const paper = new PaperOverlay();
+const companion = new SitCompanion(() => sitToRoom());
+let theatre: HeartTheatre | null = null;
+/** 调试拨钟：心事剧场的深夜分寸、放晴后的天色都按这个时间（null = 真实本地时间） */
+let clockOverride: number | null = params.has('clock') && Number.isFinite(Date.parse(params.get('clock')!)) ? Date.parse(params.get('clock')!) : null;
+const nowDate = () => (clockOverride === null ? new Date() : new Date(clockOverride));
 let hovered: Landmark | null = null;
 let hoveredFac: Facility | 'main' | null = null;
 
@@ -275,6 +286,9 @@ canvas.addEventListener('pointermove', (e) => {
   hovered = landmarkAt();
   canvas.style.cursor = hovered ? 'pointer' : 'grab';
   tip.hidden = !hovered;
+  // 记忆灯：悬停只轻轻给一句日期与天气（不可点、不统计）
+  const lamp = hovered ? null : memLamps.hover(e.clientX, e.clientY, camera, island.root.position, innerWidth, innerHeight);
+  if (lamp) showTip(e, lamp.label, '', '');
   if (hovered) {
     tip.querySelector('b')!.textContent = hovered.name;
     tip.querySelector('span')!.textContent = hovered.tagline;
@@ -423,12 +437,12 @@ const ROOM_BODY: Partial<Record<Landmark['id'], string>> = {
   tonglu: '（这里接「谢邀·入戏」心事剧场：旁白 + 知友人物卡 + "你更像哪一位？"，以及「看山记得」抽屉）',
   fencha: '（这里接「帮我拿主意」：观点分歧决策页——每条路背后是一派真实回答，支持「看山记得」入口）',
 };
-function enterRoom(r: Landmark) {
+function enterRoom(r: Landmark, keepHome = false) {
   mode = 'room';
   focusL = r;
   tip.hidden = true;
   controls.enabled = false;
-  saveHome();
+  if (!keepHome) saveHome();
   const shot = roomShot(r);
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
   const wipe = pipeline.composite.uniforms;
@@ -443,7 +457,13 @@ function enterRoom(r: Landmark) {
       roomCard.querySelector('h2')!.textContent = r.name;
       roomCard.querySelector('.room__tag')!.textContent = r.tagline;
       const body = roomCard.querySelector<HTMLElement>('.room__body')!;
-      if (host.mountRoom && (r.id === 'fencha' || r.id === 'tonglu')) {
+      if (r.id === 'tonglu') {
+        // M7 心事剧场：网页原型和桌面端是同一张宣纸剧场（数据和出口走 host.heart）
+        roomCard.classList.add('room--live', 'room--heart');
+        body.textContent = '';
+        theatre = new HeartTheatre(theatreStage, () => leaveRoom());
+        body.appendChild(theatre.el);
+      } else if (host.mountRoom && r.id === 'fencha') {
         // 桌面端：剧场里直接是真实页面（帮我拿主意 / 看山记得），纸卡放大成整张剧场纸
         roomCard.classList.add('room--live');
         body.textContent = '';
@@ -454,26 +474,38 @@ function enterRoom(r: Landmark) {
   };
 }
 let unmountRoom: (() => void) | null = null;
-function leaveRoom() {
+/** 退出剧场：回主岛首页；to = 'sit' 时直接转镜去听雨亭陪坐（心事剧场「什么都不想 / 坐一会儿就好 / 晚安」） */
+function leaveRoom(to: 'home' | 'sit' = 'home') {
   if (mode !== 'room' || leaving('room')) return;
   roomCard.hidden = true;
-  roomCard.classList.remove('room--live');
+  roomCard.classList.remove('room--live', 'room--heart');
   unmountRoom?.();
   unmountRoom = null;
+  if (theatre) roomCard.querySelector('.room__body')!.textContent = '';
+  theatre?.dispose();
+  theatre = null;
   const fromPos = camera.position.clone(), fromT = controls.target.clone();
   // 推门转场还没合上就退出：毛边圆从当前开合程度收回去，不先跳到全闭
   const wipe0 = pipeline.composite.uniforms.uWipe.value;
+  const dest = to === 'sit' ? sitShot() : home;
+  if (to === 'sit') document.body.classList.add('sitting');
+  let moved = false;
   tween = {
     id: 'room',
-    t0: performance.now(), dur: 1400,
+    t0: performance.now(), dur: to === 'sit' ? 2000 : 1400,
     step(k) {
       pipeline.composite.uniforms.uWipe.value = wipe0 * (1 - ease(k / 0.5));
-      flyStep(fromPos, fromT, home.pos, home.target, ease((k - 0.2) / 0.8));
+      flyStep(fromPos, fromT, dest.pos, dest.target, ease((k - 0.2) / 0.8));
+      if (to === 'sit' && !moved && k > 0.45) { moved = true; moveKanshan(true); }
     },
-    done() { mode = 'home'; focusL = null; controls.enabled = true; },
+    done() {
+      focusL = null;
+      if (to === 'sit') { mode = 'sit'; sitBack.hidden = false; companion.start(); return; }
+      mode = 'home'; controls.enabled = true;
+    },
   };
 }
-roomCard.querySelector('.room__back')!.addEventListener('click', leaveRoom);
+roomCard.querySelector('.room__back')!.addEventListener('click', () => leaveRoom());
 
 // ---------- 静谧陪坐：听雨亭 ----------
 const KS_SCALE_SIT = 0.42;
@@ -503,11 +535,12 @@ function enterSit() {
   saveHome();
   document.body.classList.add('sitting');
   let moved = false;
-  glide(sitShot(), 2000, () => { sitBack.hidden = false; }, (k) => { if (!moved && k > 0.45) { moved = true; moveKanshan(true); } });
+  glide(sitShot(), 2000, () => { sitBack.hidden = false; companion.start(); }, (k) => { if (!moved && k > 0.45) { moved = true; moveKanshan(true); } });
 }
 function leaveSit() {
   if (mode !== 'sit' || leaving('sit')) return;
   sitBack.hidden = true;
+  companion.stop();
   let moved = false;
   glide(home, 1800, () => { mode = 'home'; controls.enabled = true; document.body.classList.remove('sitting'); }, (k) => {
     if (!moved && k > 0.5) { moved = true; moveKanshan(false); }
@@ -515,6 +548,41 @@ function leaveSit() {
   tween!.id = 'sit';
 }
 sitBack.addEventListener('click', leaveSit);
+/** 听雨亭角落的小灯「想听听别人的故事」→ 直接推门去同路人小屋（回来时回到进亭子之前的首页机位） */
+function sitToRoom() {
+  if (mode !== 'sit' || tween) return;
+  companion.stop();
+  sitBack.hidden = true;
+  document.body.classList.remove('sitting');
+  moveKanshan(false);
+  const r = landmarks.find((l) => l.id === 'tonglu');
+  if (r) enterRoom(r, true);
+}
+
+// ---------- M7 心事剧场 ↔ 小岛 ----------
+const theatreStage = {
+  weather: () => weather.current,
+  setWeather: (id: WeatherId) => setWeather(id),
+  goSit: () => leaveRoom('sit'),
+  lightLamp: (w: WeatherId) => lightLamp(w),
+  now: nowDate,
+};
+
+// ---------- M7 岛的记忆灯 ----------
+const memLamps = new MemoryLamps(glows, island.lampSpots);
+const LAMP_KEY = 'xieyao.islandLamps';
+function loadLocalLamps(): IslandLamp[] {
+  try { const v = JSON.parse(localStorage.getItem(LAMP_KEY) ?? '[]'); return isLampList(v) ? v : []; } catch { return []; }
+}
+memLamps.set(loadLocalLamps());
+void host.lamps?.load().then((v) => { if (isLampList(v)) memLamps.set(v); }).catch(() => undefined);
+/** 留一盏今晚的灯：同一天只换颜色，最多 7 盏（宿主存 prefs.islandLamps；网页原型存 localStorage） */
+function lightLamp(w: WeatherId) {
+  const next = addLamp(memLamps.lamps, localDay(nowDate()), w);
+  memLamps.set(next);
+  try { localStorage.setItem(LAMP_KEY, JSON.stringify(next)); } catch { /* 隐私模式 */ }
+  host.lamps?.save(next);
+}
 
 // ---------- 第三档：跳岛自由漫游 → 点设施开玩 ----------
 const orbit = island.sports.orbit;
@@ -788,6 +856,7 @@ canvas.addEventListener('click', () => {
     if (mainIslandAt()) leaveIslet();
     return;
   }
+  if (mode === 'sit') { if (landmarkAt()?.id === 'kanshan') companion.poke(); return; }
   if (mode !== 'home') return;
   const l = landmarkAt();
   if (l) activate(l);
@@ -800,6 +869,8 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {
     // 真实页面里的确认框 / 抽屉自己处理 Esc（preventDefault）时，小岛不跟着退
     if (e.defaultPrevented) return; // 各个返回函数自己处理"打断入场补间 / 拦重复"
+    // 心事剧场里正写着话：Esc 不把人请出去（话会丢）
+    if (mode === 'room' && typing && (el as HTMLInputElement | HTMLTextAreaElement).value?.trim()) return;
     if (mode === 'overlay') closeOverlay();
     else if (mode === 'room') leaveRoom();
     else if (mode === 'sit') leaveSit();
@@ -937,6 +1008,12 @@ let fpsAcc = 0, fpsN = 0;
     return { prefs: soundscape.prefs, mood: soundscape.moodName, ctx: h?.ctx.state ?? 'none', master: h ? +h.master.gain.value.toFixed(3) : 0, ambient: h ? +h.ambient.gain.value.toFixed(3) : 0, music: h ? +h.music.gain.value.toFixed(3) : 0, log: soundscape.log.slice(-12) };
   },
   tap: () => game().tap(performance.now()),
+  /** M7 脚本用：心事剧场当前幕、听雨亭气泡、记忆灯、拨钟 */
+  heart: () => theatre?.state() ?? null,
+  sit: { say: (hold?: number) => companion.say(hold), line: () => companion.last, poke: () => companion.poke(), toStory: () => sitToRoom() },
+  memoryLamps: () => memLamps.screen(camera, island.root.position, innerWidth, innerHeight),
+  setClock: (iso: string | null) => { clockOverride = iso === null ? null : Date.parse(iso); },
+  weather: () => weather.current,
   result: () => lastResult,
   frames: 0,
 };
@@ -973,6 +1050,10 @@ function frame(now: number) {
   soundscape.update(weather.strike(), t);
   glows.scene.position.copy(island.root.position);
   kanshan.update(t, camera);
+  if (companion.active) {
+    const head = kanshan.mesh.getWorldPosition(new THREE.Vector3()).add(new THREE.Vector3(0, 2.5 * kanshan.mesh.scale.y + 0.1, 0)).project(camera);
+    companion.place((head.x * 0.5 + 0.5) * innerWidth, (-head.y * 0.5 + 0.5) * innerHeight);
+  }
   for (const l of landmarks) {
     if (!l.group) continue;
     const on = l === hovered && mode === 'home';
@@ -991,3 +1072,10 @@ function frame(now: number) {
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);
+
+// 开场直达（桌宠请帖「赴约」/ 调试 ?open=）：等首帧画出来再推门，不在白屏上转场
+{
+  const want = (params.get('open') as 'tonglu' | 'rain' | null) ?? host.startAt ?? null;
+  const l = want ? landmarks.find((x) => x.id === want) : null;
+  if (l) setTimeout(() => { if (mode === 'home' && !tween) activate(l); }, 600);
+}

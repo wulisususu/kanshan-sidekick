@@ -59,7 +59,7 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 14. **远山不勾线。** 远山用 `CLS.bare`（没骨画法，只靠色块和大气透视），山脚用 `mistBase` 融进云色：否则云海平面和山体相交处会出现一条水平硬直线。
 15. **确定性。** 搭场景和写着色器时都不用 `Math.random()`，用 `h3 / n3 / lcg / hash12`。（小游戏的运行时随机落点不算：那是玩法，不是场景。）
    - 这样同一份代码永远是同一座岛，`?freeze=` 截图可以直接对比。
-16. **交互分档，不是每栋屋都能点。** 全岛只有 6 处地标 + 运动副岛可点（暖灯 + 悬停反馈），其余屋子只管烟火气。第一档 `overlay`（不转场：轻滑镜 + 半透明宣纸浮层，背景照常运转）、第二档 `room`（推门 + 毛边转场）、`sit`（滑镜陪坐，不弹窗）、第三档 `play`（两段式：直达切岛运镜 `islandFlight()` 上岛 → 轨道旋转中心切到副岛中心、自由 360° 漫游 → 再点设施才切观赛机位开玩；退出球局回漫游，左上角或点远处主岛飞回）。新增地标就往 `island.landmarks` 里加一项并写明 `tier`；副岛上的新设施往 `sports.facilities` 里加一项（`ready: false` 只出提示）。
+16. **交互分档，不是每栋屋都能点。** 全岛只有 6 处地标 + 运动副岛可点（暖灯 + 悬停反馈），其余屋子只管烟火气。第一档 `overlay`（不转场：轻滑镜 + 半透明宣纸浮层，背景照常运转）、第二档 `room`（推门 + 毛边转场；同路人小屋是心事剧场，剧场里「去听雨亭」直接转镜到陪坐）、`sit`（滑镜陪坐，不弹窗；只浮固定文案的小气泡，不调模型、不计时）、第三档 `play`（两段式：直达切岛运镜 `islandFlight()` 上岛 → 轨道旋转中心切到副岛中心、自由 360° 漫游 → 再点设施才切观赛机位开玩；退出球局回漫游，左上角或点远处主岛飞回）。新增地标就往 `island.landmarks` 里加一项并写明 `tier`；副岛上的新设施往 `sports.facilities` 里加一项（`ready: false` 只出提示）。
 17. **场地和玩法解耦。** 运动副岛（`scene/sports.ts`）只提供 `Venue`（场心、轴向、边界、地面高度、观赛机位、灯塔、预留空地 `slots`）；具体玩法写成 `SportGame`（`games/*`），共用 `Hud`、`Particles`、`Sfx`。二期篮球半场直接挂到 `venue.slots.court`（漫游入口已在 `facilities` 里占好：`court`）。
 18. **脚和球必须同一帧对上。** 小游戏里球心严格从 `puppet.footContact()` 的世界坐标起飞（脚背 + 球半径）；输入按事件时间戳落到对应的物理子步里判定；看山提前跑到用**同一个积分器**预判出的落点。不要"球在附近就算踢到"。
 19. **看山跑动只用纸偶双腿。** 跑步全程是两条腿反相正弦摆动（步频随速度 3–7 步/秒、轻微前倾、落脚小颠），起跑急停用 `runK` 平滑过渡；不要在跑动里切序列帧（截帧硬切循环 + 模式来回闪 = 抽搐）。转身让 `pose.facing` 连续过 0（纸片翻面），击球那一刻再钉回 ±1。
@@ -94,7 +94,9 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 | 粒子 / 音效 / 计分 | `Particles.burst({ kind: 'star' \| 'grass' \| 'water' })`（fxScene）、`Sfx.kick()`（WebAudio 合成）、`Hud.pop()` / `result()` | `games/fx.ts`、`games/audio.ts`、`games/hud.ts` |
 | 音景 | `soundscape.setWeather / setSport / setPref('ambient'\|'music')`、`update(weather.strike(), t)`；总线在 `audio/hub.ts`（sfx / ambient / music 三路 + 各自受开关控制的混响送出口，`setHidden()` 淡出挂起） | `audio/soundscape.ts`、`audio/hub.ts`、`ui/sound.ts` |
 | 运动公园玩法 | `ParkGame`（`present / start / stop / view() / pointer?() / restart?()`）；`PuppetRig` 共用纸偶身体（跑 / 跳 / 出脚 / 欢呼 / 懊恼）；`AimLine` 手绘虚线弧；足球场 `Venue.netHit()` 撞网鼓起，篮球场 `CourtVenue`（篮筐 / 篮板 / 投篮点 / `netKick()`） | `games/types.ts`、`games/rig.ts`、`games/aim.ts`、`games/penalty.ts`、`games/hoopShot.ts` |
-| 宿主嵌入 | `setHost({ mountPaper, mountRoom, juggleBest, assetBase })`（必须在加载 `main.ts` 之前）：桌面端把真实页面挂进 `.paper__body` / `.room__body`，小岛只负责镜头和收放 | `host.ts`、`apps/desktop/src/renderer/src/stage/` |
+| 宿主嵌入 | `setHost({ mountPaper, mountRoom, juggleBest, assetBase, heart, lamps, startAt })`（必须在加载 `main.ts` 之前）：桌面端把真实页面挂进 `.paper__body` / `.room__body`，小岛只负责镜头和收放 | `host.ts`、`apps/desktop/src/renderer/src/stage/` |
+| 心事剧场（M7） | `new HeartTheatre(stage, back)`：同路人小屋推门后挂进 `.room__body`；分寸逻辑（危机词、热线、天色跟时间、后来呢、记忆灯）全在 `heart/logic.ts`，纯函数，桌面端单测直接测 | `ui/heart.ts`、`heart/logic.ts`、`heart/samples.ts` |
+| 听雨亭轻陪伴 / 记忆灯 | `SitCompanion`（固定文案气泡 + 角落小灯）；`MemoryLamps(glows, island.lampSpots)`（只用辉光精灵） | `ui/sitCompanion.ts`、`scene/memoryLamps.ts` |
 | 脚本调试 | `__stage.open(id)` 触发地标（`sports` 进漫游）、`__stage.facility('soccer')` 漫游时点设施、`__stage.home()`、`__stage.back()`、`__stage.mode()`、`__stage.game.state()`；`game.manual = true` + `game.step(1/60, n)` 按固定 60fps 手动推进并返回逐帧姿态（软件渲染机上验步态）；`game.auto = true` 自动颠、`game.freezeOnHit = true` 冻在触球帧；无 GPU 截图机加 `?dtmax=1` | `main.ts` |
 
 ## 工作流：改完一定要"看"
@@ -125,6 +127,7 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 ## 性能预算
 
 - 每个网格每帧要画 4 遍（主通道、法线通道、辉光遮挡、雨雾遮挡），所以**网格总数尽量控制在 250 个以内**，越少越好。静态小件一律进 PaintKit；会整体一起动的东西（整片云海）也合成一张网格再整体转。
+- M6 / M7 基线：主场景 169 个网格（M7 的 7 盏记忆灯并进现有合批，没有新增网格）；需求书上限 200。
 - 当前基线（M4 运动副岛）：主场景 155 个网格、约 26.7 万三角面（M3 是 123 个网格，M2 是 93 个，M1 是 69 个）。需求书上限 180 个网格。三角面大头是树冠圆团（每团 320 面）和云团；远处的云团已降到低细分。再加东西时先看 `__stage.stats()`。
 - 暖灯回弹上限 `MAX_LAMPS = 20`（现在用了 18 盏：其中 4 盏是夜场灯塔，按天气改半径开关，`registerWorldLamp` 返回槽位下标）。超出的灯只有光晕没有墙面回弹。
 - 像素比上限 1.5；`?q=low` 时为 1。合成着色器大约 20 次采样。
@@ -167,6 +170,10 @@ description: 「谢邀·入戏」的视觉风格。用 Three.js 把可交互的 
 - 固定定位的 flex 小控件在媒体查询里换锚点（`bottom` → `top`）时，要同时把另一边设成 `auto`；更高优先级的规则（`body.playing .sound`、宿主页面的覆盖样式）也要一起改，否则 `top` + `bottom` 同时生效，控件被竖着拉满全屏。
 - 循环底噪别把首尾音量乘到 0 当"交叉淡化"：每圈都会塌出一个空拍（缓冲越短越明显）。多生成一段尾巴，用等功率曲线叠混进开头；`loopStart` 保持 0，用 `start(t, offset)` 错开各层相位。
 - 切岛 / 长距离运镜不要插经过近处物体的中间控制点：镜头会先贴近再猛地拉远。注视点直线移动、视距在对数空间插值，全程单调。
+- HTML 纸卡的类名先 grep 一遍再起：M6 计分条的小爱心叫 `.heart`（红字），心事剧场根节点一开始也叫 `.heart`，整张剧场的字都被染成了红色。新模块用带前缀的根类名（`.heart-theatre`）。
+- 纸卡的入场动画不要从 `opacity: 0` 开始：软件渲染下主循环一帧一两秒，CSS 动画 / 过渡可能停在第 0 帧，整幕内容就是透明的（截图里一片空白）。只做一点位移；跟着 3D 物体走的小气泡，淡入淡出在帧循环里按时间算。
+- 换幕（`innerHTML` 整块替换）后把滚动位置放回顶部：点了下面的卡片再换幕，容器还停在原来的 `scrollTop`，新内容在可视区外面。
+- 新加的小摆件（记忆灯的木桩 + 纸罩）用已有的 `CLS.detail` 参数加进 `env` 合批：着色参数相同就并进现有网格，网格数一个不涨；会亮的部分只走 `GlowLayer`，不要再占 `MAX_LAMPS`。
 
 ## 与原技能的差异
 

@@ -104,6 +104,10 @@ const bridge: DesktopBridge = {
     minimize: () => ipcRenderer.send(IPC.stageMinimize),
     close: () => ipcRenderer.send(IPC.stageClose),
     onState: (cb) => listen(IPC.stageStateChanged, cb),
+    invite: () => invoke(IPC.stageInvite),
+  },
+  heart: {
+    stories: (mood, note) => invoke(IPC.heartStories, mood, note),
   },
   memory: {
     list: () => invoke(IPC.memoryList),
