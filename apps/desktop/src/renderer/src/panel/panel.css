@@ -10,6 +10,12 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 .page__header .icon-btn { color: var(--header-ink-2); }
 .page__header .icon-btn:hover { background: var(--header-hover); color: var(--header-ink); }
 .page__header button, .page__header .tag { -webkit-app-region: no-drag; }
+/* 顶栏里的文字按钮（随手问「收藏 / 最近 / 新问题」等）跟着顶栏配色走，不沿用正文的深灰：
+   默认主题是白顶栏 + 墨色字；小岛 LiveHost 用它自己的纸色顶栏变量；初雪主题见 theme.css。 */
+.page__header .btn--text { color: var(--header-ink-2); }
+.page__header .btn--text:hover, .page__header .btn--text:focus-visible { background: var(--header-hover); color: var(--header-ink); }
+.page__header .btn--text:active { background: var(--header-hover); color: var(--header-ink); }
+.page__header .btn--text:disabled { background: transparent; color: var(--ink-disabled); }
 .page__title { font-size: 16px; line-height: 24px; font-weight: 700; margin: 0; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .page__body { flex: 1; overflow-y: auto; overflow-x: hidden; padding: 14px 16px; display: flex; flex-direction: column; gap: 12px; min-height: 0; }
 .page__footer { flex-shrink: 0; border-top: 1px solid var(--line); padding: 12px 16px; display: flex; gap: 8px; align-items: flex-end; }
@@ -362,3 +368,9 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 /* 个人 Access Secret（默认折叠） */
 .pk-section { display: flex; flex-direction: column; margin-top: 16px; border-top: 1px solid var(--line); }
 .pk-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px; }
+
+/* 随手问：提问里结合了收藏时，气泡下方的小来源标签（附带的参考本身不显示） */
+.fav-used { align-self: flex-end; display: inline-flex; align-items: center; gap: 2px; margin-top: -4px; padding: 0 8px; height: 22px; border: 1px solid color-mix(in srgb, var(--accent) 30%, var(--line)); border-radius: 11px; background: var(--accent-soft); font: inherit; font-size: 12px; color: var(--accent-pressed); cursor: pointer; }
+button.fav-used:hover { border-color: var(--accent); }
+.fav-used--empty { cursor: default; background: var(--paper-sub); border-color: var(--line); color: var(--ink-2); }
+.fav-used--empty .link-btn { font-size: 12px; }

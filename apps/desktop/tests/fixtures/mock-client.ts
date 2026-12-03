@@ -250,6 +250,10 @@ export class MockApiClient implements ApiClient {
     if (this.profile.service === 'quota-exhausted') {
       return this.fail(429, { code: 'QUOTA_EXHAUSTED', message: '今天的直答次数用完了', retryable: false });
     }
+    // 服务端追问上下文只保留 24 小时：scenario=conversation-expired 时，带着旧会话追问按真实服务的方式拒绝
+    if (req.conversationId && this.opts.scenario() === 'conversation-expired') {
+      return this.fail(400, { code: 'VALIDATION_ERROR', message: '找不到这个会话，请重新提问', retryable: false, details: [{ field: 'conversationId', reason: 'not_found' }] });
+    }
     const t = this.createTask('ask', req.question, this.askScript());
     return this.ok({ taskId: t.taskId, conversationId: req.conversationId ?? `conv_${this.seq}`, status: 'submitting', kind: 'ask', createdAt: iso(t.createdAt) });
   }

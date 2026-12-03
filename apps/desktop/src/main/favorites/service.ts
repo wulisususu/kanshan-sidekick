@@ -19,6 +19,39 @@ import type { LocalFavoritesStore } from './local-store';
 import type { PersonalZhihuKeyStore } from './personal-key-store';
 
 const OAUTH_CACHE_MS = 2 * 60_000;
+/** 随手问里聊收藏时，快照为空才顺手拉一次近期收藏；最多等这么久，超时就按现有数据回答。 */
+export const CHAT_FETCH_TIMEOUT_MS = 4000;
+
+const within = <T,>(p: Promise<T>, ms: number, fallback: T): Promise<T> =>
+  new Promise((resolve) => {
+    const t = setTimeout(() => resolve(fallback), ms);
+    p.then(
+      (v) => {
+        clearTimeout(t);
+        resolve(v);
+      },
+      () => {
+        clearTimeout(t);
+        resolve(fallback);
+      },
+    );
+  });
+
+const fromSnapshot = (s: Snapshot): UnifiedFavItem[] =>
+  Object.values(s).map((e) => ({
+    title: e.title,
+    url: e.url,
+    contentType: 'unknown',
+    summary: e.summary,
+    createdAt: null,
+    favTime: e.favTime,
+    likeCount: e.likeCount,
+    commentCount: e.commentCount,
+    favoriteCount: e.favoriteCount,
+    author: null,
+    favlists: e.favlists.map((title) => ({ favlistId: null, title })),
+    source: e.source,
+  }));
 const FALLBACK_CODES = new Set(['ZHIHU_NOT_BOUND', 'ZHIHU_AUTH_EXPIRED', 'FEATURE_DISABLED']);
 
 export interface FavoritesDeps {
@@ -189,6 +222,23 @@ export class FavoritesService {
     batches.push(this.d.local.list());
     this.absorb(mergeFavItems(...batches));
     return { remoteOk };
+  }
+
+  /**
+   * 随手问「直接聊收藏」用的数据：优先读本机快照（含本地收藏，不发请求）；快照为空但连着知乎（OAuth / 个人密钥）时，
+   * 顺手拉一次近期收藏（最多 1 次请求，4 秒兜底）。只返回标题、摘要、收藏夹名等，不含任何凭证。
+   */
+  async chatItems(timeoutMs = CHAT_FETCH_TIMEOUT_MS): Promise<{ items: UnifiedFavItem[]; remote: FavOverview['remote'] }> {
+    let items = fromSnapshot(this.snapshot());
+    const cachedRemote: FavOverview['remote'] = this.oauth?.status === 'bound' ? 'oauth' : this.d.direct.configured() ? 'personal_key' : null;
+    if (items.length) return { items, remote: cachedRemote };
+    const deadline = Date.now() + timeoutMs;
+    const remote = await within(this.remote(), timeoutMs, cachedRemote);
+    if (remote) {
+      await within(this.recent(), Math.max(0, deadline - Date.now()), null);
+      items = fromSnapshot(this.snapshot());
+    }
+    return { items, remote };
   }
 
   // ---------- 快照 ----------

@@ -150,3 +150,75 @@ test('后端是旧版（discover 404）、没有个人密钥：降级为老收�
     await app.close();
   }
 });
+
+test('随手问直接聊收藏：气泡只显示原话 +「已结合你的 N 条收藏」，不露出附带的参考；没有收藏时如实提示', async () => {
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
+  try {
+    const pet = await windowOf(app, 'pet');
+    // 先在没有任何收藏时问一次
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask', qaIntent: 'new-topic' }));
+    const panel = await windowOf(app, 'panel');
+    await panel.getByLabel('输入问题').fill('我最近收藏了什么');
+    await panel.getByRole('button', { name: '发送' }).click();
+    await expect(panel.locator('.q-bubble').last()).toHaveText('我最近收藏了什么');
+    await expect(panel.getByTestId('fav-used').last()).toContainText('当前还没有收藏');
+    await expect
+      .poll(() => panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.every((t) => ['succeeded', 'failed', 'cancelled'].includes(t.status)))), { timeout: 30_000 })
+      .toBe(true);
+
+    // 收进一条本地收藏，再开新问题直接问
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'favorites' }));
+    await addLocalFavorite(panel);
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask', qaIntent: 'new-topic' }));
+    const q = 'hi，你可以看到我的收藏吗';
+    await panel.getByLabel('输入问题').fill(q);
+    await panel.getByRole('button', { name: '发送' }).click();
+    const bubble = panel.locator('.q-bubble').last();
+    await expect(bubble).toHaveText(q);
+    await expect(bubble).not.toContainText('看山附带');
+    await expect(panel.getByTestId('fav-used').last()).toHaveText('已结合你的 1 条收藏');
+    // 发给服务端的问题里确实带着收藏参考（原话在前）
+    const sent = await panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.filter((t) => t.kind === 'ask').map((t) => t.question)));
+    const withCtx = sent.find((s) => s.startsWith(q));
+    expect(withCtx).toContain('〔看山附带·我的收藏 1 条〕');
+    expect(withCtx).toContain(`《${TITLE}》`);
+    await panel.screenshot({ path: join(SHOTS, 'companion-chat-favorites.png') });
+    // 「最近」里的标题也是原话
+    await expect
+      .poll(() => panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.every((t) => ['succeeded', 'failed', 'cancelled'].includes(t.status)))), { timeout: 30_000 })
+      .toBe(true);
+    await panel.getByRole('button', { name: '最近', exact: true }).click();
+    await expect(panel.getByRole('button', { name: `打开对话：${q}` })).toBeVisible();
+  } finally {
+    await app.close();
+  }
+});
+
+test('随手问旧会话过期（服务端已清理追问上下文）：自动另开新对话重发，只给温和提示，不用红字挡路', async () => {
+  const app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env: launchEnv() });
+  try {
+    const pet = await windowOf(app, 'pet');
+    await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask', qaIntent: 'new-topic' }));
+    const panel = await windowOf(app, 'panel');
+    await panel.getByLabel('输入问题').fill('下班后怎么学一门新技能？');
+    await panel.getByRole('button', { name: '发送' }).click();
+    await expect(panel.locator('.q-bubble')).toHaveCount(1);
+    await expect
+      .poll(() => panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.every((t) => ['succeeded', 'failed', 'cancelled'].includes(t.status)))), { timeout: 30_000 })
+      .toBe(true);
+
+    // 隔天：服务端已经找不到这个会话
+    electron.setScenario(app, 'conversation-expired');
+    const before = await panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.filter((t) => t.kind === 'ask').length));
+    await panel.getByLabel('继续追问').fill('那每天学多久比较合适？');
+    await panel.getByRole('button', { name: '发送' }).click();
+    await expect(panel.getByText('上一段对话已超过保留时间，已为你另开新对话继续聊')).toBeVisible();
+    await expect(panel.locator('.q-bubble').last()).toHaveText('那每天学多久比较合适？');
+    await expect(panel.getByText('找不到这个会话')).toHaveCount(0);
+    await expect(panel.locator('.banner--err')).toHaveCount(0);
+    // 只自动重发一次：多出恰好一个任务
+    expect(await panel.evaluate(() => window.kanshan.tasks.list().then((l) => l.filter((t) => t.kind === 'ask').length))).toBe(before + 1);
+  } finally {
+    await app.close();
+  }
+});

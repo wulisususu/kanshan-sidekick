@@ -120,6 +120,7 @@ const bridge: DesktopBridge = {
     importLater: () => invoke(IPC.favImportLater),
     onChanged: (cb) => listen(IPC.favChanged, () => cb()),
     clearLocal: () => invoke(IPC.favClearLocal),
+    chatContext: (question) => invoke(IPC.favChatContext, question),
     personalKeyStatus: () => invoke(IPC.favKeyStatus),
     savePersonalKey: (secret) => invoke(IPC.favKeySave, secret),
     clearPersonalKey: () => invoke(IPC.favKeyClear),

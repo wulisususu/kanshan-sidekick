@@ -30,6 +30,8 @@ import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
 import { WindowManager } from './windows';
 import { favKey } from '../shared/companion/favorites';
+import { buildFavoritesContext } from '../shared/companion/chat';
+import { TEXT_LIMIT } from '../shared/text/limit';
 import { PersonalZhihuDirectClient } from './favorites/direct-client';
 import { LocalFavoritesStore } from './favorites/local-store';
 import { PersonalZhihuKeyStore } from './favorites/personal-key-store';
@@ -507,6 +509,11 @@ function registerIpc(): void {
   h(IPC.favClearLocal, () => {
     localFavs.clear();
     favorites.clearSnapshot();
+  });
+  h(IPC.favChatContext, async (_e, question: unknown) => {
+    if (typeof question !== 'string' || !question.trim() || Array.from(question).length > TEXT_LIMIT) return null;
+    const { items, remote } = await favorites.chatItems();
+    return buildFavoritesContext(question, items, { remote });
   });
   h(IPC.favKeyStatus, () => favorites.personalStatus());
   h(IPC.favKeySave, async (_e, secret: unknown) => {

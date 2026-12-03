@@ -11,6 +11,7 @@ import type { PreparedText } from './text/limit';
 import type { Rect, Size } from './geometry/panel';
 import type { HeartStoriesResult, IslandLamp } from '../../../xieyao-stage/src/heart/logic';
 import { DEFAULT_COMPANION, type CompanionNudge, type CompanionPrefs, type DiscoverMode, type DiscoverResult, type DiscoverSeed, type FavItemsResult, type FavlistsResult, type FavOverview, type LocalAddResult, type LocalFavDraft, type NudgeFeedback, type PersonalKeyStatus, type RecallCard, type TriggerResult, type UnifiedFavItem } from './companion/types';
+import type { FavChatContext } from './companion/chat';
 
 export type ApiMode = 'mock' | 'http';
 
@@ -333,6 +334,8 @@ export interface DesktopBridge {
     /** 把「稍后看」里的知乎链接迁进本地收藏，返回新增条数。 */
     importLater(): Promise<number>;
     onChanged(cb: () => void): () => void;
+    /** 随手问里直接聊收藏：按问题挑至多 5 条相关收藏生成参考（没有收藏时是诚实说明）；放不下返回 null。只在命中「聊收藏」意图时调用。 */
+    chatContext(question: string): Promise<FavChatContext | null>;
     /** 清除看山本地收藏和收藏快照（隐私页）。 */
     clearLocal(): Promise<void>;
     personalKeyStatus(): Promise<PersonalKeyStatus>;
@@ -446,6 +449,7 @@ export const IPC = {
   favImportLater: 'fav:import-later',
   favChanged: 'fav:changed',
   favClearLocal: 'fav:clear-local',
+  favChatContext: 'fav:chat-context',
   favKeyStatus: 'fav:key-status',
   favKeySave: 'fav:key-save',
   favKeyClear: 'fav:key-clear',

@@ -509,7 +509,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       <p className="set-row__title" style={{ fontWeight: 700 }}>只在你允许时</p>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>“用快捷键问选中的文字”默认关闭。开启后，只在你按下快捷键时读取一次选中的文字，先预览，确认后才发送；剪贴板只在仍是这次复制的内容时才恢复。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>会发送到看山服务器的</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。开启「主动陪伴」时，看山挑中的那一条收藏的标题、摘要和链接（用来在知乎找相似回答，每天最多 20 次，不含任何知乎凭证或个人 Access Secret）。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。开启「主动陪伴」时，看山挑中的那一条收藏的标题、摘要和链接（用来在知乎找相似回答，每天最多 20 次，不含任何知乎凭证或个人 Access Secret）。仅当你主动提问涉及自己的收藏（例如「你能看到我的收藏吗」）、或点击回顾 / 相似延伸时，才会把少量相关收藏的标题与摘要（至多 5 条）作为当次对话的参考。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>只留在这台电脑上的</p>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、未提交的草稿（加密，30 天自动过期）、随手问历史（加密，最近 20 段）、看山本地收藏与收藏快照（加密，最多 200 条）、个人 Access Secret（如果你填了，加密且只在本机）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
       {info?.safeStorageAvailable === false && (

@@ -12,6 +12,7 @@ import { PersonalZhihuDirectClient } from '../favorites/direct-client';
 import { LocalFavoritesStore } from '../favorites/local-store';
 import { PersonalZhihuKeyStore } from '../favorites/personal-key-store';
 import { FavoritesService } from '../favorites/service';
+import { buildFavoritesContext } from '../../shared/companion/chat';
 
 const SECRET = 'test-personal-secret-0123456789abcdef';
 const cipher = { available: () => true, encrypt: (s: string) => Buffer.from(Buffer.from(s, 'utf8').map((b) => b ^ 0x33)), decrypt: (b: Buffer) => Buffer.from(b.map((x) => x ^ 0x33)).toString('utf8') };
@@ -184,6 +185,48 @@ describe('三轨收藏服务', () => {
     s.favorites.clearPersonalKey();
     expect(s.favorites.snapshot()).toEqual({});
     expect(s.keys.reveal()).toBeNull();
+  });
+});
+
+describe('随手问直接聊收藏：主进程按需供数', () => {
+  it('快照里有收藏：直接用，不发任何请求；生成的参考不含任何凭证', async () => {
+    const s = setup({ secret: true });
+    s.local.add({ title: '南京小众景点合集', url: 'https://www.zhihu.com/question/66', summary: '老城南、颐和路' });
+    s.favorites.absorb(s.local.list());
+    s.h.calls.length = 0;
+    const { items, remote } = await s.favorites.chatItems();
+    expect(items.map((i) => i.title)).toEqual(['南京小众景点合集']);
+    expect(remote).toBe('personal_key');
+    expect(s.h.calls).toEqual([]);
+    expect(s.directCalls).toEqual([]);
+    const ctx = buildFavoritesContext('按我收藏的南京攻略再推荐几篇', items, { remote })!;
+    expect(ctx.count).toBe(1);
+    expect(ctx.block).not.toContain(SECRET);
+  });
+
+  it('快照为空但绑定了知乎：只拉一次近期收藏', async () => {
+    const s = setup();
+    const { items, remote } = await s.favorites.chatItems();
+    expect(remote).toBe('oauth');
+    expect(items.map((i) => i.title)).toEqual(['南京三日游攻略']);
+    expect(s.h.calls.filter((c) => c === 'recent')).toHaveLength(1);
+  });
+
+  it('拉取卡住：4 秒兜底（这里 50 毫秒），按现有数据回答，不卡住发送', async () => {
+    const s = setup();
+    s.h.recent = () => new Promise(() => undefined) as never;
+    const started = Date.now();
+    const { items } = await s.favorites.chatItems(50);
+    expect(Date.now() - started).toBeLessThan(1000);
+    expect(items).toEqual([]);
+  });
+
+  it('什么都没连、本地也没有：返回空列表（参考里如实说明，不编造）', async () => {
+    const s = setup();
+    s.h.zhihuStatus = 'unbound';
+    const { items, remote } = await s.favorites.chatItems();
+    expect({ items, remote }).toEqual({ items: [], remote: null });
+    expect(buildFavoritesContext('你可以看到我的收藏吗', items, { remote })!.count).toBe(0);
   });
 });
 

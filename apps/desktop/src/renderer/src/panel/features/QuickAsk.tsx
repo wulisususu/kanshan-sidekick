@@ -23,6 +23,9 @@ import type { CompanionNudge } from '../../../../shared/companion/types';
 import { FavToggle } from './companion/FavToggle';
 import { NudgeBar } from './companion/NudgeBar';
 import { RecallCard } from './companion/RecallCard';
+import { attachFavoritesContext, detectFavoritesChatIntent, splitFavoritesContext } from '../../../../shared/companion/chat';
+import { askWithRecovery, EXPIRED_NOTICE, isStaleConversation } from '../../lib/qa-session';
+import type { PanelRoute } from '../../../../shared/pet/animation';
 
 const MAX_HISTORY_CONVERSATIONS = 20;
 const HISTORY_TITLE_CHARS = 40;
@@ -49,7 +52,9 @@ function useTypewriter(full: string, instant: boolean): [string, () => void] {
   return [full.slice(0, Math.min(shown, full.length)), () => setShown(full.length)];
 }
 
-function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void; onRetry: () => Promise<void>; retryDisabled: boolean }) {
+function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled, onGo }: { task: TaskView; now: number; instantText: boolean; onHandoff: (q: string) => void; onRetry: () => Promise<void>; retryDisabled: boolean; onGo: (route: PanelRoute, section?: 'account') => void }) {
+  // 提问气泡只显示用户原话：附带的收藏参考（发给直答用）在这里剥掉，只留一个小标签
+  const { question: shownQuestion, favorites: favUsed } = useMemo(() => splitFavoritesContext(task.question), [task.question]);
   const [text, skip] = useTypewriter(task.answer, instantText || isTerminal(task.status));
   const [openSources, setOpenSources] = useState<boolean | null>(null);
   const [retrying, setRetrying] = useState(false);
@@ -79,7 +84,24 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
 
   return (
     <div className="qa-turn" data-turn={task.taskId} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-      <div className="q-bubble">{task.question}</div>
+      <div className="q-bubble">{shownQuestion}</div>
+      {favUsed &&
+        (favUsed.count > 0 ? (
+          <button type="button" className="fav-used" data-testid="fav-used" onClick={() => onGo('favorites')}>
+            已结合你的 {favUsed.count} 条收藏
+          </button>
+        ) : (
+          <span className="fav-used fav-used--empty" data-testid="fav-used">
+            当前还没有收藏 ·{' '}
+            <button type="button" className="link-btn" onClick={() => onGo('settings', 'account')}>
+              去连接知乎
+            </button>{' '}
+            或{' '}
+            <button type="button" className="link-btn" onClick={() => onGo('favorites')}>
+              添加收藏 →
+            </button>
+          </span>
+        ))}
       <TaskBanners task={task} now={now} onCancel={cancel} noun="回答" />
       {bothFailed ? (
         <StateView action="sleepy" title={task.error?.code === 'NETWORK_ERROR' ? '网络断开了' : '这次没答上来'} text={`${errorText(task.error?.code, task.error?.message)} 问题还在，可以再试一次。`} />
@@ -143,7 +165,7 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
             </div>
           )}
           {task.status === 'succeeded' && (
-            <button type="button" className="handoff-link" onClick={() => onHandoff(task.question)}>
+            <button type="button" className="handoff-link" onClick={() => onHandoff(shownQuestion)}>
               还在纠结？让看山帮你拿主意
               <IconChevron width={14} height={14} />
             </button>
@@ -182,6 +204,8 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const [submitError, setSubmitError] = useState<{ code: string; message: string } | null>(null);
   const [sending, setSending] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  /** 温和的轻提示（例如旧会话过期后自动另开新对话），中性色，不当错误显示。 */
+  const [gentle, setGentle] = useState<string | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   /**
    * 排版稿 ③ 视口锚定：发出新问题（或打开一段对话）后，把那一轮的提问滚到顶部，之后流式输出不再把视口拽到底部。
@@ -255,6 +279,20 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     writeQaMarker(m);
   }, [entryMode, intent.taskId, intent.conversationId, tasks, marker.conversationId, marker.startedAt]);
 
+  // 隔天再打开：当前会话最近一轮已超过服务端保留期（24 小时）时，默认给干净的「新问题」空态，
+  // 这样一进来就能看到「看山翻了翻你的收藏」；旧对话仍在「最近」里可以回看。只在打开时判断一次。
+  const staleChecked = useRef(false);
+  useEffect(() => {
+    if (staleChecked.current || entryMode !== 'follow-up-current' || !marker.conversationId) return;
+    const list = Object.values(tasks);
+    if (!list.some((t) => t.conversationId === marker.conversationId)) return;
+    staleChecked.current = true;
+    if (!isStaleConversation(list, marker.conversationId, Date.now()) || list.some((t) => t.conversationId === marker.conversationId && !isTerminal(t.status))) return;
+    const m = { conversationId: null, startedAt: new Date().toISOString() };
+    setMarker(m);
+    writeQaMarker(m);
+  }, [entryMode, tasks, marker.conversationId]);
+
   // 草稿（P1 连续性）：没有显式带入时恢复上次未发送的问题；输入防抖保存，发送成功清空输入即自动清除。
   useEffect(() => {
     if (intent.prefill || intent.followUp || intent.nudgeId) return;
@@ -290,7 +328,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
         const last = sorted[sorted.length - 1];
         return {
           id,
-          question: sorted[0]?.question ?? '',
+          question: splitFavoritesContext(sorted[0]?.question ?? '').question,
           at: last?.createdAt ?? '',
           count: sorted.length,
           active: sorted.some((t) => !isTerminal(t.status)),
@@ -362,6 +400,16 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     return () => window.removeEventListener('keydown', onKey, true);
   }, [historyOpen]);
 
+  /**
+   * 用户在问自己的收藏（「你能看到我的收藏吗」「按我收藏的南京攻略再推荐几篇」）时，附上至多 5 条相关收藏作参考；
+   * 没有收藏时附一句诚实说明。只在命中意图时向主进程要一次数据（快照为空才会拉一次近期收藏，4 秒兜底）。
+   */
+  const withFavorites = async (payload: string, userText: string): Promise<string> => {
+    if (!detectFavoritesChatIntent(userText)) return payload;
+    const ctx = await bridge.favorites.chatContext(payload).catch(() => null);
+    return attachFavoritesContext(payload, ctx);
+  };
+
   // 同步互斥锁：连按 Enter / 双击发送时 React 状态还没提交，只有 ref 能在同一事件循环里挡住重入。
   const sendingRef = useRef(false);
   const send = async () => {
@@ -376,12 +424,20 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     setSubmitError(null);
     setSending(true);
     try {
-      const r = await bridge.tasks.ask({ question: withAskContext(check.question, askCtx), conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
+      const question = await withFavorites(withAskContext(check.question, askCtx), check.question);
+      const { result: r, recovered } = await askWithRecovery((req) => bridge.tasks.ask(req), { question, conversationId: marker.conversationId, sourceContext: intent.prefill ? 'pet' : 'panel' });
       if (!r.ok) {
+        if (recovered) {
+          // 旧会话已失效，新会话也没发出去：之后按新会话继续，不再带着失效的 ID
+          const fresh = { conversationId: null, startedAt: new Date().toISOString() };
+          setMarker(fresh);
+          writeQaMarker(fresh);
+        }
         setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
         return;
       }
-      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setGentle(recovered ? EXPIRED_NOTICE : null);
+      const m = { conversationId: r.data.conversationId, startedAt: recovered ? new Date().toISOString() : marker.startedAt };
       setMarker(m);
       writeQaMarker(m);
       setInput('');
@@ -402,12 +458,16 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     retryingRef.current = true;
     setSubmitError(null);
     try {
-      const r = await bridge.tasks.ask({ question, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
+      // 重新回答：剥掉上次附带的收藏参考，按现在的收藏重新附（收藏可能变了），再走会话失效自动续接
+      const { question: original, favorites: hadFavorites } = splitFavoritesContext(question);
+      const payload = hadFavorites ? await withFavorites(original, original) : original;
+      const { result: r, recovered } = await askWithRecovery((req) => bridge.tasks.ask(req), { question: payload, conversationId: conversationId ?? marker.conversationId, sourceContext: 'panel' });
       if (!r.ok) {
         setSubmitError({ code: r.error.code, message: errorText(r.error.code, r.error.message) });
         return;
       }
-      const m = { conversationId: r.data.conversationId, startedAt: marker.startedAt };
+      setGentle(recovered ? EXPIRED_NOTICE : null);
+      const m = { conversationId: r.data.conversationId, startedAt: recovered ? new Date().toISOString() : marker.startedAt };
       setMarker(m);
       writeQaMarker(m);
       anchor.current = r.data.taskId;
@@ -417,6 +477,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   };
 
   const newConversation = () => {
+    setGentle(null);
     const m = { conversationId: null, startedAt: new Date().toISOString() };
     setMarker(m);
     writeQaMarker(m);
@@ -513,6 +574,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
     >
       <div style={{ display: 'contents' }}>
         {notice && <Banner tone="warn">{notice}</Banner>}
+        {gentle && <Banner tone="neutral">{gentle}</Banner>}
         {turns.length === 0 && !submitError && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
             <p className="t-title">想知道点什么？</p>
@@ -538,6 +600,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             onHandoff={(q) => navigate('decision', { prefill: { text: q, originalLength: charLength(q), exceedsLimit: false } })}
             onRetry={() => retryQuestion(t.question, t.conversationId)}
             retryDisabled={!!active || sending}
+            onGo={(route, section) => navigate(route, section ? { section } : undefined)}
           />
         ))}
         {submitError &&
