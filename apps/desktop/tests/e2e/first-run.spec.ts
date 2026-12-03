@@ -1,7 +1,7 @@
 /**
  * 零门槛首启（冲刺人气奖的产品策略）：下载打开即直连真实服务，不填体验码、不默认落入演示。
  * 这里不连线上服务器（不消耗真实额度）：用 KANSHAN_API_BASE 指向本机桩服务，模拟线上后端的会话 / 额度接口。
- * A. 没有 KANSHAN_API_MODE / KANSHAN_MOCK_SCENARIO → 默认真实模式；匿名 deviceId 领会话、不带体验码；
+ * A. 旧版模式环境变量不影响直连；匿名 deviceId 领会话、不带体验码；
  *    首启不自动弹任何向导；设置里只有「服务连接 / 今日剩余额度」，界面上看不到“体验码 / 演示模式 / 去连接”。
  * B. 服务连不上 → 设置如实显示离线，并说明岛上的本地陪伴照常可用；仍然不出现体验码 / 演示门槛。
  */
@@ -24,9 +24,9 @@ const SHOTS = process.env.KANSHAN_SHOTS ?? join(tmpdir(), 'kanshan-shots');
 function launchEnv(apiBase: string): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
-  // 普通用户的打包运行：不给任何模式开关
-  delete env.KANSHAN_API_MODE;
-  delete env.KANSHAN_MOCK_SCENARIO;
+  // 旧版测试环境变量不再切换应用数据源。
+  env.KANSHAN_API_MODE = 'mock';
+  env.KANSHAN_MOCK_SCENARIO = 'default';
   delete env.KANSHAN_ACCESS_CODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-first-run-'));
   env.KANSHAN_API_BASE = apiBase;
@@ -94,7 +94,7 @@ test('A：默认直连真实服务——匿名领会话、不弹向导、设置�
     const pet = await windowOf(app, 'pet');
     const info = await pet.evaluate(() => window.kanshan.app.info());
     expect(info.apiMode).toBe('http');
-    expect(info.mockScenario).toBeNull();
+    expect(info).not.toHaveProperty('mockScenario');
     // 启动即用匿名 deviceId 领会话：不带体验码、不申请演示
     await expect.poll(() => sessions.length, { timeout: 15_000 }).toBeGreaterThan(0);
     expect(sessions[0]).toMatchObject({ demoMode: false });
@@ -141,7 +141,7 @@ test('B：服务连不上——如实显示离线，本地陪伴照常；不出�
     await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
     const panel = await windowOf(app, 'panel');
     await expect(panel.getByText('离线')).toBeVisible({ timeout: 20_000 });
-    await expect(panel.getByText(/连不上看山服务，请检查网络。岛上的运动公园、听雨亭和心事剧场照常能玩/)).toBeVisible();
+    await expect(panel.getByText(/连不上看山服务，请检查网络。岛上的运动公园和听雨亭仍可使用/)).toBeVisible();
     await expect(panel.getByRole('button', { name: '重新检测' })).toBeVisible();
     await expect(panel.getByTestId('quota-left')).toHaveCount(0);
     expect(await panel.locator('body').innerText()).not.toMatch(GATE_WORDS);

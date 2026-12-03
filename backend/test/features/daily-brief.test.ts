@@ -250,14 +250,6 @@ describe('GET /brief live', () => {
     }
   });
 
-  it('演示会话仍走共享 Mock（dataMode=mock），不触发真实上游', async () => {
-    const zhihu = new FakeZhihu();
-    app = await makeApp({ KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' }, { zhihu });
-    const demo = await newSession(app, { demoMode: true });
-    const r = await brief(demo);
-    expect(r.json().meta.dataMode).toBe('mock');
-    expect(zhihu.calls.hotList).toBe(0);
-  });
 });
 
 describe('缩略图只接受知乎图片 CDN（计划任务 6）', () => {

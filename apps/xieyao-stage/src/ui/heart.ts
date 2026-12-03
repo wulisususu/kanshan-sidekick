@@ -3,23 +3,21 @@
  *
  *   第 1 幕 轻开场：点一个心情（零打字）、可选补一句（只用于找同路人，不保存）、天气态度；「什么都不想」直接去听雨亭
  *   危机护栏：补充句命中高危表达 → 不检索、不进剧情，固定关怀页 + 写死的三条热线
- *   第 2 幕 亮窗见同路人：「看山说」一句 + 2–3 张知友人物卡（原话、赞同数如实读、评论区回应、可溯源）
+ *   第 2 幕 亮窗见同路人：最多三张可溯源的知友人物卡（原话、赞同数、评论区回应）
  *   第 3 幕 诚实的「后来呢」：回答里写过后续就给原话，没有就如实说，不编结局；暴雨缓成细雨（不强行放晴）
  *   第 4 幕 换你来答：原话默认原样保留，「帮我理一理」只整理标点 / 分段 / 明显错字（可对比、可换回）；
  *          三个体面出口：写给自己（看山记得 + 过几天问问我）/ 写给下一个同路人（复制原话 + 打开知乎问题页）/ 不写了，晚安
  *          前两个出口：雨停 + 按真实本地时间换天色 + 点亮今晚的记忆灯；「晚安」不放晴
  *
- * 数据和出口都走 host.heart（桌面端：Mock 剧本 / Live 真实检索、加密存储）；没有宿主时用内置示意剧本，
- * 写给自己的话只留在这个页面里。
+ * 检索和持久保存走 host.heart。独立小岛里写给自己的话只留在当前页面。
  */
 import type { WeatherId } from '../painted/palette';
 import { host, type HeartHost, type HeartNote } from '../host';
 import {
   ATTITUDES, HOTLINES, ISLAND_GREETING, MOODS, canGreet, cleanNote, clearSkyAt, detectCrisis, displayName, easeWeather, isLateNight, laterText, moodLabel,
-  nextTarget, noFollowupLine, openingLine, storyText, tidyText, votesLine, weatherFor, withIslandGreeting, NOTE_MAX, SAMPLE_TAG,
+  nextTarget, noFollowupLine, openingLine, storyText, tidyText, votesLine, weatherFor, withIslandGreeting, NOTE_MAX,
   type HeartStoriesResult, type HeartStory, type MoodId, type WeatherAttitude,
 } from '../heart/logic';
-import { sampleStories } from '../heart/samples';
 
 export interface TheatreStage {
   weather(): WeatherId;
@@ -59,16 +57,15 @@ export function enterDelays(kinds: ('say' | 'card' | 'cards' | 'later' | 'item')
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]!);
 
-/** 网页原型（没有宿主）：示意剧本 + 本页暂存 */
+/** 独立小岛：笔记仅在本页暂存。 */
 const pageNotes: (HeartNote & { at: string })[] = [];
 const standalone: HeartHost = {
-  async stories(mood) {
-    await new Promise((r) => setTimeout(r, 450));
-    return { ok: true, stories: sampleStories(mood), source: 'sample', notice: null };
+  async stories() {
+    return { ok: false, reason: 'error', message: '请在桌面应用打开小岛，检索知乎回答', retryable: false };
   },
   async saveSelf(note) {
     pageNotes.unshift({ ...note, at: new Date().toISOString() });
-    return { ok: true, message: '网页原型：只记在这个页面里，关掉就没了' };
+    return { ok: true, message: '这句话只保留在当前页面' };
   },
   async openExternal(url) {
     if (!/^https:\/\/(www\.)?zhihu\.com\//.test(url)) return false;
@@ -78,7 +75,6 @@ const standalone: HeartHost = {
   async copy(text) {
     try { await navigator.clipboard.writeText(text); return true; } catch { return false; }
   },
-  mode: () => 'mock',
 };
 
 export class HeartTheatre {
@@ -316,29 +312,26 @@ export class HeartTheatre {
     try {
       r = await this.h.stories(mood, note);
     } catch {
-      r = { ok: false, reason: 'error', message: '找同路人的时候出了点岔子' };
+      r = { ok: false, reason: 'error', message: '暂时无法检索知乎回答', retryable: true };
     }
     if (!this.alive || my !== this.seq) return;
     if (!r.ok && r.reason === 'crisis') { this.renderCrisis(); return; }
     this.result = r;
     this.stories = r.ok ? r.stories.slice(0, 3) : [];
-    this.renderWindows(r.ok ? r.notice : r.reason === 'error' ? `${r.message}。不找也没关系，可以先坐一会儿。` : null);
+    this.renderWindows(r);
   }
 
   private card(s: HeartStory, focus = false): string {
     const votes = votesLine(s.voteUpCount);
     // 只放当时的经历；写过的后续留给第 3 幕「后来呢」，不提前剧透
     const text = storyText(s);
-    const src = s.sample
-      ? `<span class="heart-card__src">示意剧本 · 没有原文链接</span>`
-      : `<button type="button" class="btn-link" data-open="${esc(s.url)}">去知乎看原回答</button>`;
+    const src = `<button type="button" class="btn-link" data-open="${esc(s.url)}">去知乎看原回答</button>`;
     return `
       <article class="heart-card${focus ? ' heart-card--focus' : ''}" data-story="${esc(s.id)}">
         <header>
           <b class="heart-card__who">${esc(displayName(s))}</b>
           ${s.authorBadgeText ? `<span class="heart-card__badge" title="知乎认证">${esc(s.authorBadgeText)}</span>` : ''}
           ${s.authorHeadline ? `<span class="heart-card__hl">${esc(s.authorHeadline)}</span>` : ''}
-          ${s.sample ? `<span class="heart-card__tag">${SAMPLE_TAG}</span>` : ''}
         </header>
         <p class="heart-card__q">${esc(s.questionTitle)}</p>
         <blockquote class="heart-card__quote">${esc(text)}</blockquote>
@@ -349,19 +342,19 @@ export class HeartTheatre {
       </article>`;
   }
 
-  private renderWindows(notice: string | null) {
+  private renderWindows(result: Exclude<HeartStoriesResult, { reason: 'crisis' }>) {
     this.act = 'windows';
     const n = this.stories.length;
-    const mode = this.result?.ok && this.result.source === 'sample' ? '<p class="heart__mode">示意剧本 · 演示数据，人物与原话为演示编写</p>' : '';
     this.paint(`
       <section class="heart__act heart__act--windows" data-act="windows">
-        <p class="ks-say"><b>看山说</b>${esc(openingLine(this.mood ?? 'breathe', n, this.stage.now()))}</p>
-        ${notice ? `<p class="heart__notice">${esc(notice)}</p>` : ''}
-        ${mode}
+        ${result.ok
+          ? `<p class="ks-say"><b>看山说</b>${esc(openingLine(this.mood ?? 'breathe', n, this.stage.now()))}</p>`
+          : `<p class="heart__notice" role="status">${esc(result.message)}。</p>`}
         <div class="heart__cards">${this.stories.map((s) => this.card(s)).join('')}</div>
         ${n ? '<p class="heart__ask">这几扇窗里，你今晚更像哪一位？</p>' : ''}
         <div class="heart__row">
-          ${n ? '<button type="button" class="btn-link" data-go="reply">都不太像，只是看看</button>' : '<button type="button" class="btn-ink" data-go="sit">去听雨亭坐坐</button><button type="button" class="btn-link" data-go="reply">换我说说</button>'}
+          ${!result.ok && result.retryable ? '<button type="button" class="btn-link" data-go="open">返回重试</button>' : ''}
+          ${n ? '<button type="button" class="btn-link" data-go="reply">只是看看</button>' : '<button type="button" class="btn-ink" data-go="sit">去听雨亭坐坐</button><button type="button" class="btn-link" data-go="reply">换我说说</button>'}
         </div>
       </section>`, () => {
       // 第 2 幕原话先收成几行（小窗口一屏就能看到「我更像 TA」）；真的被收起来的才给「展开全文」，原话一字不少都在

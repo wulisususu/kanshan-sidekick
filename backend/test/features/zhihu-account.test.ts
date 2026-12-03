@@ -529,28 +529,6 @@ describe('知乎账号绑定：开关与演示', () => {
     expect(() => loadConfig({ ...base, NODE_ENV: 'production', KANSHAN_MODE: 'live', ZHIHU_OAUTH_REDIRECT_URI: 'http://127.0.0.1:8788/api/v1/zhihu/oauth/callback' })).toThrow(/https/);
   });
 
-  it('Mock 模式：不打开浏览器，演示账号先待确认、确认后可浏览示意收藏，全部标为 mock', async () => {
-    app = await makeApp();
-    const s = await newSession(app);
-    const bind = await app.inject({ method: 'POST', url: '/api/v1/zhihu/account/bind', headers: s.auth, payload: {} });
-    expectContract(app, bind, 'ZhihuBindStart');
-    expect(bind.json()).toMatchObject({ data: { openUrl: null }, meta: { dataMode: 'mock' } });
-    const v = await account(s);
-    expect(v).toMatchObject({ status: 'awaiting_confirm', account: { name: '［示意］演示账号' } });
-    expect((await favlists(s)).statusCode).toBe(409);
-    await app.inject({ method: 'POST', url: '/api/v1/zhihu/account/confirm', headers: s.auth, payload: { attemptId: bind.json().data.attemptId, accept: true } });
-    const list = await favlists(s);
-    expectContract(app, list, 'ZhihuFavlistsData');
-    expect(list.json().meta.dataMode).toBe('mock');
-    expect(list.json().data.items.every((f: { title: string }) => f.title.startsWith('［示意］'))).toBe(true);
-    const items = await app.inject({ method: 'GET', url: `/api/v1/zhihu/favlists/${list.json().data.items[0].favlistId}/items?limit=2`, headers: s.auth });
-    expectContract(app, items, 'ZhihuFavItemsData');
-    expect(items.json().data).toMatchObject({ isEnd: false, nextOffset: '2' });
-    const empty = await app.inject({ method: 'GET', url: `/api/v1/zhihu/favlists/1000000000000000003/items`, headers: s.auth });
-    expect(empty.json().data).toMatchObject({ items: [], isEnd: true });
-    const recent = await app.inject({ method: 'GET', url: '/api/v1/zhihu/collections/recent', headers: s.auth });
-    expectContract(app, recent, 'ZhihuFavItemsData');
-  });
 });
 
 describe('大整数解析', () => {

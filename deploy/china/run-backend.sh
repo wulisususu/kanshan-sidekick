@@ -17,7 +17,6 @@ for f in /etc/kanshan/secrets.env /etc/kanshan/access-codes.env /etc/kanshan/zhi
 done
 
 export NODE_ENV=${NODE_ENV:-production}
-export KANSHAN_MODE=${KANSHAN_MODE:-live}
 export HOST=${HOST:-127.0.0.1}
 export PORT=${PORT:-8790}
 export DATABASE_PATH=${DATABASE_PATH:-/var/lib/kanshan/kanshan.db}

@@ -34,7 +34,7 @@ async function until(fn: () => boolean, ms = 2000) {
 }
 
 const ask = (rt: TaskRuntime, engine: TaskEngine, device = 'dev') =>
-  rt.create({ kind: 'ask', ownerKey: device, deviceId: device, dataMode: 'mock', input: { question: 'q' }, engine });
+  rt.create({ kind: 'ask', ownerKey: device, deviceId: device, input: { question: 'q' }, engine });
 
 describe('TaskRuntime', () => {
   it('事件按序编号、持久化，快照由事件归并；正常返回补发 task.done(succeeded)', async () => {
@@ -91,7 +91,6 @@ describe('TaskRuntime', () => {
       kind: 'decision',
       ownerKey: 'dev',
       deviceId: 'dev',
-      dataMode: 'mock',
       input: {},
       engine: async (ctx) => {
         ctx.emit('decision.evidence', { items: [] });

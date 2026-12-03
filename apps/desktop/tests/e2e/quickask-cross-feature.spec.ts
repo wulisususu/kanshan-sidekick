@@ -2,7 +2,8 @@
  * 跨功能提问（P0）：从其他功能（帮我拿主意报告页的「继续追问」）进入随手问是新话题，不能继承随手问旧会话。
  * 看山报详情页按排版稿 ① 只保留「看懂大家在聊什么 / 在知乎打开原文」，不再直达随手问。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,8 +12,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-cross-feature-'));
-  env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'default';
   return env;
 }
 

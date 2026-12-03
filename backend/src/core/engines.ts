@@ -8,8 +8,6 @@
  *
  * 决策台（API-07/08/09）：features/decision 负责请求校验与深入分析的前置检查，core/decision 是真实引擎。
  */
-import type { MockData, MockProfile } from './mock.js';
-import { scriptEngine } from './tasks/script-engine.js';
 import type { TaskContext } from './tasks/types.js';
 import type { DecisionDepth, SearchAngle, SourceCard, SourceRef, DecisionSourceContext } from './types.js';
 import type { ZhihuSearchItem } from './zhihu/port.js';
@@ -64,26 +62,4 @@ export interface DecisionEnginePort {
   run(ctx: TaskContext<DecisionTaskInput>): Promise<void>;
   /** API-09：复用父任务证据做深入分析，不新增知乎调用。 */
   deepen(ctx: TaskContext<DecisionTaskInput>, parent: { evidence: unknown[] }): Promise<void>;
-}
-
-/** Mock 引擎：回放共享事件脚本。场景在创建任务时确定，之后不受全局切换影响。 */
-export function mockAskEngine(mock: MockData, profile: MockProfile, timeScale: number): QuickAskEnginePort {
-  return { run: (ctx) => scriptEngine<AskTaskInput>(mock.askScript(profile), timeScale)(ctx) };
-}
-
-export function mockDecisionEngine(mock: MockData, profile: MockProfile, timeScale: number): DecisionEnginePort {
-  return {
-    plan: async ({ question }) => mock.angles(question),
-    run: (ctx) => {
-      const script = mock.decisionScript(ctx.input.question, ctx.input.depth, profile, false);
-      // 脚本中最后一批证据写入后才算证据集完整（最后一条 search.progress 早于最后一批证据）。
-      const lastEvidence = script.map((e) => e.type).lastIndexOf('decision.evidence');
-      return scriptEngine<DecisionTaskInput>(script, timeScale, {
-        afterEmit: (i, c) => {
-          if (i === lastEvidence) c.markEvidenceComplete();
-        },
-      })(ctx);
-    },
-    deepen: (ctx) => scriptEngine<DecisionTaskInput>(mock.decisionScript(ctx.input.question, ctx.input.depth, profile, true), timeScale)(ctx),
-  };
 }

@@ -30,7 +30,7 @@
 
 ```bash
 # 1) 代码（在本机用 git archive 保证 LF 行尾，避免 Windows 检出的 CRLF 让 bash 报错）
-git archive --format=tar HEAD | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new'
+git archive --format=tar HEAD backend contracts/openapi.yaml deploy | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new --exclude=backend/test --exclude=backend/scripts/fake-upstream.mjs --exclude=backend/scripts/e2e-desktop-client.ts'
 ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /opt/kanshan-sidekick/ && rm -rf /opt/ks-new'
 
 # 2) 依赖 + 构建 + 服务（幂等）
@@ -70,7 +70,7 @@ ssh zzz 'bash /opt/kanshan-sidekick/deploy/oauth/check-public.sh https://<域名
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/verify-proxy.sh kanshan.wulisu.icu'
 ```
 
-用自签证书把同一份 nginx 规则装到临时端口 8443/8444/8445 上跑：健康检查、HSTS、无体验码 403、授权入口 400 说明页、无 Cookie 回调 400、非 API 路径 404、SSE 是否逐帧透传（对慢速 SSE 替身计时）；跑完自动清理。
+用自签证书把同一份 nginx 规则装到临时端口 8443/8445，检查真实后端的健康、HSTS、会话、授权失败页和非 API 路径。在独立端口用定时心跳验证 SSE 透传。
 
 ## 日常运维
 
@@ -93,7 +93,7 @@ ssh zzz 'install -d -m 700 /var/backups/kanshan && sqlite3 /var/lib/kanshan/kans
 ## 升级到新提交
 
 ```bash
-git archive --format=tar <commit> | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new'
+git archive --format=tar <commit> backend contracts/openapi.yaml deploy | ssh zzz 'mkdir -p /opt/ks-new && tar xf - -C /opt/ks-new --exclude=backend/test --exclude=backend/scripts/fake-upstream.mjs --exclude=backend/scripts/e2e-desktop-client.ts'
 ssh zzz 'rsync -a --delete --exclude=node_modules --exclude=dist /opt/ks-new/ /opt/kanshan-sidekick/ && rm -rf /opt/ks-new && cd /opt/kanshan-sidekick && bash deploy/china/install-backend.sh --no-build && cd backend && npm ci --no-audit --no-fund && npm run build && systemctl restart kanshan-backend'
 ```
 

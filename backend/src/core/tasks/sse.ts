@@ -11,8 +11,6 @@ import { TERMINAL_EVENTS, parseEventId, type StoredEvent, type TaskRecordMeta } 
 
 export interface StreamOptions {
   keepAliveMs: number;
-  /** 仅 Mock 断线演示使用：本连接发送 N 个业务帧后主动断开。 */
-  dropAfterFrames?: number;
 }
 
 /** 根据 Last-Event-ID 计算重放起点；不可续传时抛 409 EVENT_CURSOR_EXPIRED。 */
@@ -46,7 +44,6 @@ export function streamTask(req: FastifyRequest, reply: FastifyReply, runtime: Ta
   res.flushHeaders?.();
 
   let lastSent = afterSeq;
-  let frames = 0;
   let closed = false;
   const pending: StoredEvent[] = [];
   let replaying = true;
@@ -63,10 +60,7 @@ export function streamTask(req: FastifyRequest, reply: FastifyReply, runtime: Ta
     if (closed || e.seq <= lastSent) return;
     res.write(frame(runtime, taskId, e));
     lastSent = e.seq;
-    frames++;
     if (TERMINAL_EVENTS.has(e.type)) return close();
-    // 模拟网络中断：在非终态处提前结束响应，客户端应带 Last-Event-ID 重连（任务本身继续运行）。
-    if (opts.dropAfterFrames !== undefined && frames >= opts.dropAfterFrames) close();
   };
 
   const unsubscribe = runtime.subscribe(taskId, (e) => {

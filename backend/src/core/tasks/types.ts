@@ -6,14 +6,13 @@
  * - 引擎正常返回且未发终态事件 → 运行时补发 task.done(succeeded)；
  * - 引擎抛错 → 运行时发 task.error（脱敏）；用户取消后引擎的后续 emit 一律丢弃，也不能再消耗上游额度。
  */
-import type { DataMode, TaskEventPayloads, TaskEventType, TaskKind } from '../types.js';
+import type { TaskEventPayloads, TaskEventType, TaskKind } from '../types.js';
 
 export interface TaskContext<I = unknown> {
   readonly taskId: string;
   readonly kind: TaskKind;
   readonly input: I;
   readonly deviceId: string;
-  readonly dataMode: Extract<DataMode, 'live' | 'mock'>;
   readonly parentTaskId: string | null;
   /** 用户取消或任务进入终态时中止；所有上游调用都必须传入它。 */
   readonly signal: AbortSignal;
@@ -36,7 +35,6 @@ export interface CreateTaskOptions<I> {
   ownerKey: string;
   /** 客户端自报的设备 ID，只用于设备软额度。 */
   deviceId: string;
-  dataMode: Extract<DataMode, 'live' | 'mock'>;
   input: I;
   engine: TaskEngine<I>;
   parentTaskId?: string | null;
@@ -57,7 +55,6 @@ export interface TaskRecordMeta {
   kind: TaskKind;
   ownerKey: string;
   deviceId: string;
-  dataMode: Extract<DataMode, 'live' | 'mock'>;
   parentTaskId: string | null;
   conversationId: string | null;
   input: unknown;

@@ -26,24 +26,24 @@ import type {
   ZhihuFavItemsData,
   ZhihuFavlist,
   ZhihuFavlistsData,
-} from '../../shared/api/types';
-import { MOCK_ANGLES, MOCK_PACK, MOCK_TOPICS } from '../../shared/mock/fixtures';
-import askSuccess from '../../../../../contracts/mock/streams/ask-success.json';
-import askManySources from '../../../../../contracts/mock/streams/ask-many-sources.json';
-import askFailed from '../../../../../contracts/mock/streams/ask-failed.json';
-import askOnlyAnswer from '../../../../../contracts/mock/streams/ask-only-answer.json';
-import askOnlySources from '../../../../../contracts/mock/streams/ask-only-sources.json';
-import askQuotaFallback from '../../../../../contracts/mock/streams/ask-quota-fallback.json';
-import decisionEvidenceFirst from '../../../../../contracts/mock/streams/decision-evidence-first.json';
-import decisionAnalysisFail from '../../../../../contracts/mock/streams/decision-analysis-fail.json';
-import decisionDeepen from '../../../../../contracts/mock/streams/decision-deepen.json';
-import decisionDeepenFail from '../../../../../contracts/mock/streams/decision-deepen-fail.json';
-import transport from '../../../../../contracts/mock/streams/transport.json';
-import zhihuFavorites from '../../../../../contracts/mock/fixtures/zhihu-favorites.json';
-import { resolveProfile, type MockProfile } from '../../shared/mock/scenarios';
-import { applyEvent, createTaskView, type TaskView } from '../../shared/task/model';
-import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
-import { networkError } from './client';
+} from '../../src/shared/api/types';
+import { MOCK_ANGLES, MOCK_PACK, MOCK_TOPICS } from './mock-fixtures';
+import askSuccess from '../../../../contracts/mock/streams/ask-success.json' with { type: 'json' };
+import askManySources from '../../../../contracts/mock/streams/ask-many-sources.json' with { type: 'json' };
+import askFailed from '../../../../contracts/mock/streams/ask-failed.json' with { type: 'json' };
+import askOnlyAnswer from '../../../../contracts/mock/streams/ask-only-answer.json' with { type: 'json' };
+import askOnlySources from '../../../../contracts/mock/streams/ask-only-sources.json' with { type: 'json' };
+import askQuotaFallback from '../../../../contracts/mock/streams/ask-quota-fallback.json' with { type: 'json' };
+import decisionEvidenceFirst from '../../../../contracts/mock/streams/decision-evidence-first.json' with { type: 'json' };
+import decisionAnalysisFail from '../../../../contracts/mock/streams/decision-analysis-fail.json' with { type: 'json' };
+import decisionDeepen from '../../../../contracts/mock/streams/decision-deepen.json' with { type: 'json' };
+import decisionDeepenFail from '../../../../contracts/mock/streams/decision-deepen-fail.json' with { type: 'json' };
+import transport from '../../../../contracts/mock/streams/transport.json' with { type: 'json' };
+import zhihuFavorites from '../../../../contracts/mock/fixtures/zhihu-favorites.json' with { type: 'json' };
+import { resolveProfile, type MockProfile } from './mock-scenarios';
+import { applyEvent, createTaskView, type TaskView } from '../../src/shared/task/model';
+import type { ApiClient, EventStreamHandlers, StreamEnd } from '../../src/main/api/client';
+import { networkError } from '../../src/main/api/client';
 
 interface ScriptedEvent {
   at: number; // 相对任务创建的毫秒
@@ -140,7 +140,7 @@ export class MockApiClient implements ApiClient {
     await this.latency(200);
     const attemptId = `zat_mock${++this.seq}xxxxxxxx`;
     this.zhihu = { status: 'awaiting_confirm', attemptId, at: this.now() };
-    return this.ok({ attemptId, openUrl: null, expiresAt: iso(this.now() + 600_000) });
+    return this.ok({ attemptId, openUrl: 'http://127.0.0.1/api/v1/zhihu/oauth/begin?k=fixture-browser-key-for-tests', expiresAt: iso(this.now() + 600_000) });
   }
 
   async zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>> {

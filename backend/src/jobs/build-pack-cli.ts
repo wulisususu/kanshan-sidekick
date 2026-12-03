@@ -1,6 +1,6 @@
 /**
- * 手动生成一次高赞题包（运维 / 演示前预热）：npm run pack:build。
- * 需要 KANSHAN_MODE=live 且配置 ZHIHU_ACCESS_SECRET；每题消耗 1 次 zhihu_search。只打印统计，不打印密钥或上游原文。
+ * 手动生成一次高赞题包：npm run pack:build。
+ * 需要配置 ZHIHU_ACCESS_SECRET；每题消耗 1 次 zhihu_search。只打印统计，不打印密钥或上游原文。
  */
 import { assertNodeVersion, ConfigError, loadConfig, loadDotEnv } from '../core/config.js';
 
@@ -8,7 +8,7 @@ async function main(): Promise<void> {
   assertNodeVersion();
   loadDotEnv();
   const config = loadConfig();
-  if (config.mode !== 'live' || !config.zhihu.accessSecret) throw new ConfigError('需要 KANSHAN_MODE=live 并配置 ZHIHU_ACCESS_SECRET 才能生成真实题包');
+  if (!config.zhihu.accessSecret) throw new ConfigError('需要配置 ZHIHU_ACCESS_SECRET 才能生成真实题包');
   const { openDatabase, runMigrations, coreMigrations } = await import('../core/db.js');
   const { systemClock } = await import('../core/http.js');
   const { QuotaManager } = await import('../core/quota.js');

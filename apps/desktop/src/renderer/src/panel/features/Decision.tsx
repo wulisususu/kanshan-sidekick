@@ -405,7 +405,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
           autoFocus
           aria-label="你的问题"
           aria-invalid={!!error}
-          placeholder="例如：毕业后第一份工作，去大厂还是去创业公司？"
+          placeholder="说说你在考虑什么"
           onChange={(e) => {
             touched.current = true;
             setQuestion(e.target.value);

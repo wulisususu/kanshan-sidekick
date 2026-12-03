@@ -1,7 +1,8 @@
 /**
  * 随手问失败重试（P1）：已创建任务的失败结果可以直接“重新回答”，复用问题与会话。
  */
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,8 +11,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-qa-retry-'));
-  env.KANSHAN_MOCK_SCENARIO = 'ask-failed';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'ask-failed';
   return env;
 }
 
@@ -43,7 +43,7 @@ test('失败的随手问可以直接重新回答，并复用原问题与会话',
     const conversationId = await panel.evaluate(() => (JSON.parse(localStorage.getItem('kanshan.qa.conversation') ?? 'null') as { conversationId?: string } | null)?.conversationId ?? null);
     expect(conversationId).toBeTruthy();
 
-    await panel.evaluate(() => window.kanshan.app.setMockScenario('default'));
+    electron.setScenario(app, 'default');
     await panel.getByRole('button', { name: '重新回答' }).click();
     await expect(panel.getByRole('button', { name: /让看山帮你拿主意/ })).toBeVisible({ timeout: 20_000 });
 

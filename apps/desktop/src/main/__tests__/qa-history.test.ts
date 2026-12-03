@@ -12,7 +12,7 @@ const xorCipher = (available = true): Cipher => ({
 });
 
 function ask(id: string, conversationId: string | null, createdAt: string, status: TaskView['status'] = 'succeeded', question = '问题'): TaskView {
-  const v = createTaskView({ taskId: id, kind: 'ask', question, conversationId, createdAt, dataMode: 'mock', now: 0 });
+  const v = createTaskView({ taskId: id, kind: 'ask', question, conversationId, createdAt, dataMode: 'live', now: 0 });
   return { ...v, status, updatedAt: createdAt, answer: '答案', sources: [], evidence: [], angles: [] };
 }
 
@@ -78,6 +78,21 @@ describe('随手问会话历史本机存储（P1 找回）', () => {
     store.record(ask('t1', 'c1', at(1)));
     expect(store.views().map((v) => v.taskId)).toEqual(['t1']);
     expect(existsSync(join(dir, 'qa-history.bin'))).toBe(false);
+  });
+
+  it('旧版示意问答不再读出或写入，保留真实历史', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'kanshan-'));
+    const cipher = xorCipher();
+    const file = join(dir, 'qa-history.bin');
+    const real = ask('real', 'c1', at(1));
+    const demo = { ...ask('demo', 'c2', at(2)), dataMode: 'mock' as const };
+    const mislabeled = { ...ask('mislabeled', 'c3', at(3)), answer: '［示意］测试答案' };
+    writeFileSync(file, cipher.encrypt(JSON.stringify({ v: 1, tasks: [real, demo, mislabeled] })));
+    const store = new QaHistoryStore(dir, cipher);
+    expect(store.views()).toEqual([real]);
+    store.record(demo);
+    store.record(mislabeled);
+    expect(JSON.parse(cipher.decrypt(readFileSync(file))).tasks).toEqual([real]);
   });
 
   it('坏文件或非法条目被忽略', () => {

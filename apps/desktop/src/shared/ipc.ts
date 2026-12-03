@@ -28,7 +28,7 @@ export interface Prefs {
   quickAskShortcut: string | null;
   selectionShortcutEnabled: boolean;
   selectionShortcut: string;
-  /** 已废弃：生效模式只由启动环境决定（KANSHAN_API_MODE=mock 才用演示数据），保留字段只为兼容旧的偏好文件。 */
+  /** 旧版偏好字段，保留以读取已有配置。 */
   demoMode: boolean;
   /** 已废弃：默认 true，普通用户下载即直连真实服务；不再影响生效模式，保留字段只为兼容旧的偏好文件。 */
   useRealService: boolean;
@@ -96,14 +96,12 @@ export type PrefsResult = { ok: true; prefs: Prefs } | { ok: false; prefs: Prefs
 export interface AppInfo {
   version: string;
   platform: string;
-  /** 当前生效模式（环境变量强制或用户选择后的结果），不是环境变量的原始值。 */
+  /** 当前客户端使用的服务协议。 */
   apiMode: ApiMode;
   /** 生效的服务地址（内置默认或环境变量覆盖，不再为 null）。 */
   apiBase: string | null;
-  /** 环境变量强制 http（启动器 / CI）：模式不可在应用内切换。 */
+  /** 应用内可否切换服务模式。 */
   serviceForced: boolean;
-  mockScenario: string | null;
-  mockScenarios: string[];
   /** 选中套装（缺素材时为退回后的套装）6 个动作齐全。 */
   assetsAvailable: boolean;
   /** 6 个动作齐全、可以选用的套装。 */
@@ -215,7 +213,6 @@ export interface DesktopBridge {
     probeService(): Promise<ServiceProbe>;
     /** 用当前体验码领取一次会话，确认真实服务可用（不切换当前客户端会话）。 */
     probeSession(): Promise<SessionProbe>;
-    setMockScenario(name: string): Promise<void>;
     /** 填写 / 清除体验码（null = 清除）。体验码只在主进程，渲染进程读不回原文。 */
     setAccessCode(code: string | null): Promise<{ ok: boolean; message?: string }>;
   };
@@ -232,7 +229,7 @@ export interface DesktopBridge {
     plan(req: PlanRequest): Promise<ApiResult<DecisionPlan>>;
     /** 知乎账号绑定状态（token 只在服务端）。 */
     zhihuAccount(): Promise<ApiResult<ZhihuAccountData>>;
-    /** 发起绑定：主进程校验入口地址后用系统浏览器打开；opened=false 表示没能打开（或演示模式不需要打开）。 */
+    /** 发起绑定：主进程校验入口地址后用系统浏览器打开；opened=false 表示没能打开。 */
     zhihuBind(): Promise<ApiResult<ZhihuBindStart & { opened: boolean }>>;
     zhihuConfirm(attemptId: string, accept: boolean): Promise<ApiResult<ZhihuAccountData>>;
     zhihuUnbind(): Promise<ApiResult<ZhihuAccountData>>;
@@ -308,7 +305,7 @@ export interface DesktopBridge {
     /** 让桌宠递一张今晚的请帖（设置页 / 路演一键触发，不受每天一次的限制）。 */
     invite(): Promise<void>;
   };
-  /** 同路人小屋 · 心事剧场：Mock 返回示意剧本，Live 复用后端检索 / 证据链路找真实回答。note 只用于这一次检索，不落库。 */
+  /** 同路人小屋心事剧场在后端检索知乎回答。note 只用于这一次检索。 */
   heart: {
     stories(mood: string, note: string): Promise<HeartStoriesResult>;
   };
@@ -328,7 +325,6 @@ export const IPC = {
   appOpenExternal: 'app:open-external',
   appProbeService: 'app:probe-service',
   appProbeSession: 'app:probe-session',
-  appSetMockScenario: 'app:set-mock-scenario',
   prefsGet: 'prefs:get',
   prefsSet: 'prefs:set',
   prefsChanged: 'prefs:changed',

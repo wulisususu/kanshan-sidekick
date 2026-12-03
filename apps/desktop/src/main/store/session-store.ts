@@ -47,7 +47,7 @@ function sanitizeTask(v: unknown): PersistedTask | null {
   const t = v as Record<string, unknown>;
   if (!isStr(t.taskId, 80) || !/^[A-Za-z0-9_-]+$/.test(t.taskId)) return null;
   if (t.kind !== 'ask' && t.kind !== 'decision') return null;
-  if (t.dataMode !== 'live' && t.dataMode !== 'cache' && t.dataMode !== 'mock') return null;
+  if (t.dataMode !== 'live' && t.dataMode !== 'cache') return null;
   if (!isStr(t.createdAt, 40) || typeof t.question !== 'string') return null;
   return {
     taskId: t.taskId,

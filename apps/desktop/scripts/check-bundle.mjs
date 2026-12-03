@@ -1,4 +1,4 @@
-// 构建产物检查（执行计划 F1 / F8）：不得包含官方素材、密钥或本机路径。
+// 检查构建产物中的业务样例、演示入口、素材、密钥和本机路径。
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, extname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,10 @@ const SECRET_PATTERNS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----/, '私钥'],
   [/(access[_-]?secret|deepseek[_-]?key|oauth[_-]?token)\s*[:=]\s*['"][^'"]{8,}/i, '疑似硬编码密钥'],
   [/\/home\/[a-z]+\/|C:\\\\Users\\\\/, '本机路径'],
+];
+const DEMO_PATTERNS = [
+  [/示例答主|示例条目|示意剧本|示意账号|示意收藏/, '内置演示内容'],
+  [/MockApiClient|KANSHAN_MOCK_SCENARIO|KANSHAN_ALLOW_SCENARIOS/, '内置演示入口'],
 ];
 
 function walk(dir) {
@@ -25,7 +29,7 @@ function check(file) {
   if (['.gif', '.png', '.jpg', '.jpeg', '.webp'].includes(ext)) problems.push(`${file}: 产物中出现图片素材`);
   if (!['.js', '.cjs', '.mjs', '.html', '.css', '.json'].includes(ext)) return;
   const text = readFileSync(file, 'utf8');
-  for (const [re, label] of SECRET_PATTERNS) if (re.test(text)) problems.push(`${file}: ${label}`);
+  for (const [re, label] of [...SECRET_PATTERNS, ...DEMO_PATTERNS]) if (re.test(text)) problems.push(`${file}: ${label}`);
 }
 
 walk(root);
@@ -38,4 +42,4 @@ if (problems.length) {
   console.error('构建产物检查未通过：\n' + problems.join('\n'));
   process.exit(1);
 }
-console.log('构建产物检查通过：无图片素材、无密钥特征、无本机路径。');
+console.log('构建产物检查通过（演示内容、素材、密钥和本机路径）。');

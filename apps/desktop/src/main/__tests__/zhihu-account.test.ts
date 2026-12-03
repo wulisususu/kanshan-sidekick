@@ -4,7 +4,7 @@ import Ajv2020 from 'ajv/dist/2020.js';
 import addFormats from 'ajv-formats';
 import { parse } from 'yaml';
 import { describe, expect, it } from 'vitest';
-import { MockApiClient } from '../api/mock-client';
+import { MockApiClient } from '../../../tests/fixtures/mock-client';
 import { isAttemptId, isBindOpenUrl, isFavlistId, isOffset, panelOpen } from '../validate';
 
 describe('绑定入口地址校验（主进程只打开这一种地址）', () => {
@@ -61,7 +61,7 @@ describe('演示模式的知乎账号与收藏', () => {
     const bind = await c.zhihuBind();
     if (!bind.ok) throw new Error('bind failed');
     check('ZhihuBindStart', bind.data);
-    expect(bind.data.openUrl).toBeNull();
+    expect(isBindOpenUrl(bind.data.openUrl)).toBe(true);
     const waiting = await c.zhihuAccount();
     if (!waiting.ok) throw new Error();
     check('ZhihuAccountData', waiting.data);

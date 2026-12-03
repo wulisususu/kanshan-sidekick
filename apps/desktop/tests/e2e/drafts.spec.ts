@@ -2,7 +2,8 @@
  * 输入草稿连续性（P1）e2e：随手问 / 帮我拿主意的输入、记忆表单——
  * 关闭面板重开后草稿恢复；发送或明确放弃后清空。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -13,8 +14,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-drafts-'));
-  env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'default';
   return env;
 }
 

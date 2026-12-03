@@ -57,7 +57,6 @@ it('引擎或路由抛出含敏感信息的异常时，日志只记录脱敏字�
     kind: 'ask',
     ownerKey: 'own_test',
     deviceId: 'dev',
-    dataMode: 'mock',
     input: { question },
     engine: async () => {
       const err = new UpstreamError('deepseek', 'unavailable', 500, `upstream said: key=${secret} prompt=${question}`);

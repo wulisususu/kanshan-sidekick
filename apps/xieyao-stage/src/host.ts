@@ -1,5 +1,5 @@
 /**
- * 宿主接口：小岛既能单独跑（浏览器原型，浮层里是标明「示例」的占位），
+ * 宿主接口：小岛既能在浏览器独立运行，
  * 也能被桌面端（apps/desktop 的 stage.html）嵌进去——桌面端在加载 main.ts 之前调用 setHost()，
  * 把真实业务页面（React 组件 + DesktopBridge）挂进宣纸浮层和剧场，并接管颠球最高分的持久化。
  *
@@ -22,7 +22,7 @@ export interface StageHost {
   bests?: { load(game: BestGame): Promise<number>; save(game: BestGame, best: number): void };
   /** 看山序列帧的地址前缀（默认 'kanshan/'；桌面端走 kanshan://stage/ 协议）。 */
   assetBase?: string;
-  /** M7 同路人小屋 · 心事剧场的数据与出口。不给就用内置示意剧本（网页原型）。 */
+  /** 同路人小屋心事剧场的真实数据与出口。 */
   heart?: HeartHost;
   /** M7 岛的记忆灯：桌面端存 prefs.islandLamps（最多 7 条 { day, weather }）；不给就存本机 localStorage。 */
   lamps?: { load(): Promise<IslandLamp[]>; save(list: IslandLamp[]): void };
@@ -42,7 +42,7 @@ export interface HeartNote {
 }
 
 export interface HeartHost {
-  /** 找同路人：Mock 返回示意剧本，Live 走后端检索真实回答（失败降级要说明）。note 只用于这一次检索，不保存。 */
+  /** 在后端检索知乎回答。note 只用于这一次检索，不保存。 */
   stories(mood: MoodId, note: string): Promise<HeartStoriesResult>;
   /** 写给自己：存进「看山记得」。 */
   saveSelf(note: HeartNote): Promise<{ ok: boolean; message?: string }>;
@@ -52,8 +52,6 @@ export interface HeartHost {
   copy?(text: string): Promise<boolean>;
   /** 「看山记得」页签：挂真实页面；不给就显示本页存下的几句。返回卸载函数。 */
   mountMemory?(el: HTMLElement, back: () => void): () => void;
-  /** 数据模式：mock 时卡片上标「示意剧本 · 演示数据」 */
-  mode?(): 'mock' | 'live';
 }
 
 export const host: StageHost = {};

@@ -1,23 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { effectiveApiMode, probeService } from '../api/service-mode';
+import { probeService } from '../api/service-mode';
 import { prefsPatch } from '../validate';
-
-describe('服务模式判定：下载即直连真实服务，Mock 只给开发 / 自动化测试', () => {
-  it('什么都不传（普通用户打包运行）→ 真实服务', () => {
-    expect(effectiveApiMode({})).toBe('http');
-    expect(effectiveApiMode({ apiMode: '', mockScenario: '' })).toBe('http');
-    expect(effectiveApiMode({ apiMode: 'http' })).toBe('http');
-  });
-  it('只有显式 KANSHAN_API_MODE=mock 或 KANSHAN_MOCK_SCENARIO 才用本地演示数据', () => {
-    expect(effectiveApiMode({ apiMode: 'mock' })).toBe('mock');
-    expect(effectiveApiMode({ apiMode: ' MOCK ' })).toBe('mock');
-    expect(effectiveApiMode({ mockScenario: 'default' })).toBe('mock');
-    // 两个都给时 KANSHAN_API_MODE=http 优先
-    expect(effectiveApiMode({ apiMode: 'http', mockScenario: 'default' })).toBe('http');
-    // 不认识的取值不会意外落进演示
-    expect(effectiveApiMode({ apiMode: 'demo' })).toBe('http');
-  });
-});
 
 describe('偏好兼容', () => {
   it('prefsPatch 接受 useRealService / onboardedAt，拒绝错误类型', () => {

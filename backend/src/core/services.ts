@@ -8,14 +8,12 @@ import type { Db } from './db.js';
 import type { DecisionEnginePort, QuickAskEnginePort } from './engines.js';
 import type { Clock } from './http.js';
 import type { IdempotencyStore } from './idempotency.js';
-import type { MockData, MockProfile } from './mock.js';
-import type { MockTransport } from './mock-transport.js';
 import type { ModelPort } from './model/port.js';
 import type { QuotaManager } from './quota.js';
 import type { AppSession, SessionStore } from './session.js';
 import type { SnapshotStore } from './cache.js';
 import type { TaskRuntime } from './tasks/runtime.js';
-import type { DataMode, FeatureFlags } from './types.js';
+import type { FeatureFlags } from './types.js';
 import type { ZhihuPort } from './zhihu/port.js';
 
 export interface LiveEngines {
@@ -35,21 +33,17 @@ export interface AppServices {
   idempotency: IdempotencyStore;
   tasks: TaskRuntime;
   snapshots: SnapshotStore;
-  mock: MockData;
-  mockTransport: MockTransport;
   zhihu: ZhihuPort;
   model: ModelPort;
   liveEngines: LiveEngines;
-  /** 当前数据模式下各功能是否开放（API-01 features）。 */
-  features(mode: Extract<DataMode, 'live' | 'mock'>): FeatureFlags;
+  /** 各功能是否开放（API-01 features）。 */
+  features: FeatureFlags;
 }
 
 declare module 'fastify' {
   interface FastifyInstance extends AppServices {}
   interface FastifyRequest {
     appSession: AppSession | null;
-    /** Mock 模式下本次请求使用的场景 profile（X-Kanshan-Mock-Scenario 或配置默认值）。 */
-    mockProfile: MockProfile | null;
   }
   interface FastifyContextConfig {
     /** 无需匿名会话的公开路由（仅 /sessions、/health）。 */

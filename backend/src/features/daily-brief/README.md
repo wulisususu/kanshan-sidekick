@@ -4,8 +4,8 @@
 
 | 文件 | 说明 |
 |---|---|
-| `routes.ts` | 校验 limit（1–30，默认 30），按数据模式选 Mock / Live；`createLiveBriefService()` 由 app.ts 建一份，与题包调度共享热榜缓存 |
-| `service.ts` | `MockBriefService`（共享 Mock）、`LiveBriefService`（真实热榜 + 缓存 + 降级） |
+| `routes.ts` | 校验 limit（1–30，默认 30）；`createLiveBriefService()` 由 app.ts 建一份，与题包调度共享热榜缓存 |
+| `service.ts` | `LiveBriefService`（知乎热榜、缓存与降级） |
 | `mapper.ts` | `ZhihuHotListItem → HotTopic` |
 | `deps.ts` | 可用的公共能力：`ZhihuPort.hotList`、`QuotaManager`（资源 `hotList`）、持久化 `TtlCache`、`Clock` |
 

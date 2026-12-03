@@ -6,7 +6,7 @@ import { app, BrowserWindow, globalShortcut, ipcMain, nativeImage, net, powerMon
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { IPC, type AppInfo, type JuggleResult, type LaterCard, type PrefsResult, type SessionProbe } from '../shared/ipc';
-import { effectiveApiMode, probeService } from './api/service-mode';
+import { probeService } from './api/service-mode';
 import { isTerminal, type ApiResult } from '../shared/api/types';
 import type { ServiceStatus } from '../shared/pet/animation';
 import { dueReminders, localDay } from '../shared/memory';
@@ -14,13 +14,10 @@ import { doneBubbleText } from '../shared/people';
 import { inviteDue } from '../shared/heart';
 import { heartStories } from './heart';
 import type { TaskView } from '../shared/task/model';
-import { scenarioNames } from '../shared/mock/scenarios';
 import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
 import { ACCESS_CODE_RE, AccessCodeStore } from './store/access-code-store';
 import { effectiveOutfit, type Outfit } from '../shared/pet/outfit';
-import type { ApiClient } from './api/client';
 import { HttpApiClient } from './api/http-client';
-import { MockApiClient } from './api/mock-client';
 import { ServiceMonitor } from './api/service-monitor';
 import { TaskRuntime } from './api/task-runtime';
 import { SessionRecorder } from './store/session-recorder';
@@ -45,10 +42,6 @@ const DEFAULT_API_BASE = 'https://kanshan.wulisu.icu';
 const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
 /** 生效服务地址（env 覆盖 > 内置默认）。 */
 const apiBase = () => API_BASE ?? DEFAULT_API_BASE;
-/** 默认真实服务；只有开发 / 自动化测试显式传 KANSHAN_API_MODE=mock（或 KANSHAN_MOCK_SCENARIO）才走本地演示数据。 */
-const envMode = effectiveApiMode({ apiMode: process.env.KANSHAN_API_MODE, mockScenario: process.env.KANSHAN_MOCK_SCENARIO });
-let mockScenario: string | null = process.env.KANSHAN_MOCK_SCENARIO ?? 'default';
-
 let prefs: PrefsStore;
 let windows: WindowManager;
 let deviceId = '';
@@ -67,22 +60,14 @@ function persistSession(immediate = false): void {
 }
 let service: ServiceMonitor;
 let tray: Tray | null = null;
-let httpClient: HttpApiClient | null = null;
-let mockClient: ApiClient | null = null;
+let httpClient: HttpApiClient;
 let availableOutfits: Outfit[] = [];
 let accessStore: AccessCodeStore | null = null;
 const ENV_ACCESS_CODE = process.env.KANSHAN_ACCESS_CODE?.trim() || null;
 let accessCode: string | null = null;
 let accessSource: AppInfo['accessCode'] = 'none';
 
-/** whenReady 里装配：首次需要 http 客户端时惰性创建（SessionStore + HttpApiClient + SessionRecorder）。 */
-let ensureHttpClient: (() => HttpApiClient) | null = null;
-
-function client(): ApiClient {
-  // 模式只由启动环境决定（见 envMode）：偏好里旧的 useRealService / demoMode 不再影响，用户界面也没有切换入口。
-  if (envMode === 'http' && ensureHttpClient) return ensureHttpClient();
-  return mockClient!;
-}
+const client = () => httpClient;
 
 const platformName = (): 'windows' | 'macos' | 'linux' =>
   process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'macos' : 'linux';
@@ -100,10 +85,7 @@ function appInfo(): AppInfo {
     platform: process.platform,
     apiMode: client().mode,
     apiBase: apiBase(),
-    // 模式由启动环境决定，应用内不可切换
     serviceForced: true,
-    mockScenario: client().mode === 'mock' ? mockScenario : null,
-    mockScenarios: isDev || process.env.KANSHAN_ALLOW_SCENARIOS === '1' ? scenarioNames() : [],
     assetsAvailable: effectiveOutfit(prefs.get().outfit, availableOutfits) !== null,
     outfits: availableOutfits,
     accessCode: accessSource,
@@ -115,7 +97,7 @@ function appInfo(): AppInfo {
 
 /**
  * 真实领取一次会话，作为“可连接”的校验（匿名 deviceId 即可，不需要体验码；有应急体验码时一并带上）。
- * 使用一次性客户端，不污染当前 mock/http 客户端的会话；超时由 AbortSignal 控制。
+ * 使用一次性客户端，不影响当前会话；超时由 AbortSignal 控制。
  */
 async function probeRealSession(): Promise<SessionProbe> {
   const started = Date.now();
@@ -295,14 +277,10 @@ function registerIpc(): void {
       accessCode = v;
       accessSource = accessStore.save(v) ? 'saved' : 'session';
     }
-    // 已在真实模式时立刻按新体验码重领会话；仍处演示时留待切换后首次请求生效。
+    // 下次请求使用新的体验码重新领取会话。
     httpClient?.resetSession();
     return { ok: true, message: accessSource === 'session' ? '系统安全存储不可用：体验码只在本次运行有效' : undefined };
   });
-  h(IPC.appSetMockScenario, (_e, name: unknown) => {
-    if (typeof name === 'string' && scenarioNames().includes(name) && appInfo().mockScenarios.length > 0) mockScenario = name;
-  });
-
   h(IPC.prefsGet, () => prefs.get());
   h(IPC.prefsSet, (_e, patch: unknown) => setPrefs(patch));
   h(IPC.prefsResetPet, () => windows.resetPetPosition());
@@ -320,11 +298,8 @@ function registerIpc(): void {
   h(IPC.apiZhihuBind, async () => {
     const r = await client().zhihuBind();
     if (!r.ok) return r;
-    let opened = false;
-    if (r.data.openUrl !== null) {
-      if (!v.isBindOpenUrl(r.data.openUrl)) return { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '服务返回的绑定地址不安全，已拒绝打开', retryable: false }, status: null };
-      opened = await windows.openExternal(r.data.openUrl);
-    }
+    if (!v.isBindOpenUrl(r.data.openUrl)) return { ok: false as const, error: { code: 'INTERNAL_ERROR' as const, message: '服务返回的绑定地址不安全，已拒绝打开', retryable: false }, status: null };
+    const opened = await windows.openExternal(r.data.openUrl);
     return { ...r, data: { ...r.data, opened } };
   });
   h(IPC.apiZhihuConfirm, (_e, attemptId: unknown, accept: unknown) =>
@@ -547,8 +522,6 @@ app.whenReady().then(() => {
     encrypt: (s) => safeStorage.encryptString(s),
     decrypt: (b) => safeStorage.decryptString(b),
   });
-  mockClient = new MockApiClient({ scenario: () => mockScenario });
-  // 体验码存储无条件创建：演示模式下也能先保存体验码，首次使用向导里选择「开始体验」时即开即用。
   accessStore = new AccessCodeStore(userData, {
     available: cipherAvailable,
     encrypt: (s) => safeStorage.encryptString(s),
@@ -561,34 +534,25 @@ app.whenReady().then(() => {
     accessCode = accessStore.load();
     accessSource = accessCode ? 'saved' : 'none';
   }
-  // http 客户端：默认真实模式下启动即建（自动领取匿名会话）。
-  let httpEnsured = false;
-  ensureHttpClient = () => {
-    if (!httpEnsured) {
-      httpEnsured = true;
-      sessionStore = new SessionStore(userData, {
-        available: cipherAvailable,
-        encrypt: (s) => safeStorage.encryptString(s),
-        decrypt: (b) => safeStorage.decryptString(b),
-      });
-      const loaded = sessionStore.load();
-      if (loaded.ok) sessionState = loaded.state;
-      else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
-      httpClient = new HttpApiClient({
-        baseUrl: apiBase(),
-        fetch: (input, init) => net.fetch(input, init),
-        sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
-        initialToken: sessionState.token,
-        onToken: (token) => {
-          sessionState = { ...sessionState, token };
-          recorder?.setToken(token);
-        },
-      });
-      recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
-    }
-    return httpClient!;
-  };
-  if (envMode === 'http') ensureHttpClient();
+  sessionStore = new SessionStore(userData, {
+    available: cipherAvailable,
+    encrypt: (s) => safeStorage.encryptString(s),
+    decrypt: (b) => safeStorage.decryptString(b),
+  });
+  const loaded = sessionStore.load();
+  if (loaded.ok) sessionState = loaded.state;
+  else console.warn('系统安全存储不可用：关闭应用后进行中的任务无法跨重启恢复（不会改用明文保存）');
+  httpClient = new HttpApiClient({
+    baseUrl: apiBase(),
+    fetch: (input, init) => net.fetch(input, init),
+    sessionRequest: () => ({ deviceId, appVersion: app.getVersion(), platform: platformName(), demoMode: false, ...(accessCode ? { accessCode } : {}) }),
+    initialToken: sessionState.token,
+    onToken: (token) => {
+      sessionState = { ...sessionState, token };
+      recorder?.setToken(token);
+    },
+  });
+  recorder = new SessionRecorder(sessionStore, sessionState, () => runtime.persistable());
 
   const assetSets = resolveAssetSets();
   availableOutfits = completeOutfits(assetSets);
@@ -618,8 +582,8 @@ app.whenReady().then(() => {
     },
     onFinished: onTaskFinished,
   });
-  // 恢复上次退出时还在进行的真实任务（演示数据不恢复；先续期会话再查快照，见 TaskRuntime.restore）。
-  if (httpClient && envMode === 'http' && sessionState.tasks.length) runtime.restore(sessionState.tasks);
+  // 恢复上次退出时还在进行的任务，先续期会话再查快照。
+  if (sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
   prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
   registerIpc();
@@ -627,8 +591,6 @@ app.whenReady().then(() => {
   createTray();
   registerQuickAsk(prefs.get().quickAskShortcut);
   registerMenuShortcut();
-
-  // 不再自动弹首次使用向导：下载打开就直连真实服务，没有要填的体验码、也没有要选的演示模式。
 
   // 热榜缓存（供颠球掉落卡使用，不额外请求上游）
   const refreshBriefCache = async () => {

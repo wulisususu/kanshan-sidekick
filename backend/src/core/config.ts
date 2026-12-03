@@ -8,9 +8,6 @@ import { dirname, isAbsolute, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { assertUpstreamBase } from './upstream.js';
 
-export type DataMode = 'live' | 'cache' | 'mock';
-export type ServerMode = 'mock' | 'live';
-
 export class Secret {
   readonly #value: string;
   constructor(value: string) {
@@ -55,13 +52,6 @@ export interface AppConfig {
   host: string;
   port: number;
   logLevel: string;
-  /** mock：所有业务数据来自 contracts/mock（dataMode=mock）；live：走真实适配器（尚未接入的能力返回明确错误）。 */
-  mode: ServerMode;
-  /** live 模式下是否允许会话以 demoMode=true 申请演示数据（规范 2.3：默认关闭）。 */
-  allowDemoSessions: boolean;
-  mockScenario: string;
-  /** Mock 事件脚本时间轴倍率；1 为原速，测试可设 0.01。 */
-  mockTimeScale: number;
   databasePath: string;
   contractsDir: string;
   sessionTtlMinutes: number;
@@ -308,14 +298,12 @@ export function oauthMissing(c: AppConfig): string[] {
   return out;
 }
 
-/** live 模式下账号绑定是否对外开放。 */
-export const oauthReady = (c: AppConfig): boolean => c.mode === 'live' && oauthMissing(c).length === 0;
+/** 知乎账号绑定是否对外开放。 */
+export const oauthReady = (c: AppConfig): boolean => oauthMissing(c).length === 0;
 
 export function loadConfig(env: Env = process.env): AppConfig {
   const nodeEnv = str(env, 'NODE_ENV', 'development');
   if (!['development', 'test', 'production'].includes(nodeEnv)) throw new ConfigError('NODE_ENV 必须是 development、test 或 production');
-  const mode = str(env, 'KANSHAN_MODE', 'mock');
-  if (mode !== 'mock' && mode !== 'live') throw new ConfigError('KANSHAN_MODE 必须是 mock 或 live');
   const timeZone = str(env, 'QUOTA_TIME_ZONE', 'Asia/Shanghai');
   if (!validTimeZone(timeZone)) throw new ConfigError('QUOTA_TIME_ZONE 不是有效的 IANA 时区');
 
@@ -325,10 +313,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
     host: str(env, 'HOST', '127.0.0.1'),
     port: int(env, 'PORT', 8787, 0, 65535),
     logLevel: str(env, 'LOG_LEVEL', nodeEnv === 'test' ? 'silent' : 'info'),
-    mode,
-    allowDemoSessions: bool(env, 'ALLOW_DEMO_SESSIONS', false),
-    mockScenario: str(env, 'KANSHAN_MOCK_SCENARIO', 'default'),
-    mockTimeScale: num(env, 'KANSHAN_MOCK_TIME_SCALE', 1, 0, 10),
     databasePath: path(env, 'DATABASE_PATH', 'data/kanshan.db'),
     contractsDir: path(env, 'KANSHAN_CONTRACTS_DIR', '../contracts'),
     sessionTtlMinutes: int(env, 'SESSION_TTL_MINUTES', 120, 5, 24 * 60),
@@ -390,9 +374,6 @@ export function loadConfig(env: Env = process.env): AppConfig {
     },
   };
 
-  if (config.env === 'production' && config.mode === 'mock') {
-    throw new ConfigError('生产环境不能以 KANSHAN_MODE=mock 启动：演示数据不能伪装成真实服务');
-  }
   if (config.env === 'production') {
     // 本机 http 只给测试替身用；替身数据一旦进了生产库，就会以 live / cache 的名义返回给用户。
     for (const [key, base] of [['ZHIHU_API_BASE', config.zhihu.baseUrl], ['DEEPSEEK_API_BASE', config.deepseek.baseUrl], ['ZHIHU_OAUTH_BASE', config.zhihuOAuth.baseUrl]] as const) {
@@ -407,10 +388,9 @@ export const OFFICIAL_DEEPSEEK_BASE = 'https://api.deepseek.com';
 export const OFFICIAL_ZHIHU_OAUTH_BASE = 'https://openapi.zhihu.com';
 
 /**
- * live 模式下能力不完整时的启动提示（只说缺什么、影响什么，不含密钥值）。mock 模式返回空数组。
+ * 能力不完整时的启动提示（只说缺什么、影响什么，不含密钥值）。
  */
 export function liveWarnings(c: AppConfig): string[] {
-  if (c.mode !== 'live') return [];
   const out: string[] = [];
   if (!c.zhihu.accessSecret) {
     out.push('未配置 ZHIHU_ACCESS_SECRET：今日看山报只能返回 24 小时内的旧缓存，高赞题包不会刷新，随手问和帮我拿主意关闭（FEATURE_DISABLED）');
@@ -443,9 +423,6 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
   return {
     env: c.env,
     version: c.version,
-    mode: c.mode,
-    mockScenario: c.mode === 'mock' ? c.mockScenario : undefined,
-    allowDemoSessions: c.allowDemoSessions,
     zhihu: c.zhihu.accessSecret ? 'configured' : 'missing',
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
     zhihuOAuth: oauthReady(c) ? 'ready' : c.zhihuOAuth.enabled ? 'incomplete' : 'off',

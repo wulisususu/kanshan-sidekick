@@ -36,7 +36,7 @@ export const usePanel = create<PanelState>((set) => ({
     void bridge.service.status().then((service) => set({ service }));
     void bridge.tasks.list().then((list) => set({ tasks: Object.fromEntries(list.map((t) => [t.taskId, t])) }));
     const offs = [
-      // 偏好变化也可能影响 AppInfo（useRealService 切换后 apiMode 变了）：一并刷新，全局演示提示条不滞留。
+      // 一并刷新与偏好相关的套装和素材状态。
       bridge.prefs.onChange((prefs) => {
         set({ prefs });
         void bridge.app.info().then((info) => set({ info }));

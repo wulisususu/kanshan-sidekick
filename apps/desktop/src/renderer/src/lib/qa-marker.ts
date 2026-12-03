@@ -9,7 +9,8 @@ export interface QaConvMarker {
 export function readQaMarker(): QaConvMarker {
   try {
     const m = JSON.parse(localStorage.getItem(QA_CONV_KEY) ?? 'null') as QaConvMarker | null;
-    if (m && typeof m.startedAt === 'string') return m;
+    // 旧客户端的本地示例会话使用顺序编号，服务端会话使用随机 ID。
+    if (m && typeof m.startedAt === 'string' && !/^conv_\d{1,10}$/.test(m.conversationId ?? '')) return m;
   } catch {
     /* 读不到就开新会话 */
   }

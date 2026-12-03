@@ -3,7 +3,8 @@
  * - 分析进行中带入的新问题独立保存，当前任务结束后仍可继续；点“返回/换个问题”不丢。
  * - 多个分歧的“记下我的倾向”各自保存，关闭重开后仍然保留（在折叠的「观点与分歧」里）。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -12,8 +13,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-decision-pending-'));
-  env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'default';
   return env;
 }
 

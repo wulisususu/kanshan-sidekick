@@ -7,7 +7,7 @@ import { Button, PanelPage, Tag } from '../../design-system';
 import { PetStill } from '../../design-system/PetStill';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
-import { readCachedPack } from './HighVote';
+import { readCachedPack } from '../../lib/highvote-progress';
 
 export function Playground({ navigate, close, toast }: PageProps) {
   const prefs = usePanel((s) => s.prefs);

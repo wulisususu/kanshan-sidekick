@@ -56,6 +56,9 @@ echo "校验通过：$(grep -E "Tests +[0-9]+ passed" /tmp/kanshan-ci-test.log |
 
 echo "== 3/6 同步代码（提交 $SHA）=="
 rsync -a --delete --exclude=node_modules --exclude=dist --exclude=data --exclude=.git --exclude=.deployed-commit \
+  --filter='-s /backend/test/***' --filter='-s /backend/scripts/fake-upstream.mjs' --filter='-s /backend/scripts/e2e-desktop-client.ts' \
+  --include='/backend/' --include='/contracts/' --include='/contracts/openapi.yaml' --filter='-s /contracts/***' \
+  --include='/deploy/' --filter='-s /*' \
   "$SRC/" "$APP_DIR/"
 chown -R kanshan:kanshan "$APP_DIR"
 chmod +x "$APP_DIR"/deploy/china/*.sh "$APP_DIR"/deploy/*.sh 2>/dev/null || true

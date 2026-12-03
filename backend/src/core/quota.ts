@@ -1,7 +1,7 @@
 /**
  * 额度管理（V1.2 §5.3/§5.4，规范 API-03）。
  * - 后端自建每日计数（官方 quota 显示有延迟，只用于 calibrate 校准）；
- * - 全局资源保留 max(reserveMin, ceil(limit × reserveRatio)) 给开发、演示与异常；
+ * - 全局资源保留 max(reserveMin, ceil(limit × reserveRatio)) 给维护与异常处理；
  * - 设备级上限（直答每设备每天 5 次；公开免码模式下随手问 / 拿主意计划 / 分析每设备每天若干次）按会话的计数主体计
  *   （有体验码按体验码，否则按 deviceId）；deviceId 是客户端自报的，所以再叠一层按出口 IP 的每日上限，防止换 deviceId 绕过；
  * - IP 级计数只用于防刷，不出现在 /usage 里（契约只有 global / device 两种范围）；

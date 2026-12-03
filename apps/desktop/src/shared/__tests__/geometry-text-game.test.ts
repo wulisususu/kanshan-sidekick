@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { placePanel, clampIntoWorkArea } from '../geometry/panel';
 import { prepareText, checkQuestion } from '../text/limit';
 import { applyTopicFilter } from '../brief/keywords';
-import { MOCK_PACK, MOCK_TOPICS } from '../mock/fixtures';
+import { MOCK_PACK, MOCK_TOPICS } from '../../../tests/fixtures/mock-fixtures';
 import { answer, isPlayable, isResumable, revealedAuthor, startGame, toPrompt, currentQuestion } from '../game/highVote';
 import { kick, serve, step } from '../game/juggle';
 import { dilate, hit, maskFromAlpha } from '../pet/hitmap';

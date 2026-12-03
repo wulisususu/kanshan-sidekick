@@ -5,7 +5,7 @@
  * 走真实的 HttpZhihuAdapter / DeepSeekModel 代码路径，而不访问外网、不消耗真实额度。
  *
  * 用法：node scripts/fake-upstream.mjs [port]（默认 18931），然后以
- *   KANSHAN_MODE=live ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
+ *   ZHIHU_API_BASE=http://127.0.0.1:18931 DEEPSEEK_API_BASE=http://127.0.0.1:18931
  *   ZHIHU_ACCESS_SECRET=<任意测试值> DEEPSEEK_API_KEY=<任意测试值> 启动后端。
  * 控制：POST /__control {"zhihuDirect":"ok|rate_limit|error","search":"ok|error|empty|quota","hot":"ok|error|empty|quota","deepseekJson":"ok|invalid|error|balance"}
  *       决策语义核对（系统提示词含“事实核对助手”）一律判为支持，只用于走通协议。

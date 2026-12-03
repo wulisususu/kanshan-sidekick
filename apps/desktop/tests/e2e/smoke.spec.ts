@@ -2,7 +2,8 @@
  * Electron 冒烟测试（Mock 模式）。在 Linux / Xvfb 上验证三窗口启动、面板各页面与关键状态。
  * 鼠标穿透、拖放、焦点交还等需要 Windows / macOS 真机验证（INTERACTION_MAP 第 16 节），这里不覆盖。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -34,8 +35,7 @@ test.beforeAll(async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-e2e-'));
-  env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'default';
   app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
 });
 
@@ -55,7 +55,7 @@ test('桌宠窗口启动，安全边界生效', async () => {
   await pet.screenshot({ path: join(SHOTS, '01-pet.png') });
 });
 
-test('随手问：流式回答 + 知乎来源 + 演示数据标签', async () => {
+test('随手问：流式回答与知乎来源', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'quick-ask' }));
   const panel = await windowByPath('panel');
@@ -67,7 +67,7 @@ test('随手问：流式回答 + 知乎来源 + 演示数据标签', async () =>
   await expect(panel.getByText('停止生成')).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '02-quickask-streaming.png') });
   await expect(panel.getByText(/两者也可以结合使用/)).toBeVisible({ timeout: 20_000 });
-  await expect(panel.getByText('演示数据').first()).toBeVisible();
+  await expect(panel.getByText('演示数据', { exact: true })).toHaveCount(0);
   await panel.screenshot({ path: join(SHOTS, '03-quickask-done.png') });
 });
 
@@ -259,7 +259,7 @@ test('极光套装：设置里切换后桌宠立即换装，6 个动作都能完
   await pet.evaluate((o) => window.kanshan.prefs.set({ outfit: o }), before);
 });
 
-test('知乎账号（演示）：绑定需确认 → 我的收藏 → 选一篇带去随手问导读；解除绑定后收藏不可读', async () => {
+test('知乎账号：绑定需确认 → 我的收藏 → 选一篇带去随手问导读；解除绑定后收藏不可读', async () => {
   const pet = await windowByPath('pet');
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'settings' }));
   const panel = await windowByPath('panel');
@@ -267,8 +267,8 @@ test('知乎账号（演示）：绑定需确认 → 我的收藏 → 选一篇�
   await panel.getByRole('button', { name: '绑定知乎账号' }).click();
   // 回调成功后必须由用户确认账号
   await expect(panel.getByText('授权得到的是这个知乎账号，是你本人吗？')).toBeVisible();
-  await expect(panel.getByText('［示意］演示账号')).toBeVisible();
-  await expect(panel.getByText(/演示数据/).first()).toBeVisible();
+  await expect(panel.getByText('本地校验账号')).toBeVisible();
+  await expect(panel.getByText(/演示数据/)).toHaveCount(0);
   await panel.getByRole('button', { name: '是我，确认绑定' }).click();
   await expect(panel.getByRole('button', { name: '解除绑定' })).toBeVisible();
   await panel.screenshot({ path: join(SHOTS, '14-zhihu-account.png') });
@@ -280,10 +280,10 @@ test('知乎账号（演示）：绑定需确认 → 我的收藏 → 选一篇�
   await panel.screenshot({ path: join(SHOTS, '15-favorites.png') });
 
   await panel.getByRole('radiogroup', { name: '收藏视图' }).getByRole('radio', { name: '收藏夹' }).click();
-  await panel.getByRole('button', { name: /［示意］空收藏夹/ }).click();
+  await panel.getByRole('button', { name: /空收藏夹/ }).click();
   await expect(panel.getByText('这里没有可以显示的内容')).toBeVisible();
   await panel.getByRole('button', { name: '返回' }).click();
-  await panel.getByRole('button', { name: /［示意］学习资料/ }).click();
+  await panel.getByRole('button', { name: /学习资料/ }).click();
   await panel.locator('.list-item:has(.clamp-2)').first().click();
   await expect(panel.getByRole('button', { name: /让看山导读/ })).toBeVisible();
   await panel.getByRole('button', { name: /让看山导读/ }).click();

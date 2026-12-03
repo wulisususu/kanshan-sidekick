@@ -1,11 +1,12 @@
 /**
  * 公开免码模式的防刷配额：随手问 / 拿主意（计划、分析、深入）/ 心事剧场（复用拿主意）在真实数据下
  * 按「单设备每日 + 单 IP 每日 + 每 IP 每分钟」三层限住；全局硬封顶仍是上游资源（generalModel / zhihuSearch / zhihuDirect）。
- * 演示数据不扣；同一 Idempotency-Key 重放不重复扣；单设备与单 IP 同一事务里扣，任何一层不够都一项不扣。
+ * 同一 Idempotency-Key 重放不重复扣；单设备与单 IP 同一事务里扣，任何一层不够都一项不扣。
  */
 import type { FastifyInstance } from 'fastify';
 import { afterEach, describe, expect, it } from 'vitest';
 import { expectContract, makeApp, newSession, type TestSession } from '../helpers.js';
+import { scriptedEngines } from '../scripted-engines.js';
 
 let app: FastifyInstance;
 afterEach(async () => {
@@ -20,24 +21,8 @@ const decide = (s: TestSession) =>
   post(s, '/decision', { question: '要不要换工作？', planId: 'p', angles: [{ angleId: 'a1', query: '换工作' }, { angleId: 'a2', query: '跳槽后悔' }], depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null });
 const usage = async (s: TestSession) => (await app.inject({ method: 'GET', url: '/api/v1/usage', headers: s.auth })).json().data.resources as { key: string; used: number; remaining: number; scope: string }[];
 
-/** live 模式 + 用演示引擎代替真实上游（只验配额，不碰网络） */
 async function liveApp(env: Record<string, string>) {
-  const { mockDecisionEngine, mockAskEngine } = await import('../../src/core/engines.js');
-  let data!: FastifyInstance['mock'];
-  app = await makeApp(
-    { KANSHAN_MODE: 'live', ...env },
-    {
-      liveEngines: {
-        decision: {
-          plan: async ({ question }) => data.angles(question),
-          run: (ctx) => mockDecisionEngine(data, data.profile('default'), 0.01).run(ctx),
-          deepen: async () => undefined,
-        },
-        ask: { run: (ctx, hooks) => mockAskEngine(data, data.profile('default'), 0.01).run(ctx, hooks) },
-      },
-    },
-  );
-  data = app.mock;
+  app = await makeApp(env, { liveEngines: scriptedEngines() });
 }
 
 describe('公开免码模式的防刷配额', () => {
@@ -116,13 +101,4 @@ describe('公开免码模式的防刷配额', () => {
     expect((await app.inject({ method: 'GET', url: '/api/v1/usage', headers: s.auth })).statusCode).toBe(200);
   });
 
-  it('演示数据不扣单设备 / 单 IP 配额', async () => {
-    app = await makeApp({ QUOTA_ASK_PER_DEVICE: '1', QUOTA_AI_TASKS_PER_IP: '1' });
-    const s = await newSession(app);
-    for (let i = 0; i < 3; i++) {
-      const r = await ask(s);
-      expect(r.statusCode).toBe(202);
-      expect(r.json().meta.dataMode).toBe('mock');
-    }
-  });
 });

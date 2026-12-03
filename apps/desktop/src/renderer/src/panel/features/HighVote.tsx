@@ -7,22 +7,12 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties }
 import type { GamePack, OptionId } from '../../../../shared/api/types';
 import { answer, currentQuestion, isFinished, isResumable, keyAction, next, recordLean, revealedAuthor, roundProgress, shouldSummarize, startGame, toPrompt, type GameState } from '../../../../shared/game/highVote';
 import { bridge } from '../../lib/bridge';
-import { clearHighVoteProgress, readHighVoteProgress, saveHighVoteProgress, type HighVoteProgress } from '../../lib/highvote-progress';
+import { HIGHVOTE_PACK_KEY, clearHighVoteProgress, readCachedPack, readHighVoteProgress, saveHighVoteProgress, type HighVoteProgress } from '../../lib/highvote-progress';
 import { decorativeMotion } from '../../lib/appearance';
 import { author, count, dateLabel, errorText, hhmm } from '../../lib/format';
 import { Banner, Button, DataTag, PanelPage, StateView, Tag } from '../../design-system';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
-
-const PACK_KEY = 'kanshan.highvote.pack';
-
-export function readCachedPack(): GamePack | null {
-  try {
-    return JSON.parse(localStorage.getItem(PACK_KEY) ?? 'null') as GamePack | null;
-  } catch {
-    return null;
-  }
-}
 
 function useCountUp(target: number, run: boolean): number {
   const [v, setV] = useState(run ? 0 : target);
@@ -175,7 +165,7 @@ export function HighVote({ navigate, close, toast }: PageProps) {
         setPack(current);
         if (current.questions.length > 0) {
           try {
-            localStorage.setItem(PACK_KEY, JSON.stringify(current));
+            localStorage.setItem(HIGHVOTE_PACK_KEY, JSON.stringify(current));
           } catch {
             /* 本机题包缓存失败不影响本局 */
           }

@@ -6,7 +6,6 @@ import {
   HOTLINES, ISLAND_GREETING, MAX_LAMPS, MOODS, SIT_LINES, addLamp, canGreet, clearSkyAt, detectCrisis, easeWeather, extractFollowup, isLampList, isLateNight,
   lampLabel, laterText, nextTarget, noFollowupLine, openingLine, searchQuery, storyText, tidyText, votesLine, weatherFor, withIslandGreeting,
 } from '../../../../xieyao-stage/src/heart/logic';
-import { sampleStories } from '../../../../xieyao-stage/src/heart/samples';
 
 const at = (h: number, m = 0) => new Date(2026, 10, 29, h, m);
 
@@ -78,10 +77,6 @@ describe('诚实的「后来呢」', () => {
     expect(storyText(real)).toBe('那年我在出租屋里熬了一整个冬天，每天都觉得撑不下去。');
     expect(storyText(real)).not.toContain('更新');
     expect(laterText(real)).toBe('更新：现在搬到了有阳光的房子，养了一只猫。');
-    // 示意剧本：经历和后续本来就分开放
-    const sample = sampleStories('tired')[0]!;
-    expect(storyText(sample)).toBe(sample.excerpt);
-    expect(laterText(sample)).toBe(sample.followup);
     // 没有后续：第 3 幕拿到 null，界面走「TA 后来没再更新」
     expect(laterText({ excerpt: '我只是想说，那天晚上我一个人在江边坐到了天亮，什么都没想。', followup: null })).toBeNull();
   });
@@ -125,25 +120,7 @@ describe('岛的记忆灯', () => {
   });
 });
 
-describe('示意剧本与听雨亭文案', () => {
-  it('6 种心情都有 2–3 扇标［示意］的窗，没有原文链接；有后续与无后续两种都有', () => {
-    let withF = 0, without = 0;
-    for (const m of MOODS) {
-      const list = sampleStories(m.id);
-      expect(list.length).toBeGreaterThanOrEqual(2);
-      expect(list.length).toBeLessThanOrEqual(3);
-      for (const s of list) {
-        expect(s.sample).toBe(true);
-        expect(s.url).toBe('');
-        expect(s.questionUrl).toMatch(/^https:\/\/www\.zhihu\.com\/search\?/);
-        expect(s.voteUpCount).toBeGreaterThan(0);
-        expect(detectCrisis(s.excerpt)).toBe(false);
-        if (s.followup) withF++; else without++;
-      }
-    }
-    expect(withF).toBeGreaterThan(3);
-    expect(without).toBeGreaterThan(3);
-  });
+describe('听雨亭文案', () => {
   it('听雨亭固定文案池 8–10 句，不说教', () => {
     expect(SIT_LINES.length).toBeGreaterThanOrEqual(8);
     expect(SIT_LINES.length).toBeLessThanOrEqual(10);
@@ -160,12 +137,12 @@ describe('写给下一个同路人', () => {
     expect(withIslandGreeting('   ', 'breathe', true)).toBe('   ');
   });
   it('真实回答有问题页时，如实告诉用户将打开哪个知乎问题', () => {
-    const t = nextTarget({ sample: false, questionUrl: 'https://www.zhihu.com/question/104', url: 'https://www.zhihu.com/question/104/answer/4', questionTitle: '特别累的时候怎么办？' });
+    const t = nextTarget({ questionUrl: 'https://www.zhihu.com/question/104', url: 'https://www.zhihu.com/question/104/answer/4', questionTitle: '特别累的时候怎么办？' });
     expect(t.url).toBe('https://www.zhihu.com/question/104');
     expect(t.line).toContain('将打开知乎原问题：《特别累的时候怎么办？》');
-    const s = nextTarget(sampleStories('calm')[0]!);
-    expect(s.line).not.toContain('原问题：《');
-    expect(s.url).toContain('zhihu.com/search');
+    const answer = nextTarget({ questionUrl: null, url: 'https://www.zhihu.com/question/104/answer/4', questionTitle: '问题' });
+    expect(answer.url).toBe('https://www.zhihu.com/question/104/answer/4');
+    expect(answer.line).toContain('打开 TA 的知乎回答');
     expect(nextTarget(null).url).toBe('');
   });
 });

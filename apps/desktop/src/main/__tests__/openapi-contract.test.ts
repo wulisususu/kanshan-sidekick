@@ -43,7 +43,8 @@ it('validates every shared event and HTTP fixture against OpenAPI schemas', () =
   for (const [name, schema] of Object.entries(fixtures)) {
     const response = JSON.parse(readFileSync(resolve(mockRoot, 'fixtures', `${name}.json`), 'utf8'));
     validateSchema(schema, response.data, name);
-    validateSchema('SuccessMeta', response.meta, name);
+    const dataMode = name === 'brief-stale' || name.startsWith('game-') ? 'cache' : 'live';
+    validateSchema('SuccessMeta', { ...response.meta, dataMode }, name);
   }
   const sources = JSON.parse(readFileSync(resolve(mockRoot, 'fixtures/ask-sources.json'), 'utf8'));
   validateSchema('AskSourcesEvent', sources.data, 'ask-sources');

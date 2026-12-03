@@ -4,7 +4,7 @@
 临时运行一个命令：密钥只放进子进程的环境变量 ZHIHU_ACCESS_SECRET，不打印、不写文件、不进命令行参数。
 
 用法：python3 scripts/with-keyring-secret.py -- <命令> [参数...]
-例：  python3 scripts/with-keyring-secret.py -- env KANSHAN_MODE=live node dist/index.js
+例：  python3 scripts/with-keyring-secret.py -- node dist/index.js
 
 - 只读取属性为 service=zhihu-cli、username=access-secret 的那一项（zhihu-cli auth set 写入的位置）；
 - 凭证库被锁定时不尝试解锁，直接退出并提示（需要用户在桌面会话里解锁）；

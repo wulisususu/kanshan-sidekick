@@ -22,7 +22,7 @@ import { transaction } from './db.js';
 import { AppError } from './errors.js';
 import { newId, newToken, sha256 } from './ids.js';
 import type { Clock } from './http.js';
-import type { DataMode, FeatureFlags, SessionRequest } from './types.js';
+import type { FeatureFlags, SessionRequest } from './types.js';
 
 export interface AppSession {
   sessionId: string;
@@ -31,7 +31,6 @@ export interface AppSession {
   deviceId: string;
   platform: string;
   appVersion: string;
-  demo: boolean;
   expiresAt: number;
   /** 领取会话时用的体验码标签；未用体验码为 null。 */
   accessLabel: string | null;
@@ -48,6 +47,7 @@ interface SessionRow {
   device_id: string;
   platform: string;
   app_version: string;
+  /** 兼容旧数据库，演示会话记录不可用于认证或续期。 */
   demo: number;
   expires_at: number;
   revoked_at: number | null;
@@ -81,14 +81,14 @@ export class SessionStore {
   /**
    * 创建会话。previousToken 为 null 时签发新归属；否则按续期规则继承归属，不满足条件抛 renewal_rejected。
    */
-  create(req: SessionRequest, demo: boolean, previousToken: string | null = null, accessLabel: string | null = null): { token: string; session: AppSession; renewed: boolean } {
+  create(req: SessionRequest, previousToken: string | null = null, accessLabel: string | null = null): { token: string; session: AppSession; renewed: boolean } {
     const now = this.clock.now();
     return transaction(this.db, () => {
       let ownerKey: string | null = null;
       let renewedFrom: string | null = null;
       if (previousToken !== null) {
         const prev = this.row(sha256(previousToken));
-        if (!prev || prev.revoked_at !== null || prev.device_id !== req.deviceId || prev.expires_at + this.renewGraceMs <= now) throw renewalRejected();
+        if (!prev || prev.demo !== 0 || prev.revoked_at !== null || prev.device_id !== req.deviceId || prev.expires_at + this.renewGraceMs <= now) throw renewalRejected();
         ownerKey = prev.owner_key;
         renewedFrom = prev.token_hash;
         // 重试续期：作废之前从它续出的整棵继任子树（含 B 未使用又续出的 C 等），保证只有一条有效继任链。
@@ -104,7 +104,6 @@ export class SessionStore {
         deviceId: req.deviceId,
         platform: req.platform,
         appVersion: req.appVersion,
-        demo,
         expiresAt: now + this.ttlMs,
         accessLabel,
         quotaKey: quotaKeyOf(accessLabel, req.deviceId),
@@ -112,9 +111,9 @@ export class SessionStore {
       this.db
         .prepare(
           `INSERT INTO sessions (token_hash, session_id, owner_key, device_id, platform, app_version, demo, created_at, expires_at, renewed_from, access_label)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           VALUES (?, ?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
         )
-        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, demo ? 1 : 0, now, session.expiresAt, renewedFrom, accessLabel);
+        .run(sha256(token), session.sessionId, session.ownerKey, session.deviceId, session.platform, session.appVersion, now, session.expiresAt, renewedFrom, accessLabel);
       return { token, session, renewed: renewedFrom !== null };
     });
   }
@@ -127,7 +126,7 @@ export class SessionStore {
     const now = this.clock.now();
     const hash = sha256(token);
     const row = this.row(hash);
-    if (!row || row.revoked_at !== null || row.expires_at <= now) return null;
+    if (!row || row.demo !== 0 || row.revoked_at !== null || row.expires_at <= now) return null;
     if (row.used_at === null) {
       transaction(this.db, () => {
         this.db.prepare('UPDATE sessions SET used_at = ? WHERE token_hash = ? AND used_at IS NULL').run(now, hash);
@@ -148,7 +147,6 @@ export class SessionStore {
       deviceId: row.device_id,
       platform: row.platform,
       appVersion: row.app_version,
-      demo: row.demo === 1,
       expiresAt: row.expires_at,
       accessLabel: row.access_label,
       quotaKey: quotaKeyOf(row.access_label, row.device_id),
@@ -178,16 +176,10 @@ export function sessionOf(req: FastifyRequest): AppSession {
   return req.appSession;
 }
 
-/** 本次请求实际使用的数据模式：mock 服务全部 mock；live 服务仅允许的演示会话使用 mock。 */
-export function dataModeOf(req: FastifyRequest): Extract<DataMode, 'live' | 'mock'> {
-  if (req.server.config.mode === 'mock') return 'mock';
-  return req.appSession?.demo ? 'mock' : 'live';
-}
-
 export type FeatureKey = Exclude<keyof FeatureFlags, 'oauth'>;
 
 export function requireFeature(req: FastifyRequest, key: FeatureKey): void {
-  if (!req.server.features(dataModeOf(req))[key]) throw new AppError('FEATURE_DISABLED');
+  if (!req.server.features[key]) throw new AppError('FEATURE_DISABLED');
 }
 
 /** 体验码 → 标签；没有匹配返回 null。比较的是摘要，配置里不保存体验码原文。 */

@@ -12,9 +12,9 @@ import type { FastifyPluginAsync, FastifyReply, FastifyRequest } from 'fastify';
 import { ref } from '../../core/contract.js';
 import { AppError, UpstreamError, toAppError, validationError } from '../../core/errors.js';
 import { iso, sendOk } from '../../core/http.js';
-import { dataModeOf, sessionOf } from '../../core/session.js';
+import { sessionOf } from '../../core/session.js';
 import { PAGES, sendPage } from './pages.js';
-import type { ZhihuAccountService } from './service.js';
+import type { LiveAccount, ZhihuAccountService } from './service.js';
 import type { AccountView } from './store.js';
 
 const COOKIE = 'kanshan_zoa';
@@ -51,12 +51,9 @@ export function accountData(v: AccountView) {
 }
 
 export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountService }> = async (app, { service }) => {
-  /** 当前请求走演示数据还是真实绑定；真实绑定未开放时 403。 */
-  const modeOf = (req: FastifyRequest): 'mock' | 'live' => {
-    const mode = dataModeOf(req);
-    if (mode === 'mock') return 'mock';
+  const requireLive = (): LiveAccount => {
     if (!service.live) throw new AppError('FEATURE_DISABLED', { message: '知乎账号绑定暂未开放' });
-    return 'live';
+    return service.live;
   };
 
   const setCookie = (reply: FastifyReply, value: string, maxAgeSec: number) => {
@@ -67,39 +64,28 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
 
   app.get('/zhihu/account', async (req, reply) => {
     const owner = sessionOf(req).ownerKey;
-    if (modeOf(req) === 'mock') return sendOk(req, reply, accountData(service.mock.view(owner)), 'mock');
-    return sendOk(req, reply, accountData(service.live!.store.view(owner)), 'live');
+    return sendOk(req, reply, accountData(requireLive().store.view(owner)), 'live');
   });
 
   app.delete('/zhihu/account', async (req, reply) => {
     const owner = sessionOf(req).ownerKey;
-    if (modeOf(req) === 'mock') {
-      service.mock.unbind(owner);
-      return sendOk(req, reply, accountData(service.mock.view(owner)), 'mock');
-    }
-    service.live!.store.unbind(owner);
-    return sendOk(req, reply, accountData(service.live!.store.view(owner)), 'live');
+    const { store } = requireLive();
+    store.unbind(owner);
+    return sendOk(req, reply, accountData(store.view(owner)), 'live');
   });
 
   app.post('/zhihu/account/bind', async (req, reply) => {
     const owner = sessionOf(req).ownerKey;
-    if (modeOf(req) === 'mock') {
-      const a = service.mock.start(owner);
-      return sendOk(req, reply, { attemptId: a.attemptId, openUrl: null, expiresAt: iso(a.expiresAt) }, 'mock');
-    }
-    const a = service.live!.store.startAttempt(owner);
+    const a = requireLive().store.startAttempt(owner);
     return sendOk(req, reply, { attemptId: a.attemptId, openUrl: service.beginUrl(a.browserKey), expiresAt: iso(a.expiresAt) }, 'live');
   });
 
   app.post<{ Body: { attemptId: string; accept: boolean } }>('/zhihu/account/confirm', { schema: { body: ref('ZhihuConfirmRequest') } }, async (req, reply) => {
     const owner = sessionOf(req).ownerKey;
     const { attemptId, accept } = req.body;
-    if (modeOf(req) === 'mock') {
-      if (!service.mock.confirm(owner, attemptId, accept)) throw new AppError('ZHIHU_NOT_BOUND', { message: '没有等待确认的绑定，请重新绑定' });
-      return sendOk(req, reply, accountData(service.mock.view(owner)), 'mock');
-    }
-    if (!service.live!.store.confirm(owner, attemptId, accept)) throw new AppError('ZHIHU_NOT_BOUND', { message: '没有等待确认的绑定（可能已过期），请重新绑定' });
-    return sendOk(req, reply, accountData(service.live!.store.view(owner)), 'live');
+    const { store } = requireLive();
+    if (!store.confirm(owner, attemptId, accept)) throw new AppError('ZHIHU_NOT_BOUND', { message: '没有等待确认的绑定（可能已过期），请重新绑定' });
+    return sendOk(req, reply, accountData(store.view(owner)), 'live');
   });
 
   // ---------- 浏览器端（公开路由，返回 HTML） ----------
@@ -155,12 +141,12 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
   // ---------- 收藏 ----------
 
   /** 取已确认、未过期的用户 token 调上游；知乎拒绝授权（20001 / 401）时标记过期并返回 409。 */
-  async function withToken<T>(owner: string, fn: (token: string) => Promise<T>): Promise<T> {
-    const live = service.live!;
+  async function withToken<T>(owner: string, fn: (token: string, data: LiveAccount['data']) => Promise<T>): Promise<T> {
+    const live = requireLive();
     const t = live.store.usableToken(owner);
     if ('reason' in t) throw new AppError(t.reason === 'expired' ? 'ZHIHU_AUTH_EXPIRED' : 'ZHIHU_NOT_BOUND');
     try {
-      return await fn(t.token);
+      return await fn(t.token, live.data);
     } catch (err) {
       if (err instanceof UpstreamError && err.kind === 'auth') {
         live.store.markExpired(owner);
@@ -181,8 +167,7 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
     const owner = sessionOf(req).ownerKey;
     const limit = intQ(req, 'limit', 50, 50);
     const capturedAt = iso(app.clock.now());
-    if (modeOf(req) === 'mock') return sendOk(req, reply, { items: service.mock.favlists(owner).slice(0, limit), capturedAt }, 'mock');
-    const items = await withToken(owner, (t) => service.live!.data.favlists(t, limit));
+    const items = await withToken(owner, (token, data) => data.favlists(token, limit));
     return sendOk(req, reply, { items, capturedAt }, 'live');
   });
 
@@ -194,8 +179,7 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
     if (!/^[0-9]{1,19}$/.test(offset)) throw validationError('offset', 'invalid_value');
     const limit = intQ(req, 'limit', 20, 50);
     const capturedAt = iso(app.clock.now());
-    if (modeOf(req) === 'mock') return sendOk(req, reply, { ...service.mock.items(owner, favlistId, Number(offset), limit), capturedAt }, 'mock');
-    const page = await withToken(owner, (t) => service.live!.data.favlistItems(t, favlistId, offset, limit));
+    const page = await withToken(owner, (token, data) => data.favlistItems(token, favlistId, offset, limit));
     return sendOk(req, reply, { ...page, capturedAt }, 'live');
   });
 
@@ -203,8 +187,7 @@ export const zhihuAccountRoutes: FastifyPluginAsync<{ service: ZhihuAccountServi
     const owner = sessionOf(req).ownerKey;
     const limit = intQ(req, 'limit', 30, 50);
     const capturedAt = iso(app.clock.now());
-    if (modeOf(req) === 'mock') return sendOk(req, reply, { ...service.mock.recent(owner, limit), capturedAt }, 'mock');
-    const page = await withToken(owner, (t) => service.live!.data.recent(t, limit));
+    const page = await withToken(owner, (token, data) => data.recent(token, limit));
     return sendOk(req, reply, { ...page, capturedAt }, 'live');
   });
 };

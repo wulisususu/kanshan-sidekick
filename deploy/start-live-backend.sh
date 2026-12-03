@@ -21,7 +21,7 @@ set -a
 [ -f "$HOME/.config/kanshan/access-codes.env" ] && . "$HOME/.config/kanshan/access-codes.env"
 set +a
 nohup python3 scripts/with-keyring-secret.py -- env \
-  NODE_ENV="${KANSHAN_NODE_ENV:-production}" KANSHAN_MODE=live NODE_USE_ENV_PROXY=1 \
+  NODE_ENV="${KANSHAN_NODE_ENV:-production}" NODE_USE_ENV_PROXY=1 \
   HOST="$HOST" PORT="$PORT" TRUSTED_PROXIES="${KANSHAN_TRUSTED_PROXIES:-$HOST}" \
   LOG_LEVEL=info DATABASE_PATH="$DATA/dev.db" BACKGROUND_JOBS=true QUOTA_CALIBRATION_MINUTES=600 \
   node dist/index.js > "$LOG" 2>&1 &

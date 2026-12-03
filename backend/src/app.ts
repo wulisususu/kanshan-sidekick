@@ -12,11 +12,9 @@ import { errorPayload, requestIdFrom, systemClock, type Clock } from './core/htt
 import { IdempotencyStore } from './core/idempotency.js';
 import { newRequestId } from './core/ids.js';
 import { safeError } from './core/log.js';
-import { loadMockData } from './core/mock.js';
-import { MockTransport } from './core/mock-transport.js';
 import { modelConfigured, UnconfiguredModel, type ModelPort } from './core/model/port.js';
 import { QuotaManager } from './core/quota.js';
-import { SessionStore, accessRequired, bearerToken, dataModeOf } from './core/session.js';
+import { SessionStore, accessRequired, bearerToken } from './core/session.js';
 import { SnapshotStore } from './core/cache.js';
 import type { AppServices, LiveEngines } from './core/services.js';
 import { TaskRuntime } from './core/tasks/runtime.js';
@@ -39,8 +37,6 @@ import { decisionRoutes } from './features/decision/index.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
-
-export const MOCK_SCENARIO_HEADER = 'x-kanshan-mock-scenario';
 
 /** 日志里的请求地址：知乎授权相关路径去掉 query（授权码、一次性入口凭据）。 */
 export function scrubUrl(url: string): string {
@@ -66,14 +62,14 @@ export interface BuildOptions {
   zhihuAccountFetch?: FetchLike;
 }
 
-/** live 模式且配置了 Access Secret 时接入真实知乎；mock 模式绝不构造真实适配器（避免演示数据混入真实调用）。 */
+/** 配置 Access Secret 后接入知乎开放平台。 */
 export function defaultZhihu(config: AppConfig): ZhihuPort {
-  if (config.mode !== 'live' || !config.zhihu.accessSecret) return new UnconfiguredZhihuAdapter();
+  if (!config.zhihu.accessSecret) return new UnconfiguredZhihuAdapter();
   return new HttpZhihuAdapter({ baseUrl: config.zhihu.baseUrl, accessSecret: config.zhihu.accessSecret });
 }
 
 export function defaultModel(config: AppConfig): ModelPort {
-  if (config.mode !== 'live' || !config.deepseek.apiKey) return new UnconfiguredModel();
+  if (!config.deepseek.apiKey) return new UnconfiguredModel();
   return new DeepSeekModel({ baseUrl: config.deepseek.baseUrl, apiKey: config.deepseek.apiKey, model: config.deepseek.model });
 }
 
@@ -81,8 +77,6 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   const { config } = opts;
   const clock = opts.clock ?? systemClock;
   const contract = loadContract(config.contractsDir);
-  const mock = loadMockData(config.contractsDir);
-  mock.profile(config.mockScenario); // 启动时校验默认场景名
 
   const db = openDatabase(config.databasePath);
   runMigrations(db, [...coreMigrations, ...highVoteMigrations, ...quickAskMigrations, ...zhihuAccountMigrations, ...(opts.migrations ?? [])]);
@@ -112,7 +106,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     ask:
       opts.liveEngines?.ask ??
       (zhihuConfigured(zhihu) ? new LiveQuickAskEngine({ zhihu, model, quota, clock, search: new CachedZhihuSearch({ zhihu, quota, clock }) }) : undefined),
-    // 真实决策引擎同时依赖知乎搜索（证据）和通用模型（结构化分析）；缺一个就关闭，不用演示数据顶替。
+    // 真实决策引擎同时依赖知乎搜索（证据）和通用模型（结构化分析）；缺少任一服务时关闭。
     decision:
       opts.liveEngines?.decision ??
       (zhihuConfigured(zhihu) && modelConfigured(model)
@@ -156,19 +150,13 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     idempotency: new IdempotencyStore(db, clock),
     tasks,
     snapshots: new SnapshotStore(db),
-    mock,
-    mockTransport: new MockTransport(mock.transport.disconnectAfterEvents),
     zhihu,
     model,
     liveEngines,
-    features: (mode) =>
-      mode === 'mock'
-        ? { dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true }
-        : { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
+    features: { dailyBrief: true, highVote: true, quickAsk: Boolean(liveEngines.ask), decision: Boolean(liveEngines.decision), oauth: oauthReady(config) },
   };
   for (const [k, v] of Object.entries(services)) app.decorate(k, v);
   app.decorateRequest('appSession', null);
-  app.decorateRequest('mockProfile', null);
 
   app.setValidatorCompiler(contract.validatorCompiler);
 
@@ -197,7 +185,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
     errorResponseBuilder: (_req, ctx) => new AppError('RATE_LIMITED', { retryAfterSec: Math.max(1, Math.ceil(ctx.ttl / 1000)) }),
   });
 
-  // 匿名会话鉴权 + Mock 场景解析（在 Schema 校验之前，未登录先 401）。
+  // 匿名会话鉴权（在 Schema 校验之前，未登录先 401）。
   app.addHook('onRequest', async (req) => {
     if (!req.url.startsWith('/api/v1/')) return;
     if (!req.routeOptions.config?.public) {
@@ -207,16 +195,6 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       // 体验码停用后立即生效：用它领取的会话不能再访问任何需授权接口
       if (config.access.required && !(session.accessLabel && config.access.codes.some((c) => c.label === session.accessLabel))) throw accessRequired();
       req.appSession = session;
-    }
-    if (dataModeOf(req) === 'mock') {
-      // 场景请求头只供开发和测试：生产环境（例如 live 服务器上开放的演示会话）一律忽略，只用配置的默认场景。
-      const raw = config.env === 'production' ? undefined : req.headers[MOCK_SCENARIO_HEADER];
-      const name = (Array.isArray(raw) ? raw[0] : raw) ?? config.mockScenario;
-      try {
-        req.mockProfile = mock.profile(name);
-      } catch {
-        throw new AppError('VALIDATION_ERROR', { message: `未知 Mock 场景：${name}`, details: [{ field: MOCK_SCENARIO_HEADER, reason: 'invalid_value' }] });
-      }
     }
   });
 
@@ -254,9 +232,9 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
   }, 5 * 60_000);
   maintenance.unref();
 
-  // 后台任务：只在 live 模式、接入了真实知乎、且未关闭时运行（测试环境默认关闭）。
+  // 后台任务：接入知乎且启用时运行（测试环境默认关闭）。
   const jobs: { stop(): unknown }[] = [];
-  if (config.mode === 'live' && config.jobs.enabled && zhihuConfigured(zhihu)) {
+  if (config.jobs.enabled && zhihuConfigured(zhihu)) {
     if (config.jobs.packRefreshHours > 0) {
       const packJob = new PackRefreshJob({
         store: new PackStore(db, clock),

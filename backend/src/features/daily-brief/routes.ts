@@ -2,9 +2,9 @@
 import type { FastifyInstance, FastifyPluginAsync } from 'fastify';
 import { TtlCache } from '../../core/cache.js';
 import { sendOk } from '../../core/http.js';
-import { dataModeOf, requireFeature } from '../../core/session.js';
+import { requireFeature } from '../../core/session.js';
 import type { HotTopic } from '../../core/types.js';
-import { LiveBriefService, MockBriefService, type BriefService } from './service.js';
+import { LiveBriefService, type BriefService } from './service.js';
 
 const querystring = {
   type: 'object',
@@ -32,8 +32,7 @@ export const dailyBriefRoutes: FastifyPluginAsync<DailyBriefRouteOptions> = asyn
 
   app.get<{ Querystring: { limit: number } }>('/brief', { schema: { querystring } }, async (req, reply) => {
     requireFeature(req, 'dailyBrief');
-    const service = dataModeOf(req) === 'mock' ? new MockBriefService(app.mock, req.mockProfile!) : live;
-    const { data, dataMode } = await service.getBrief(req.query.limit);
+    const { data, dataMode } = await live.getBrief(req.query.limit);
     return sendOk(req, reply, data, dataMode);
   });
 };

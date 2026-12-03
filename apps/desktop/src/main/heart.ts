@@ -2,21 +2,20 @@
  * 同路人小屋 · 心事剧场的数据（V5.0 模块 1 第 2 幕）。
  *
  * - 危机护栏在这里再拦一次（小岛页面已先拦）：命中高危表达直接返回 crisis，不调任何接口；
- * - Mock / 演示：6 种心情的示意剧本（卡片标［示意］）；
- * - Live：复用现有决策台的检索 / 证据链路（plan → decide(compact) → 轮询快照里的 evidence），
+ * - 复用决策台的检索和证据链路（plan → decide(compact) → 轮询快照里的 evidence），
  *   拿到足够的第一人称经历回答后就取消这次分析（只要证据，不要报告），不新增端点、不改 OpenAPI 契约；
  *   这次任务不进 TaskRuntime（不出进度气泡、不进任何历史），心情补充句只出现在这一次请求里，不写任何存储。
- * - 超时 / 额度用完 / 结果不足：优雅降级并明确告知（真实结果不足两扇窗时补示意剧本，并说清楚）。
+ * - 有多少合适的回答就返回多少，检索失败时返回原因。
  */
-import type { ApiErrorCode, ZhihuEvidence } from '../shared/api/types';
+import type { TaskError, ZhihuEvidence } from '../shared/api/types';
 import { isTerminal } from '../shared/api/types';
 import { cleanZhihuEmoji } from '../shared/zhihu/emoji';
+import { isZhihuUrl } from '../shared/zhihu/url';
 import type { ApiClient } from './api/client';
 import {
   cleanNote, detectCrisis, extractFollowup, isFirstPerson, isHeavy, isMood, searchQuery,
-  type HeartStoriesResult, type HeartStory, type MoodId,
+  type HeartStoriesResult, type HeartStory,
 } from '../../../xieyao-stage/src/heart/logic';
-import { sampleStories } from '../../../xieyao-stage/src/heart/samples';
 
 export interface HeartDeps {
   client: ApiClient;
@@ -46,7 +45,7 @@ export function pickStories(evidence: ZhihuEvidence[], limit = 3): HeartStory[] 
   const ranked = [...evidence].sort((a, b) => (b.voteUpCount ?? 0) - (a.voteUpCount ?? 0));
   for (const e of ranked) {
     if (out.length >= limit) break;
-    if (e.sourceType !== 'answer' || !e.excerpt) continue;
+    if (e.sourceType !== 'answer' || !e.excerpt || !isZhihuUrl(e.url)) continue;
     // 知乎方括号表情码（[红心][捂脸]…）先换成 Unicode 表情，摘录和评论里都不留爬虫味
     const text = cleanZhihuEmoji(e.excerpt).trim();
     if (text.length < 30 || !isFirstPerson(text) || isHeavy(text) || detectCrisis(text)) continue;
@@ -75,35 +74,33 @@ export function pickStories(evidence: ZhihuEvidence[], limit = 3): HeartStory[] 
       comment: cmt ? { authorName: cmt.authorName, content: cmt.content } : null,
       createTime: e.createTime,
       editTime: e.editTime,
-      sample: false,
     });
   }
   return out;
 }
 
-const FALLBACK: Partial<Record<ApiErrorCode | 'TIMEOUT' | 'EMPTY', string>> = {
-  QUOTA_EXHAUSTED: '今天真实检索的额度用完了，先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
-  RATE_LIMITED: '找的人有点多，真实检索要等一会儿。先给你看几扇示意的窗（标了［示意］）。',
-  NETWORK_ERROR: '真实服务这会儿没接上，先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
-  UPSTREAM_UNAVAILABLE: '知乎那边暂时没回应，先给你看几扇示意的窗（标了［示意］）。',
-  ACCESS_CODE_REQUIRED: '看山服务正在维护，先给你看几扇示意的窗（标了［示意］）。',
-  TIMEOUT: '找得有点久，看山先回来了。先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
-  EMPTY: '这会儿没找到合适的真实回答。先给你看几扇示意的窗（标了［示意］，不是真实知友）。',
+const ERROR_MESSAGES: Partial<Record<string, string>> = {
+  QUOTA_EXHAUSTED: '今天的检索额度用完了',
+  RATE_LIMITED: '请求有点多，请稍等一会儿再试',
+  NETWORK_ERROR: '暂时连不上看山服务',
+  UPSTREAM_UNAVAILABLE: '知乎检索服务暂不可用',
+  ACCESS_CODE_REQUIRED: '看山服务暂不可用',
+  TIMEOUT: '找得有点久，检索超时了',
 };
-const fallback = (mood: MoodId, why: keyof typeof FALLBACK): HeartStoriesResult => ({
-  ok: true,
-  stories: sampleStories(mood),
-  source: 'sample',
-  notice: FALLBACK[why] ?? '真实服务暂时不可用，先给你看几扇示意的窗（标了［示意］）。',
+const retrievalError = (code: string, retryable: boolean): HeartStoriesResult => ({
+  ok: false,
+  reason: 'error',
+  message: ERROR_MESSAGES[code] ?? '暂时无法检索知乎回答',
+  retryable,
 });
 
 export async function heartStories(rawMood: unknown, rawNote: unknown, deps: HeartDeps): Promise<HeartStoriesResult> {
-  if (!isMood(rawMood)) return { ok: false, reason: 'error', message: '没认出这个心情' };
+  if (!isMood(rawMood)) return { ok: false, reason: 'error', message: '没认出这个心情', retryable: false };
   const mood = rawMood;
   const note = cleanNote(rawNote);
   if (detectCrisis(note)) return { ok: false, reason: 'crisis' };
   const { client } = deps;
-  if (client.mode === 'mock') return { ok: true, stories: sampleStories(mood), source: 'sample', notice: null };
+  if (client.mode !== 'http') return retrievalError('UPSTREAM_UNAVAILABLE', false);
 
   const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
   const now = deps.now ?? Date.now;
@@ -112,23 +109,32 @@ export async function heartStories(rawMood: unknown, rawNote: unknown, deps: Hea
   const question = searchQuery(mood, note);
 
   const plan = await client.plan({ question, sourceContext: 'panel', sourceRef: null });
-  if (!plan.ok) return fallback(mood, plan.error.code);
+  if (!plan.ok) return retrievalError(plan.error.code, plan.error.retryable);
   const created = await client.decide({
     question, planId: plan.data.planId, angles: plan.data.angles, depth: 'compact', sourceContext: 'panel', sourceRef: null, parentTaskId: null,
   });
-  if (!created.ok) return fallback(mood, created.error.code);
+  if (!created.ok) return retrievalError(created.error.code, created.error.retryable);
 
   const taskId = created.data.taskId;
   const deadline = now() + timeoutMs;
-  let evidence: ZhihuEvidence[] = [];
+  let stories: HeartStory[] = [];
   let finished = false;
+  let searchComplete = false;
+  let error: TaskError | null = null;
   for (;;) {
     const snap = await client.getTask(taskId);
     if (snap.ok) {
-      evidence = snap.data.evidence;
+      const found = pickStories(snap.data.evidence);
+      if (found.length >= stories.length) stories = found;
       finished = isTerminal(snap.data.status);
-      // 证据阶段一结束（或者已经够挑出 3 扇窗）就停：不等模型写报告
-      if (finished || pickStories(evidence).length >= 3 || (snap.data.stage && /analy|report|verify/i.test(snap.data.stage) && evidence.length > 0)) break;
+      error = snap.data.error;
+      // 证据阶段一结束或已找到三条合适的回答就停，不等模型写报告。
+      searchComplete = snap.data.evidenceComplete === true ||
+        (snap.data.evidence.length > 0 && /analy|report|verify/i.test(snap.data.stage ?? ''));
+      if (finished || searchComplete || stories.length >= 3) break;
+    } else {
+      error = snap.error;
+      if (!error.retryable) break;
     }
     if (now() >= deadline) break;
     await sleep(pollMs);
@@ -136,10 +142,8 @@ export async function heartStories(rawMood: unknown, rawNote: unknown, deps: Hea
   // 只要证据：分析还在跑就取消，不白占额度（失败也无所谓）
   if (!finished) void client.cancel(taskId).catch(() => undefined);
 
-  const stories = pickStories(evidence);
-  if (stories.length >= 2) return { ok: true, stories, source: 'live', notice: null };
-  if (stories.length === 1) {
-    return { ok: true, stories: [...stories, ...sampleStories(mood).slice(0, 1)], source: 'live', notice: '真实回答里只找到 1 扇合适的窗，旁边那扇是标了［示意］的示意剧本。' };
-  }
-  return fallback(mood, now() >= deadline ? 'TIMEOUT' : 'EMPTY');
+  if (stories.length > 0) return { ok: true, stories, source: 'live' };
+  if (error) return retrievalError(error.code, error.retryable);
+  if (!finished && !searchComplete) return retrievalError('TIMEOUT', true);
+  return { ok: true, stories, source: 'live' };
 }

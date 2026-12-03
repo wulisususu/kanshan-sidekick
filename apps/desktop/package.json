@@ -8,6 +8,7 @@
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
+    "package:win": "npm run build && npm run check:bundle && node scripts/package-win.mjs",
     "start": "electron-vite preview",
     "typecheck": "node scripts/check-case-collisions.mjs && tsc --noEmit -p tsconfig.node.json && tsc --noEmit -p tsconfig.web.json",
     "check:case": "node scripts/check-case-collisions.mjs",

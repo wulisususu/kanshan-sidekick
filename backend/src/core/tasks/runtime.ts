@@ -40,7 +40,7 @@ interface TaskRow {
   owner_key: string;
   device_id: string;
   status: string;
-  data_mode: 'live' | 'mock';
+  data_mode: string;
   parent_task_id: string | null;
   conversation_id: string | null;
   input_json: string;
@@ -81,14 +81,13 @@ export class TaskRuntime {
     this.db
       .prepare(
         `INSERT INTO tasks (task_id, kind, owner_key, device_id, status, data_mode, parent_task_id, conversation_id, input_json, snapshot_json, evidence_complete, created_at, updated_at)
-         VALUES (?, ?, ?, ?, 'submitting', ?, ?, ?, ?, ?, ?, ?, ?)`,
+         VALUES (?, ?, ?, ?, 'submitting', 'live', ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         taskId,
         o.kind,
         o.ownerKey,
         o.deviceId,
-        o.dataMode,
         o.parentTaskId ?? null,
         o.conversationId ?? null,
         JSON.stringify(o.input ?? null),
@@ -105,7 +104,6 @@ export class TaskRuntime {
       kind: o.kind,
       input: o.input,
       deviceId: o.deviceId,
-      dataMode: o.dataMode,
       parentTaskId: o.parentTaskId ?? null,
       signal: controller.signal,
       emit: (type, data) => {
@@ -192,10 +190,10 @@ export class TaskRuntime {
     return this.db.prepare('SELECT * FROM tasks WHERE task_id = ?').get(taskId) as TaskRow | undefined;
   }
 
-  /** 按归属读取任务；不属于该 ownerKey 的任务与不存在一样返回 404，不泄露存在性。 */
+  /** 读取本归属的真实任务。历史演示任务与不存在的任务均返回 404。 */
   private owned(taskId: string, ownerKey: string): TaskRow {
     const row = this.row(taskId);
-    if (!row || row.owner_key !== ownerKey) throw taskNotFound();
+    if (!row || row.owner_key !== ownerKey || row.data_mode !== 'live') throw taskNotFound();
     return row;
   }
 
@@ -206,7 +204,6 @@ export class TaskRuntime {
       kind: row.kind,
       ownerKey: row.owner_key,
       deviceId: row.device_id,
-      dataMode: row.data_mode,
       parentTaskId: row.parent_task_id,
       conversationId: row.conversation_id,
       input: JSON.parse(row.input_json) as unknown,
@@ -219,12 +216,12 @@ export class TaskRuntime {
   }
 
   /** 快照（API-10）。决策任务附带 evidenceComplete：读时从 evidence_complete 列取，重连、重启后都一致。 */
-  snapshot(taskId: string, ownerKey: string): { snapshot: TaskSnapshot; dataMode: 'live' | 'mock' } {
+  snapshot(taskId: string, ownerKey: string): { snapshot: TaskSnapshot } {
     const row = this.owned(taskId, ownerKey);
     const snap = JSON.parse(row.snapshot_json) as TaskSnapshot;
     // 快照与 last_seq 在同一事务里更新：lastEventId 指出这份快照已包含到哪个事件，客户端从这里续订不会重复。
     const withCursor = { ...snap, lastEventId: row.last_seq > 0 ? `${row.task_id}:${row.last_seq}` : null };
-    return { snapshot: row.kind === 'decision' ? { ...withCursor, evidenceComplete: row.evidence_complete === 1 } : withCursor, dataMode: row.data_mode };
+    return { snapshot: row.kind === 'decision' ? { ...withCursor, evidenceComplete: row.evidence_complete === 1 } : withCursor };
   }
 
   /** 用户主动取消（API-12）：幂等；已结束的任务保持原状态。 */

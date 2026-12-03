@@ -130,9 +130,9 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
 
   // 打开设置首页时自动检测一次，状态如实显示（不凭 apiMode 宣称“已连接”）。
   useEffect(() => {
-    if (sub !== 'home' || info?.apiMode !== 'http' || session !== null) return;
+    if (sub !== 'home' || !info || session !== null) return;
     void verifyService();
-  }, [sub, info?.apiMode, session, verifyService]);
+  }, [sub, info, session, verifyService]);
 
   // 首页“知乎账号”一行的状态标签
   useEffect(() => {
@@ -165,21 +165,12 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   if (sub === 'about') {
     return (
       <PanelPage title="关于看山" onBack={back} onClose={close}>
-        <Row title="版本"><span className="t-meta">{info?.version ?? '—'}（参赛预览）</span></Row>
+        <Row title="版本"><span className="t-meta">{info?.version ?? '—'}</span></Row>
         <Row title="服务状态">
           <Tag tone={service === 'available' ? 'live' : service === 'degraded' ? 'cache' : 'err'}>
             {service === 'available' ? '已连接' : service === 'degraded' ? '已降级' : service === 'quota_exhausted' ? '额度用完' : service === 'offline' ? '离线' : '暂不可用'}
           </Tag>
         </Row>
-        {info && info.mockScenarios.length > 0 && info.apiMode === 'mock' && (
-          <Row title="Mock 场景（开发）" hint="切换后对新的请求生效">
-            <select className="input" style={{ width: 190, height: 32, padding: '0 8px', fontSize: 12 }} value={info.mockScenario ?? 'default'} onChange={(e) => void bridge.app.setMockScenario(e.target.value).then(() => usePanel.getState().refreshInfo())} aria-label="Mock 场景">
-              {info.mockScenarios.map((s) => (
-                <option key={s} value={s}>{s}</option>
-              ))}
-            </select>
-          </Row>
-        )}
         {info && !info.assetsAvailable && <Banner tone="warn">没有找到刘看山动作素材，桌宠正在使用占位图。开发时把官方素材放在仓库根目录的“刘看山素材/刘看山动态”，或设置 KANSHAN_ASSETS_DIR。</Banner>}
         {info && info.assetsAvailable && !info.outfits.includes('classic') && <Banner tone="warn">没有找到官方刘看山动作素材，桌宠正在使用极光套装。</Banner>}
         <p className="t-meta" style={{ lineHeight: '20px' }}>内容来自知乎开放平台的公开数据，版权归原作者。刘看山形象版权归知乎所有，仅在知乎黑客松参赛期间使用。</p>
@@ -251,19 +242,10 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
       <Row title="看山的提醒气泡" hint="看山报、记忆到期、任务完成；晚上 7 点后每天最多一张「谢邀·入戏」请帖">
         <Switch label="看山的提醒气泡" checked={prefs.reminderBubbles} onChange={(v) => void apply({ reminderBubbles: v })} />
       </Row>
-      <Row title="今晚的请帖" hint="让看山现在就递一张「谢邀，今晚岛上有戏」（演示用，不占每天一次）">
+      <Row title="今晚的请帖" hint="现在打开「谢邀，今晚岛上有戏」请帖">
         <Button size="sm" onClick={() => void bridge.stage.invite().then(() => toast('看山去递请帖了'))}>递一张今晚的请帖</Button>
       </Row>
       {info && (() => {
-        // 只读状态：正在检测 / 已连接 / 连接失败（离线、超时、维护、额度用完）。网络断开或额度用完时，
-        // 运动公园、听雨亭、心事剧场示意剧本这些本地陪伴照常能用。
-        if (info.apiMode === 'mock') {
-          return (
-            <Row title="服务连接" hint="开发 / 自动化测试启动（KANSHAN_API_MODE=mock）：不连服务器，内容来自本地预置数据。">
-              <Tag tone="mock">本地数据</Tag>
-            </Row>
-          );
-        }
         const failed = session !== null && !session.ok;
         const tag = verifying ? (
           <Tag>正在检测…</Tag>
@@ -277,10 +259,10 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
         const hint = verifying
           ? '正在连接看山服务…'
           : failed
-            ? `${CONNECT_FAIL_TEXT[session!.reason ?? 'network']}。岛上的运动公园、听雨亭和心事剧场照常能玩。`
-            : session?.ok
-              ? '回答和数据都来自知乎实时内容。'
-              : '还没有检测连接。';
+            ? `${CONNECT_FAIL_TEXT[session!.reason ?? 'network']}。岛上的运动公园和听雨亭仍可使用。`
+            : session === null
+              ? '还没有检测连接。'
+              : undefined;
         const quota = session?.ok ? quotaLine(usage) : null;
         return (
           <>

@@ -294,7 +294,6 @@ export interface paths {
          * @description 生成一次性绑定尝试（10 分钟内有效）。客户端用系统浏览器打开 openUrl，由服务端设置只对回调路径有效的
          *     HttpOnly Cookie 后跳转到知乎授权页；回调时用这个 Cookie（以及知乎回传时的 state）把授权结果关联到本次尝试。
          *     授权完成后状态为 awaiting_confirm，用户在客户端确认账号后才生效。再次发起会作废尚未完成的旧尝试。
-         *     Mock 模式不打开浏览器：openUrl 为 null，状态直接进入 awaiting_confirm（演示账号）。
          */
         post: operations["startZhihuBinding"];
         delete?: never;
@@ -424,7 +423,7 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /** @enum {string} */
-        DataMode: "live" | "cache" | "mock";
+        DataMode: "live" | "cache";
         ApiMeta: {
             requestId: string;
             dataMode?: components["schemas"]["DataMode"];
@@ -456,8 +455,11 @@ export interface components {
              * @enum {string}
              */
             platform: "windows" | "macos" | "linux";
-            /** @default false */
-            demoMode: boolean;
+            /**
+             * @deprecated
+             * @description 旧客户端兼容字段。可以省略或传 false，传 true 返回 403 FEATURE_DISABLED。
+             */
+            demoMode?: boolean;
             /**
              * @description 体验码（V1.2，可选）。服务端默认公开免码；只有开启访问控制（REQUIRE_ACCESS_CODE=true，应急收紧）时必填，错误、缺失或已停用返回 403 ACCESS_CODE_REQUIRED；
              *     每个体验码单独计算设备级每日额度，更换 deviceId 不会得到新额度。服务端只保存体验码的摘要。
@@ -472,7 +474,7 @@ export interface components {
             oauth: boolean;
         };
         SessionData: {
-            /** @description 服务端生成的短期不可预测 token；示例中的 token 仅为占位。 */
+            /** @description 服务端生成的短期不可预测 token。 */
             sessionToken: string;
             /** Format: date-time */
             expiresAt: string;
@@ -911,9 +913,9 @@ export interface components {
             attemptId: string;
             /**
              * Format: uri
-             * @description 用系统浏览器打开的服务端入口（不是知乎授权页本身）；Mock 模式为 null
+             * @description 用系统浏览器打开的服务端授权入口
              */
-            openUrl: string | null;
+            openUrl: string;
             /** Format: date-time */
             expiresAt: string;
         };
@@ -1087,7 +1089,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["AuthRequired"];
-            /** @description 演示模式未开放（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED） */
+            /** @description 旧客户端请求了演示会话（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED） */
             403: {
                 headers: {
                     [name: string]: unknown;

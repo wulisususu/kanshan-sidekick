@@ -134,17 +134,13 @@ export interface HeartStory {
   comment: HeartComment | null;
   createTime: string | null;
   editTime: string | null;
-  /** 内置示意剧本（标明［示意］），不是真实知友 */
-  sample: boolean;
 }
 
-export type HeartSource = 'sample' | 'live';
 export type HeartStoriesResult =
-  | { ok: true; stories: HeartStory[]; source: HeartSource; notice: string | null }
+  | { ok: true; stories: HeartStory[]; source: 'live' }
   | { ok: false; reason: 'crisis' }
-  | { ok: false; reason: 'error'; message: string };
+  | { ok: false; reason: 'error'; message: string; retryable: boolean };
 
-export const SAMPLE_TAG = '［示意］';
 export const displayName = (s: Pick<HeartStory, 'authorName'>): string => s.authorName?.trim() || '匿名知友';
 const fmt = (n: number): string => Math.round(n).toLocaleString('en-US');
 /** 赞同数如实读：「N 人在这条回答下按过赞同」，绝不说成「N 人和你一样」 */
@@ -168,8 +164,7 @@ export function extractFollowup(excerpt: string): { story: string; followup: str
 
 /**
  * 第 2 幕卡片上的原话：只放「当时的经历」，回答里写过的后续留到第 3 幕「后来呢」再揭晓，不提前剧透。
- * - 单独给了 followup（示意剧本、主进程拆好的真实回答）：excerpt 就是经历；万一 excerpt 里还连着这段后续，切掉它。
- *   （不能见「后来」就切：示意剧本的经历里本身就有「后来我给自己定了个规矩」这种句子。）
+ * - 主进程单独拆出 followup 时，excerpt 就是经历。excerpt 仍带着同一段后续时切掉它。
  * - 没给 followup：从摘录里找后续标记，只留前半段。
  */
 export function storyText(s: Pick<HeartStory, 'excerpt' | 'followup'>): string {
@@ -194,10 +189,10 @@ export function withIslandGreeting(text: string, mood: MoodId | null | undefined
 }
 
 /** 「写给下一个同路人」会打开哪里：真实回答且有知乎问题页时，把问题标题如实告诉用户 */
-export function nextTarget(s: Pick<HeartStory, 'sample' | 'questionUrl' | 'url' | 'questionTitle'> | null): { url: string; line: string } {
+export function nextTarget(s: Pick<HeartStory, 'questionUrl' | 'url' | 'questionTitle'> | null): { url: string; line: string } {
   if (!s) return { url: '', line: '复制你的原话，发不发由你。' };
-  if (!s.sample && s.questionUrl) return { url: s.questionUrl, line: `复制你的原话，将打开知乎原问题：《${s.questionTitle}》。发不发由你。` };
-  return { url: s.questionUrl || s.url, line: s.sample ? '复制你的原话，打开知乎站内搜索这个问题（示意剧本没有原问题）。发不发由你。' : '复制你的原话，打开 TA 的知乎回答。发不发由你。' };
+  if (s.questionUrl) return { url: s.questionUrl, line: `复制你的原话，将打开知乎原问题：《${s.questionTitle}》。发不发由你。` };
+  return { url: s.url, line: '复制你的原话，打开 TA 的知乎回答。发不发由你。' };
 }
 
 /** 回答在发出很久以后（30 天以上）编辑过：可以如实说「TA 后来改过这条回答」，但不代表写了后续 */

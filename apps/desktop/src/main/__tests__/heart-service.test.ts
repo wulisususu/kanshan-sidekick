@@ -1,5 +1,5 @@
 /**
- * 心事剧场数据（主进程）：危机前置拦截不调任何接口；Mock 给示意剧本；Live 复用 plan → decide(compact) 的证据链路，
+ * 心事剧场数据（主进程）：危机前置拦截不调任何接口；复用 plan → decide(compact) 的证据链路，
  * 挑第一人称、不沉重的回答，拿到证据就取消分析；超时 / 额度 / 结果不足时降级并说明。补充句不进随手问（不调 ask）。
  */
 import { describe, expect, it, vi } from 'vitest';
@@ -52,11 +52,10 @@ describe('心事剧场数据', () => {
     const r = await heartStories('happy-ish', '', deps(fakeClient('mock')));
     expect(r.ok).toBe(false);
   });
-  it('Mock：示意剧本，全部标 sample', async () => {
+  it('拒绝返回测试数据的客户端', async () => {
     const c = fakeClient('mock');
     const r = await heartStories('down', '考研又没过', deps(c));
-    expect(r.ok && r.source).toBe('sample');
-    expect(r.ok && r.stories.every((s) => s.sample)).toBe(true);
+    expect(r).toMatchObject({ ok: false, reason: 'error' });
     expect(c.plan).not.toHaveBeenCalled();
   });
   it('Live：plan → decide(compact)，补充句只进这一次检索问题，不走随手问；够了就取消分析', async () => {
@@ -72,7 +71,6 @@ describe('心事剧场数据', () => {
     const s = r.ok ? r.stories[0] : null;
     expect(s?.questionUrl).toBe('https://www.zhihu.com/question/104');
     expect(s?.comment?.content).toBe('抱抱你');
-    expect(s?.sample).toBe(false);
   });
   it('过滤沉重 / 非第一人称 / 同一作者重复的回答', () => {
     const list = pickStories([
@@ -103,25 +101,29 @@ describe('心事剧场数据', () => {
     expect(s?.excerpt).toBe('那一年我每天加班到很晚，回家路上总是一个人走过那座桥，看着河水发呆。');
     expect(s?.followup).toBe('更新：现在换了工作，每天能看到晚霞了。');
   });
-  it('超时：降级到示意剧本并说明；分析还在跑就取消', async () => {
+  it('超时：返回可重试的错误；分析还在跑就取消', async () => {
     const c = fakeClient('http', [{ evidence: [] }]);
     const r = await heartStories('torn', '', deps(c));
-    expect(r.ok && r.source).toBe('sample');
-    expect(r.ok && r.notice).toContain('找得有点久');
+    expect(r).toMatchObject({ ok: false, reason: 'error', retryable: true, message: expect.stringContaining('找得有点久') });
     expect(c.cancel).toHaveBeenCalled();
+  });
+  it('检索完成但没有合适的结果时返回空列表', async () => {
+    const c = fakeClient('http', [{ status: 'succeeded', evidence: [] }]);
+    const r = await heartStories('calm', '', deps(c));
+    expect(r).toMatchObject({ ok: true, stories: [] });
+    expect(c.cancel).not.toHaveBeenCalled();
   });
   it('额度用完：不卡死，明确告知', async () => {
     const c = fakeClient('http');
     c.plan.mockResolvedValueOnce({ ok: false, error: { code: 'QUOTA_EXHAUSTED', message: 'x', retryable: false }, status: 429 } as never);
     const r = await heartStories('calm', '', deps(c));
-    expect(r.ok && r.notice).toContain('额度用完');
+    expect(r).toMatchObject({ ok: false, reason: 'error', retryable: false, message: expect.stringContaining('额度用完') });
     expect(c.decide).not.toHaveBeenCalled();
   });
-  it('只找到 1 扇真实的窗：补一扇示意的，并说清楚', async () => {
+  it('只找到 1 条符合条件的回答时只返回这一条', async () => {
     const c = fakeClient('http', [{ status: 'succeeded', evidence: [ev(1)] }]);
     const r = await heartStories('breathe', '', deps(c));
-    expect(r.ok && r.stories.map((s) => s.sample)).toEqual([false, true]);
-    expect(r.ok && r.notice).toContain('只找到 1 扇');
+    expect(r.ok && r.stories.map((s) => s.id)).toEqual(['e1']);
     expect(c.cancel).not.toHaveBeenCalled();
   });
 });

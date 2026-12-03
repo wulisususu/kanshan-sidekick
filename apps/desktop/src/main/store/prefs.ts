@@ -12,7 +12,8 @@ export class PrefsStore {
   constructor(userData: string) {
     this.file = join(userData, 'prefs.json');
     const saved = readJson<Partial<Prefs>>(this.file, {});
-    this.prefs = { ...DEFAULT_PREFS, ...saved, topics: { ...DEFAULT_PREFS.topics, ...(saved.topics ?? {}) } };
+    const laterCards = Array.isArray(saved.laterCards) ? saved.laterCards.filter((card) => typeof card?.title === 'string' && !/^［示意］/.test(card.title)) : DEFAULT_PREFS.laterCards;
+    this.prefs = { ...DEFAULT_PREFS, ...saved, laterCards, topics: { ...DEFAULT_PREFS.topics, ...(saved.topics ?? {}) } };
   }
 
   get(): Prefs {

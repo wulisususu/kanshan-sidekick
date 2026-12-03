@@ -193,7 +193,7 @@ describe('追问归属与上下文', () => {
     const { s } = await setup();
     const clock = app.clock as FakeClock;
     const store = new ConversationStore(app.db, clock);
-    const conv = store.resolve(null, 'own_x', 'live');
+    const conv = store.resolve(null, 'own_x');
     for (let i = 0; i < HISTORY_TURNS + 2; i++) {
       clock.advance(1000);
       store.recordTurn({ conversationId: conv, taskId: `t${i}`, question: `问${i}`, answer: '答'.repeat(2000), provider: 'zhihu-direct' });

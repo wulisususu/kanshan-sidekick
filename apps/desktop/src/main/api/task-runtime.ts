@@ -132,7 +132,7 @@ export class TaskRuntime {
    */
   restore(tasks: PersistedTask[]): void {
     for (const t of tasks) {
-      if (this.entries.has(t.taskId)) continue;
+      if (t.dataMode === 'mock' || this.entries.has(t.taskId)) continue;
       const view = { ...createTaskView({ ...t, now: this.now() }), restored: true };
       const entry: Entry = { view, abort: new AbortController(), running: false };
       this.entries.set(t.taskId, entry);

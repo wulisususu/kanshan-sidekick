@@ -57,7 +57,7 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
       toast(errorText(r.error.code, r.error.message));
       return;
     }
-    if (r.data.openUrl !== null && !r.data.opened) setBrowserFailed(true);
+    if (!r.data.opened) setBrowserFailed(true);
     await load();
   };
 
@@ -126,7 +126,6 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
   }
 
   const d = res.data;
-  const demo = res.meta.dataMode === 'mock';
   const accountCard = d.account && (
     <div className="zh-account">
       {d.account.avatarUrl ? <img className="zh-account__avatar" src={d.account.avatarUrl} alt="" referrerPolicy="no-referrer" /> : <span className="zh-account__avatar zh-account__avatar--empty" aria-hidden="true" />}
@@ -166,7 +165,6 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
       <>
         <p className="t-heading" style={{ margin: '8px 0' }}>授权得到的是这个知乎账号，是你本人吗？</p>
         {accountCard}
-        {demo && <Banner tone="mock">演示数据：这是示意账号，没有打开浏览器，也没有连接知乎。</Banner>}
         <p className="t-meta" style={{ lineHeight: '20px' }}>确认后才会生效。如果不是你的账号（例如绑定链接被别人打开了），请选“不是我的”，看山会立即丢弃这次授权。</p>
         <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
           <Button variant="primary" disabled={busy} onClick={() => void confirm(true)}>是我，确认绑定</Button>
@@ -180,7 +178,6 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
     return page(
       <>
         {accountCard}
-        {demo && <Banner tone="mock">演示数据：示意账号和示意收藏，不来自任何真实知乎账号。</Banner>}
         <p className="t-meta" style={{ lineHeight: '20px', margin: '8px 0' }}>
           绑定于 {hhmm(d.boundAt)}
           {d.tokenExpiresAt ? `；知乎授权 ${hhmm(d.tokenExpiresAt)} 到期，之后需要重新授权（知乎不提供自动续期）` : ''}

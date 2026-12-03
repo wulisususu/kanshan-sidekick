@@ -7,7 +7,8 @@
  * M7.1：刘看山立牌只按真实轮廓写深度（深夜广场近景截图）、心事剧场切幕错峰与连点不卡死、第 2 幕一屏看到「我更像 TA」、听雨亭气泡抬高。
  * 拖边缩放的光标与手感、真实 GPU 帧率需要 Windows 真机验证，这里不覆盖。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdirSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -100,8 +101,7 @@ test.beforeAll(async () => {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-e2e-stage-'));
-  env.KANSHAN_MOCK_SCENARIO = 'default';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'default';
   app = await electron.launch({ args: [resolve('.'), '--no-sandbox'], env });
   // 记录渲染进程意外退出（排查用：小岛窗口在测试中途消失时能看到原因）
   await app.evaluate(({ app: a }) => {
@@ -267,11 +267,11 @@ test('M7 心事剧场：选心情 → 亮窗见同路人 → 我更像 TA → �
   await room.getByRole('radio', { name: '失落' }).click();
   await room.locator('.heart__note input').fill(NOTE);
   await room.getByRole('button', { name: '推开窗看看' }).click();
-  // 第 2 幕：Mock 示意剧本 2–3 扇窗，卡片标［示意］，赞同数如实读，评论区回应
+  // 第 2 幕：展示接口返回的回答，卡片附原文入口、赞同数和评论
   await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'windows', null, { timeout: 30_000 });
   const cards = room.locator('.heart-card');
   expect(await cards.count()).toBeGreaterThanOrEqual(2);
-  await expect(cards.first().locator('.heart-card__tag')).toHaveText('［示意］');
+  await expect(cards.first().getByRole('button', { name: '去知乎看原回答' })).toBeVisible();
   await expect(cards.first().locator('.heart-card__votes')).toContainText('人在这条回答下按过赞同');
   await expect(room.locator('.heart-card__cmt').first()).toContainText('评论区有人对 TA 说');
   await expect(room.locator('.ks-say')).toContainText('看山说');
@@ -378,16 +378,16 @@ test('M7 心事剧场：写给下一个同路人 → 复制原话 + 打开知乎
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-later.png') });
   await room.getByRole('button', { name: '换我说说' }).click();
   const TEXT = '我也纠结过一整年，后来选了，也还行。';
-  // 纠结局：没有「谢邀，人在岛上」的勾选；示意剧本如实说打开的是站内搜索，不假装是原问题
+  // 纠结局：没有「谢邀，人在岛上」的勾选；原问题地址来自回答所带的问题 ID
   await expect(room.locator('.heart__greet')).toHaveCount(0);
-  await expect(room.locator('.heart__target')).toContainText('站内搜索');
+  await expect(room.locator('.heart__target')).toContainText('知乎原问题');
   await room.locator('.heart__text').fill(TEXT);
   await room.getByRole('button', { name: '写给下一个同路人' }).click();
   await stage.waitForFunction(() => !window.__stage.heart()?.moving && window.__stage.heart()?.act === 'done', null, { timeout: 10_000 });
   expect(await stage.evaluate(() => window.__stage.weather())).toBe('dusk');
   const opened = await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened);
   expect(opened).toHaveLength(1);
-  expect(opened[0]).toMatch(/^https:\/\/www\.zhihu\.com\/search\?type=content&q=/);
+  expect(opened[0]).toBe('https://www.zhihu.com/question/10101');
   expect(await app.evaluate(({ clipboard }) => clipboard.readText())).toBe(TEXT);
   await expect(room.locator('[data-act="done"]')).toContainText('发不发、怎么发，都由你');
   await stage.screenshot({ path: join(SHOTS, 'stage-heart-next.png') });

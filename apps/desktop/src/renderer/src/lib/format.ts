@@ -24,8 +24,8 @@ export function count(n: number | null | undefined): string {
 
 export const author = (name: string | null | undefined): string => (name && name.trim() ? name : '匿名用户');
 
-export const dataModeLabel = (mode: DataMode, at: string | null | undefined): string =>
-  mode === 'mock' ? '演示数据' : mode === 'cache' ? `缓存 · ${hhmm(at)}` : `实时 · ${hhmm(at)}`;
+export const dataModeLabel = (mode: Exclude<DataMode, 'mock'>, at: string | null | undefined): string =>
+  mode === 'cache' ? `缓存 · ${hhmm(at)}` : `实时 · ${hhmm(at)}`;
 
 export function errorText(code: string | undefined, fallback?: string): string {
   switch (code) {

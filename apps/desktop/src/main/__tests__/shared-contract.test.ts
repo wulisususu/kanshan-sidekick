@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MockApiClient } from '../api/mock-client';
+import { MockApiClient } from '../../../tests/fixtures/mock-client';
 import askScript from '../../../../../contracts/mock/streams/ask-success.json';
 import decisionScript from '../../../../../contracts/mock/streams/decision-evidence-first.json';
 

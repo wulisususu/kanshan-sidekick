@@ -433,10 +433,6 @@ function closeOverlay() {
 paper.onClose = closeOverlay;
 
 // ---------- 第二档：推门进剧场 ----------
-const ROOM_BODY: Partial<Record<Landmark['id'], string>> = {
-  tonglu: '（这里接「谢邀·入戏」心事剧场：旁白 + 知友人物卡 + "你更像哪一位？"，以及「看山记得」抽屉）',
-  fencha: '（这里接「帮我拿主意」：观点分歧决策页——每条路背后是一派真实回答，支持「看山记得」入口）',
-};
 function enterRoom(r: Landmark, keepHome = false) {
   mode = 'room';
   focusL = r;
@@ -468,7 +464,7 @@ function enterRoom(r: Landmark, keepHome = false) {
         roomCard.classList.add('room--live');
         body.textContent = '';
         unmountRoom = host.mountRoom(r.id, body, () => leaveRoom());
-      } else body.textContent = ROOM_BODY[r.id] ?? '';
+      } else body.textContent = '请在桌面应用打开小岛，使用「帮我拿主意」。';
       roomCard.hidden = false;
     },
   };

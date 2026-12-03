@@ -4,8 +4,8 @@
  * 后端测试也应直接读取同一 JSON，避免前后端维护两套示例数据。
  * 全部内容均为示意数据，不是真实知乎内容。
  */
-import fixtureData from '../../../../../contracts/mock/fixtures/fixtures.json';
-import type { DecisionReport, GamePack, HotTopic, SourceCard, ZhihuEvidence } from '../api/types';
+import fixtureData from '../../../../contracts/mock/fixtures/fixtures.json' with { type: 'json' };
+import type { DecisionReport, GamePack, HotTopic, SourceCard, ZhihuEvidence } from '../../src/shared/api/types';
 
 export const MOCK_TOPICS = fixtureData.topics as HotTopic[];
 export const MOCK_PACK = fixtureData.gamePack as GamePack;

@@ -2,9 +2,9 @@
 
 接口：`POST /decision/plan`（API-07）、`POST /decision`（API-08）、`POST /decision/{taskId}/deepen`（API-09）。今日看山报「30 秒看懂」和高赞题「带入帮我拿主意」都复用这里，不新建热榜 AI 接口。
 
-- 本目录（`routes.ts`）：请求校验（问题非空、2–3 个不重复角度、`sourceRef.url` 只接受可信知乎链接）、Idempotency-Key、深入分析的前置检查（原任务须是已结束、证据完整、数据模式与本次一致且有证据的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`）。
+- 本目录（`routes.ts`）：请求校验（问题非空、2–3 个不重复角度、`sourceRef.url` 只接受可信知乎链接）、Idempotency-Key、深入分析的前置检查（原任务须是已结束、证据完整且有证据的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`）。
 - 真实引擎：`core/decision/`（`engine.ts` 编排、`planner.ts` 检索计划、`evidence.ts` 证据集、`report.ts` 提示词与校验）。
-- live 模式下只有知乎（`ZHIHU_ACCESS_SECRET`）和 DeepSeek（`DEEPSEEK_API_KEY`）都配置了才开放；缺一个 `features.decision=false`，接口返回 `403 FEATURE_DISABLED`，不用演示数据顶替。Mock 模式回放共享事件脚本。
+- 知乎（`ZHIHU_ACCESS_SECRET`）和 DeepSeek（`DEEPSEEK_API_KEY`）均配置后开放。缺少任一服务时 `features.decision=false`，接口返回 `403 FEATURE_DISABLED`。
 
 ## 1. 检索计划（API-07）
 
@@ -84,7 +84,7 @@
 ## 5. 深入分析（API-09）
 
 - 只由用户点“深入分析”触发，创建新任务（带 `parentTaskId`）。
-- 只复用父任务快照里的证据：父任务必须是已结束、证据完整、同数据模式的决策任务，否则 `409 EVIDENCE_UNAVAILABLE`（桌面端提供“重新搜索”）。**不调用知乎，不新增搜索额度**。
+- 只复用父任务快照里的证据：父任务必须是已结束、证据完整的真实决策任务，否则 `409 EVIDENCE_UNAVAILABLE`（桌面端提供“重新搜索”）。**不调用知乎，不新增搜索额度**。
 - 新任务先把复用的证据推一遍（`decision.evidence`），保证报告引用的 ID 在本任务里都有证据卡；然后按深入档分析。
 
 ## 6. 已知限制

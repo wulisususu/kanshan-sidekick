@@ -1,5 +1,5 @@
 /**
- * 真实后端客户端（接口规范 V1.0）。F8 联调时启用：KANSHAN_API_MODE=http KANSHAN_API_BASE=https://…
+ * 真实后端客户端（接口规范 V1.0）。
  * 只连接配置的后端，不直连知乎或模型 API。
  */
 import { randomUUID } from 'node:crypto';
@@ -27,10 +27,13 @@ import type {
   ZhihuFavlistsData,
 } from '../../shared/api/types';
 import { SseParser } from '../../shared/task/sse';
+import { isLegacyAskAnswer } from '../../shared/text/legacy-ask-answer';
 import type { ApiClient, EventStreamHandlers, StreamEnd } from './client';
 import { networkError } from './client';
 
 type FetchLike = (input: string, init?: RequestInit) => Promise<Response>;
+const invalidDataMode: ApiErrorBody = { code: 'UPSTREAM_UNAVAILABLE', message: '当前服务无法提供实时或缓存数据', retryable: true };
+const isLiveDataMode = (mode: unknown) => mode === 'live' || mode === 'cache';
 
 export interface HttpClientOptions {
   baseUrl: string;
@@ -117,8 +120,12 @@ export class HttpApiClient implements ApiClient {
     } catch {
       json = null;
     }
+    if (json && typeof json === 'object' && 'meta' in json && (json.meta as { dataMode?: unknown } | null)?.dataMode === 'mock') {
+      return { ok: false, error: invalidDataMode, status: res.status };
+    }
     if (res.ok && json && typeof json === 'object' && 'data' in json) {
       const ok = json as ApiSuccess<T>;
+      if (!isLiveDataMode(ok.meta?.dataMode)) return { ok: false, error: invalidDataMode, status: res.status };
       return { ok: true, data: ok.data, meta: ok.meta };
     }
     const errBody = (json && typeof json === 'object' && 'error' in json ? (json as { error: ApiErrorBody }).error : null) ?? {
@@ -153,7 +160,13 @@ export class HttpApiClient implements ApiClient {
   plan = (req: PlanRequest) => this.call<DecisionPlan>('POST', '/decision/plan', req);
   decide = (req: DecisionRequest, idempotencyKey?: string) => this.call<TaskCreated>('POST', '/decision', req, true, idempotencyKey);
   deepen = (taskId: string, depth: DecisionDepth) => this.call<TaskCreated>('POST', `/decision/${encodeURIComponent(taskId)}/deepen`, { depth }, true);
-  getTask = (taskId: string) => this.call<TaskSnapshot>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+  getTask = async (taskId: string): Promise<ApiResult<TaskSnapshot>> => {
+    const result = await this.call<TaskSnapshot>('GET', `/tasks/${encodeURIComponent(taskId)}`);
+    if (result.ok && result.data.kind === 'ask' && isLegacyAskAnswer(result.data.answer)) {
+      return { ok: false, error: invalidDataMode, status: null };
+    }
+    return result;
+  };
   cancel = (taskId: string) => this.call<CancelResult>('POST', `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
   zhihuAccount = () => this.call<ZhihuAccountData>('GET', '/zhihu/account');
   zhihuBind = () => this.call<ZhihuBindStart>('POST', '/zhihu/account/bind', {});
@@ -179,11 +192,16 @@ export class HttpApiClient implements ApiClient {
     } catch {
       return signal.aborted ? { kind: 'aborted' } : { kind: 'error', error: networkError('事件流连接失败'), status: null };
     }
+    if (res.headers.get('X-Data-Mode')?.trim().toLowerCase() === 'mock') {
+      void res.body?.cancel().catch(() => undefined);
+      return { kind: 'error', error: invalidDataMode, status: res.status };
+    }
     if (!res.ok || !res.body) {
       let error: ApiErrorBody = { code: 'INTERNAL_ERROR', message: `事件流返回 ${res.status}`, retryable: res.status >= 500 };
       try {
-        const j = (await res.json()) as { error?: ApiErrorBody };
-        if (j.error) error = j.error;
+        const j = (await res.json()) as { error?: ApiErrorBody; meta?: { dataMode?: unknown } };
+        if (j.meta?.dataMode === 'mock') error = invalidDataMode;
+        else if (j.error) error = j.error;
       } catch {
         /* 非 JSON 错误体 */
       }
@@ -191,11 +209,26 @@ export class HttpApiClient implements ApiClient {
       return { kind: 'error', error, status: res.status };
     }
     handlers.onOpen?.();
+    let invalidStream = false;
+    let startedAnswer = false;
     const parser = new SseParser({
       onFrame: (frame) => {
+        if (invalidStream) return;
         handlers.onActivity();
         try {
-          const env = JSON.parse(frame.data) as TaskEventEnvelope;
+          const env = JSON.parse(frame.data) as TaskEventEnvelope & { dataMode?: unknown; meta?: { dataMode?: unknown } };
+          if (env?.dataMode === 'mock' || env?.meta?.dataMode === 'mock') {
+            invalidStream = true;
+            return;
+          }
+          if (env?.type === 'ask.answer.delta' && !startedAnswer) {
+            const text = (env.data as { text?: unknown } | null)?.text;
+            if (isLegacyAskAnswer(text)) {
+              invalidStream = true;
+              return;
+            }
+            startedAnswer = typeof text === 'string' && text.trim().length > 0;
+          }
           if (env && typeof env.type === 'string') handlers.onEvent({ ...env, eventId: env.eventId ?? frame.id ?? '' });
         } catch {
           /* 忽略无法解析的帧，不渲染原始内容 */
@@ -211,9 +244,13 @@ export class HttpApiClient implements ApiClient {
         if (done) break;
         handlers.onActivity();
         parser.push(decoder.decode(value, { stream: true }));
+        if (invalidStream) {
+          void reader.cancel().catch(() => undefined);
+          break;
+        }
       }
       parser.end();
-      return { kind: 'ended' };
+      return invalidStream ? { kind: 'error', error: invalidDataMode, status: res.status } : { kind: 'ended' };
     } catch {
       return signal.aborted ? { kind: 'aborted' } : { kind: 'error', error: networkError('事件流中断'), status: null };
     }

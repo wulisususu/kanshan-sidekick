@@ -5,11 +5,11 @@
  * 加载小岛之前先 setHost()：
  *   - 第一档宣纸浮层 → 挂真实页面：随手问 QuickAsk / 今日看山报 DailyBrief / 高赞猜猜猜 HighVote；
  *   - 第二档推门剧场 → 分岔剧场挂 Decision；同路人小屋是小岛自己的「心事剧场」（M7），数据走 host.heart：
- *     Mock 示意剧本 / Live 复用后端检索证据（主进程 heart:stories），写给自己存进加密的「看山记得」，「看山记得」页签挂 Memory；
+ *     复用后端检索证据（主进程 heart:stories），写给自己存进加密的「看山记得」，「看山记得」页签挂 Memory；
  *   - 岛的记忆灯 → prefs.islandLamps（最多 7 条，只有日期和天气）；
  *   - 颠球最高分 → prefs.juggleBest（和桌宠老颠球共用一份，取较大值）；点球大战 / 红土篮球（轻松换点 / 一命挑战）→ prefs.penaltyBest / hoopBest / hoopOneBest；
  *   - 看山序列帧 → kanshan://stage/（主进程从本机素材目录提供，素材不进仓库）。
- * 所有数据都走 preload 暴露的 DesktopBridge，Mock 与 Live 后端一样跑。
+ * 所有数据都走 preload 暴露的 DesktopBridge。
  */
 import '../design-system/tokens.css';
 import '../design-system/components.css';
@@ -69,7 +69,6 @@ setHost({
       }
     },
     mountMemory: (el, back) => mount(el, 'memory', back),
-    mode: () => (usePanel.getState().info?.apiMode === 'http' ? 'live' : 'mock'),
   },
   lamps: {
     load: async () => (await bridge.prefs.get()).islandLamps,

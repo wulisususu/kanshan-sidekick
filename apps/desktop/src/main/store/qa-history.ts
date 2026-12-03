@@ -4,6 +4,7 @@
  */
 import { join } from 'node:path';
 import type { TaskView } from '../../shared/task/model';
+import { isLegacyAskAnswer } from '../../shared/text/legacy-ask-answer';
 import type { Cipher } from './memory';
 import { readBuffer, writeBuffer } from './json-file';
 
@@ -31,8 +32,9 @@ function isStoredTask(v: unknown): v is TaskView {
     typeof t.createdAt === 'string' &&
     typeof t.updatedAt === 'string' &&
     (t.status === 'succeeded' || t.status === 'failed') &&
-    (t.dataMode === 'live' || t.dataMode === 'cache' || t.dataMode === 'mock') &&
+    (t.dataMode === 'live' || t.dataMode === 'cache') &&
     typeof t.answer === 'string' &&
+    !isLegacyAskAnswer(t.answer) &&
     Array.isArray(t.sources) &&
     Array.isArray(t.evidence) &&
     Array.isArray(t.angles)
@@ -63,9 +65,8 @@ export class QaHistoryStore {
       const raw = JSON.parse(this.cipher.decrypt(buf)) as Partial<FileShape> | null;
       if (!raw || raw.v !== VERSION || !Array.isArray(raw.tasks)) return;
       for (const task of raw.tasks) if (isStoredTask(task)) this.items.set(task.taskId, task);
-      const before = this.items.size;
       this.trim();
-      if (this.items.size !== before) this.persist();
+      if (this.items.size !== raw.tasks.length) this.persist();
     } catch {
       // 解不开就当没有历史（坏文件不阻塞功能）
     }

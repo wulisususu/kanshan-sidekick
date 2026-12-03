@@ -14,7 +14,7 @@ import { readQaMarker, writeQaMarker, type QaConvMarker } from '../../lib/qa-mar
 import { distinctAuthorCount } from '../../lib/sources';
 import { MarkdownView } from '../../lib/MarkdownView';
 import { sourcePeopleLine } from '../../../../shared/people';
-import { Banner, Button, ConfirmDialog, DataTag, IconButton, PanelPage, PersonMark, SourceCardView, StateView, Tag } from '../../design-system';
+import { Banner, Button, ConfirmDialog, IconButton, PanelPage, PersonMark, SourceCardView, StateView, Tag } from '../../design-system';
 import { IconChevron, IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
@@ -88,7 +88,6 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
                 <p className="ans-head__title">看山的回答</p>
                 <span className="ans-head__meta">{task.answerProvider === 'general-model' ? '通用模型 · AI 生成' : '知乎直答 · AI 生成'}</span>
                 {task.status === 'cancelled' && <Tag>未完成</Tag>}
-                {task.dataMode === 'mock' && <DataTag mode="mock" />}
                 {typing && (
                   <Button size="sm" variant="text" style={{ marginLeft: 'auto' }} onClick={skip}>
                     跳过动画

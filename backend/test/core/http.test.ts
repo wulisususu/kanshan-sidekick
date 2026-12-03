@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
 import { buildApp } from '../../src/app.js';
+import { sha256 } from '../../src/core/ids.js';
 import { AppError } from '../../src/core/errors.js';
 import { FakeClock, expectContract, makeApp, newSession, testConfig } from '../helpers.js';
 
@@ -11,7 +12,7 @@ afterEach(async () => {
 
 describe('健康检查（API-02）', () => {
   it('无需登录，返回 ok / 版本 / 时间，不含路径或密钥', async () => {
-    app = await makeApp({ ZHIHU_ACCESS_SECRET: 'zh-secret-value-xyz', DATABASE_PATH: ':memory:' });
+    app = await makeApp({ ZHIHU_ACCESS_SECRET: 'zh-secret-value-xyz', DEEPSEEK_API_KEY: 'sk-value-for-test', DATABASE_PATH: ':memory:' });
     const res = await app.inject({ method: 'GET', url: '/api/v1/health' });
     expect(res.statusCode).toBe(200);
     expectContract(app, res, 'HealthData');
@@ -132,15 +133,15 @@ describe('可信代理与限流', () => {
 });
 
 describe('匿名会话（API-01）', () => {
-  it('签发不可预测的 token，功能开关如实反映 mock 能力', async () => {
+  it('签发不可预测的 token，功能开关如实反映可用服务', async () => {
     app = await makeApp();
     const a = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'macos' } });
     const b = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'windows' } });
     expectContract(app, a, 'SessionData');
     expect(a.json().data.sessionToken).not.toBe(b.json().data.sessionToken);
     expect(a.json().data.sessionToken.length).toBeGreaterThanOrEqual(40);
-    expect(a.json().data.features).toEqual({ dailyBrief: true, highVote: true, quickAsk: true, decision: true, oauth: true });
-    expect(a.json().meta.dataMode).toBe('mock');
+    expect(a.json().data.features).toEqual({ dailyBrief: true, highVote: true, quickAsk: false, decision: false, oauth: false });
+    expect(a.json().meta.dataMode).toBe('live');
   });
 
   it('platform 只接受契约中的 windows|macos|linux（linux 用于开发测试）', async () => {
@@ -152,51 +153,28 @@ describe('匿名会话（API-01）', () => {
     expect(res.json().error.details).toContainEqual({ field: 'platform', reason: 'invalid_value' });
   });
 
-  it('live 服务默认拒绝演示会话；允许后演示会话拿到 mock 数据', async () => {
-    app = await makeApp({ KANSHAN_MODE: 'live' });
-    const denied = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: crypto.randomUUID(), appVersion: '0.1.0', platform: 'windows', demoMode: true } });
+  it('接受省略或传 false 的旧字段，拒绝请求或续期旧演示会话', async () => {
+    app = await makeApp({ KANSHAN_MODE: 'mock', ALLOW_DEMO_SESSIONS: 'true' });
+    const session = await newSession(app, { demoMode: false });
+    const payload = { deviceId: session.deviceId, appVersion: '0.1.0', platform: 'windows' };
+    const denied = await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { ...payload, demoMode: true } });
     expect(denied.statusCode).toBe(403);
     expect(denied.json().error.code).toBe('FEATURE_DISABLED');
-    const live = await newSession(app);
-    const features = (await app.inject({ method: 'POST', url: '/api/v1/sessions', payload: { deviceId: live.deviceId, appVersion: '0.1.0', platform: 'windows' } })).json().data.features;
-    // 没有配置知乎 / DeepSeek：随手问与决策台在 live 下如实关闭。
-    expect(features).toEqual({ dailyBrief: true, highVote: true, quickAsk: false, decision: false, oauth: false });
-    await app.close();
 
-    app = await makeApp({ KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' });
-    const demo = await newSession(app, { demoMode: true });
-    const brief = await app.inject({ method: 'GET', url: '/api/v1/brief', headers: demo.auth });
-    expect(brief.json().meta.dataMode).toBe('mock');
+    app.db.prepare('UPDATE sessions SET demo = 1 WHERE token_hash = ?').run(sha256(session.token));
+    expect((await app.inject({ url: '/api/v1/usage', headers: session.auth })).statusCode).toBe(401);
+    const renewal = await app.inject({ method: 'POST', url: '/api/v1/sessions', headers: session.auth, payload });
+    expect(renewal.statusCode).toBe(401);
+    expect(renewal.json().error.details).toContainEqual({ field: 'authorization', reason: 'renewal_rejected' });
   });
 });
 
-describe('Mock 场景请求头 X-Kanshan-Mock-Scenario', () => {
-  const usage = (s: { auth: Record<string, string> }, scenario: string) =>
-    app.inject({ method: 'GET', url: '/api/v1/usage', headers: { ...s.auth, 'x-kanshan-mock-scenario': scenario } });
-
-  it('非生产环境的 Mock 数据请求可切换场景，未知场景名 400', async () => {
-    app = await makeApp({ KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true' });
-    const demo = await newSession(app, { demoMode: true });
-    expect((await usage(demo, 'service-quota-exhausted')).json().data.resources[0].remaining).toBe(0);
-    const bad = await usage(demo, 'no-such-scenario');
-    expect(bad.statusCode).toBe(400);
-    expect(bad.json().error.details).toContainEqual({ field: 'x-kanshan-mock-scenario', reason: 'invalid_value' });
-  });
-
-  it('生产环境忽略请求头：演示会话只能用配置的默认场景', async () => {
-    app = await makeApp({ NODE_ENV: 'production', KANSHAN_MODE: 'live', ALLOW_DEMO_SESSIONS: 'true', REQUIRE_ACCESS_CODE: 'false' });
-    const demo = await newSession(app, { demoMode: true });
-    const switched = await usage(demo, 'service-quota-exhausted');
-    expect(switched.statusCode).toBe(200);
-    expect(switched.json().meta.dataMode).toBe('mock');
-    expect(switched.json().data.resources[0].remaining).toBeGreaterThan(0);
-    expect((await usage(demo, 'no-such-scenario')).statusCode).toBe(200);
-  });
-
-  it('真实数据请求不受请求头影响', async () => {
-    app = await makeApp({ KANSHAN_MODE: 'live' });
-    const live = await newSession(app);
-    const res = await usage(live, 'service-quota-exhausted');
+describe('旧场景请求头', () => {
+  it('无法覆盖真实额度', async () => {
+    app = await makeApp();
+    const session = await newSession(app);
+    const headers = { ...session.auth, 'x-kanshan-mock-scenario': 'service-quota-exhausted' };
+    const res = await app.inject({ url: '/api/v1/usage', headers });
     expect(res.json().meta.dataMode).toBe('live');
     expect(res.json().data.resources.find((r: { key: string }) => r.key === 'zhihuDirect').remaining).toBeGreaterThan(0);
   });

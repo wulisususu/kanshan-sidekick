@@ -4,7 +4,7 @@
 
 | 文件 | 说明 |
 |---|---|
-| `routes.ts` | 校验 limit（1–50，默认 20）；Mock 读共享题包；live 只读 `PackStore` 最新题包（`dataMode=cache`），**GET 绝不调用知乎** |
+| `routes.ts` | 校验 limit（1–50，默认 20）；读取 `PackStore` 最新题包（`dataMode=cache`），**GET 绝不调用知乎** |
 | `store.ts` | `PackStore.latest()/save()/prune()`、`toGamePack()`（只返回 `qualityStatus=valid`、按 limit 裁剪） |
 | `builder.ts` | `buildQuestionPack()`：选题 → 搜索 → URL 解析同题回答 → 校验 → 配对过滤 → `StoredPack` |
 | `classics.ts` | 经典问题清单：真实问题 ID + 标题（从真实搜索响应取得，按 ID 精确匹配；不要手写猜测的标题） |

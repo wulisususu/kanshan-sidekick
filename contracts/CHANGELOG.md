@@ -1,5 +1,11 @@
 # API Contract Changelog
 
+## 2026-12-03 — 真实服务数据
+
+- 响应的 `meta.dataMode` 只取 `live` 或 `cache`。
+- 兼容旧客户端传 `demoMode=false` 领取会话。请求 `demoMode=true` 返回 `403 FEATURE_DISABLED`。
+- `ZhihuBindStart.openUrl` 固定返回系统浏览器打开的授权入口。
+
 ## 2026-11-29 — V1.2.1（公开免码，只改说明与默认值，接口形状不变）
 - 服务端 `REQUIRE_ACCESS_CODE` 默认改为 false：不带 `accessCode` 也能 `POST /sessions`；体验码保留为应急收紧开关。
 - 创建 AI 任务的接口（`POST /ask`、`/decision/plan`、`/decision`、`/decision/{taskId}/deepen`）在真实数据下按计数主体（有体验码按体验码，否则按 deviceId）扣单设备每日额度、按出口 IP 扣每日总数，并单独每 IP 每分钟限流；超出返回已文档化的 429 `QUOTA_EXHAUSTED` / `RATE_LIMITED`。

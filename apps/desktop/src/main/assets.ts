@@ -71,6 +71,7 @@ export function resolveStageDir(): string | null {
   const dirs = [
     ...(process.env.KANSHAN_STAGE_DIR ? [resolve(process.env.KANSHAN_STAGE_DIR)] : []),
     ...(app.isPackaged ? [join(process.resourcesPath, 'kanshan-stage')] : []),
+    join(app.getAppPath(), 'resources', 'kanshan-stage'),
     join(root, 'apps', 'xieyao-stage', 'public', 'kanshan'),
   ];
   return dirs.find((d) => existsSync(join(d, 'sheets.json'))) ?? null;

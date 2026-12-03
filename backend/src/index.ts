@@ -18,7 +18,6 @@ async function main(): Promise<void> {
   const { buildApp } = await import('./app.js');
   const app = await buildApp({ config });
   app.log.info(describeConfig(config), 'config loaded');
-  if (config.mode === 'mock') app.log.warn('KANSHAN_MODE=mock：所有业务数据均为演示数据（dataMode=mock）');
   for (const warning of liveWarnings(config)) app.log.warn(warning);
 
   const shutdown = async (signal: string) => {

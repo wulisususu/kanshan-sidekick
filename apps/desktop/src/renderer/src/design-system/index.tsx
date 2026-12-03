@@ -23,17 +23,18 @@ export function IconButton({ label, children, ...rest }: ButtonHTMLAttributes<HT
   );
 }
 
-export function Tag({ tone, children }: { tone?: 'live' | 'cache' | 'mock' | 'play' | 'accent' | 'err'; children: ReactNode }) {
+export function Tag({ tone, children }: { tone?: 'live' | 'cache' | 'play' | 'accent' | 'err'; children: ReactNode }) {
   return <span className={`tag${tone ? ` tag--${tone}` : ''}`}>{children}</span>;
 }
 
-/** 数据来源标签：全局只有 实时 / 缓存 / 演示数据 / AI 归纳 四种写法。 */
+/** 实时与缓存的数据来源标签。 */
 export function DataTag({ mode, at, stale }: { mode: DataMode; at?: string | null; stale?: boolean }) {
-  const tone = mode === 'mock' ? 'mock' : mode === 'cache' || stale ? 'cache' : 'live';
+  if (mode === 'mock') return null;
+  const tone = mode === 'cache' || stale ? 'cache' : 'live';
   return <Tag tone={tone}>{stale && mode === 'live' ? `缓存 · ${hhmm(at)}` : dataModeLabel(mode, at)}</Tag>;
 }
 
-export function Banner({ tone = 'neutral', children, actions }: { tone?: 'neutral' | 'warn' | 'err' | 'mock'; children: ReactNode; actions?: ReactNode }) {
+export function Banner({ tone = 'neutral', children, actions }: { tone?: 'neutral' | 'warn' | 'err'; children: ReactNode; actions?: ReactNode }) {
   return (
     <div className={`banner banner--${tone}`} role={tone === 'err' ? 'alert' : 'status'}>
       <div>{children}</div>

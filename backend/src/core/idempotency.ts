@@ -17,7 +17,8 @@ export class IdempotencyStore {
 
   get(ownerKey: string, scope: string, key: string): { status: number; body: unknown } | null {
     const row = this.db
-      .prepare('SELECT status_code, body_json, created_at FROM idempotency_keys WHERE owner_key = ? AND scope = ? AND idem_key = ?')
+      .prepare(`SELECT status_code, body_json, created_at FROM idempotency_keys
+                WHERE owner_key = ? AND scope = ? AND idem_key = ? AND json_extract(body_json, '$.meta.dataMode') IS NOT 'mock'`)
       .get(ownerKey, scope, key) as { status_code: number; body_json: string; created_at: number } | undefined;
     if (!row || this.clock.now() - row.created_at > TTL_MS) return null;
     return { status: row.status_code, body: JSON.parse(row.body_json) as unknown };
@@ -27,7 +28,9 @@ export class IdempotencyStore {
     this.db
       .prepare(
         `INSERT INTO idempotency_keys (owner_key, scope, idem_key, status_code, body_json, created_at) VALUES (?, ?, ?, ?, ?, ?)
-         ON CONFLICT (owner_key, scope, idem_key) DO NOTHING`,
+         ON CONFLICT (owner_key, scope, idem_key)
+         DO UPDATE SET status_code = excluded.status_code, body_json = excluded.body_json, created_at = excluded.created_at
+         WHERE json_extract(idempotency_keys.body_json, '$.meta.dataMode') = 'mock'`,
       )
       .run(ownerKey, scope, key, status, JSON.stringify(body), this.clock.now());
   }

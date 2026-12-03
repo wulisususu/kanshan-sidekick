@@ -2,7 +2,7 @@
  * 小岛里的真实业务页面宿主（V3.0 2.2「业务复用原则」）。
  *
  * 直接复用面板窗口的页面组件（QuickAsk / DailyBrief / HighVote / Decision / Memory …），
- * 数据全部走 preload 暴露的同一个 DesktopBridge（主进程 TaskRuntime、缓存、加密存储、Mock / Live 后端），
+ * 数据全部走 preload 暴露的同一个 DesktopBridge（真实后端、主进程 TaskRuntime、缓存、加密存储），
  * 这里只负责：页面内跳转的小历史栈、返回键、关闭 → 交还给小岛（收起宣纸 / 退出剧场），以及一层水彩宣纸皮肤。
  */
 import { useCallback, useState, type ReactElement } from 'react';

@@ -189,6 +189,7 @@ describe('TaskRuntime.restore（重启后恢复）', () => {
     runtime.restore([task()]);
     await waitFor(() => runtime.get('tsk_done')?.status === 'succeeded');
     expect(runtime.list().filter((v) => v.taskId === 'tsk_ask_1')).toHaveLength(1);
+    expect(runtime.get('tsk_demo')).toBeNull();
     expect(runtime.persistable().map((t) => t.taskId)).toEqual(['tsk_ask_1']);
     runtime.dispose();
   });

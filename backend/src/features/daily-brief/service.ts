@@ -1,12 +1,10 @@
 /**
  * 今日看山报服务（规范 API-04）。
  *
- * BriefService 是路由与实现之间的唯一接口：路由根据数据模式选择 Mock 或 Live 实现。
- * 返回值里的 dataMode 必须如实：现取 live，缓存 cache（data.stale 标明是否过期），演示 mock。
+ * 返回值里的 dataMode：实时请求为 live，缓存为 cache（data.stale 标明是否过期）。
  */
 import { AppError, UpstreamError } from '../../core/errors.js';
 import { iso } from '../../core/http.js';
-import type { MockData, MockProfile } from '../../core/mock.js';
 import type { BriefData, DataMode, HotTopic } from '../../core/types.js';
 import { zhihuConfigured } from '../../core/zhihu/unconfigured.js';
 import type { BriefDeps } from './deps.js';
@@ -20,22 +18,6 @@ export interface BriefResult {
 export interface BriefService {
   /** limit 已由路由按契约校验为 1–30。无条目返回 200 + items=[]；无实时结果且无缓存抛 BRIEF_UNAVAILABLE。 */
   getBrief(limit: number): Promise<BriefResult>;
-}
-
-/** Mock：共享 fixtures（contracts/mock/fixtures/brief-*.json）。 */
-export class MockBriefService implements BriefService {
-  constructor(
-    private readonly mock: MockData,
-    private readonly profile: MockProfile,
-  ) {}
-
-  async getBrief(limit: number): Promise<BriefResult> {
-    if (this.profile.brief === 'unavailable') throw new AppError('BRIEF_UNAVAILABLE');
-    const data = this.mock.brief(this.profile.brief);
-    data.items = data.items.slice(0, limit);
-    data.total = data.items.length;
-    return { data, dataMode: 'mock' };
-  }
 }
 
 /** 热榜共享缓存：10 分钟（V1.2 建议 5–10 分钟；热榜每天只有 100 次、预留 20%，取上限以拉长可用时间）。 */

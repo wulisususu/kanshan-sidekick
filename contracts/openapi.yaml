@@ -4,7 +4,7 @@ info:
   version: 1.0.0
   description: |
     KANS-API-001 的机器可读接口契约。它是本团队设计的应用 API，不是知乎官方 API。
-    当前接口规范状态为“契约定稿（尚未实现）”；OpenAPI 描述接口约定，不代表服务端已经上线。
+    服务端响应的数据来源通过 meta.dataMode 标明。
     访问控制（V1.2）：服务端默认公开免码（匿名 deviceId 即可领会话，按单设备 / 单 IP / 全局三层每日额度防刷）；开启体验码时，`POST /sessions` 必须带有效 `accessCode`；体验码被停用后，用它签发的会话访问任何需授权接口
     都返回 403 ACCESS_CODE_REQUIRED（客户端应提示用户重新填写体验码，而不是反复重新领取会话）。
     人工规范：docs/api/刘看山_统一接口规范_V1.0.md。两份契约必须同步变更。
@@ -12,11 +12,9 @@ info:
     通用约定（V1.0.1）：
     - 未知路由返回 404 + VALIDATION_ERROR（message「接口不存在」，details 为 path/not_found），不另设错误码；
       `/api/v1/` 下未携带有效会话时先返回 401 AUTH_REQUIRED。
-    - 请求头 `X-Kanshan-Mock-Scenario` 只供开发和测试：仅在非生产环境、且本次请求的数据模式为 mock 时生效；
-      生产环境一律忽略，演示会话只能使用服务端配置的默认场景。它不是业务参数，因此不在各接口参数中列出。
 servers:
-  - url: https://api.example.com
-    description: 占位地址，部署时替换；不是实际服务地址
+  - url: https://kanshan.wulisu.icu
+    description: 看山后端公网入口
 tags:
   - name: Session
     description: 匿名应用会话
@@ -78,7 +76,7 @@ paths:
         '401':
           $ref: '#/components/responses/AuthRequired'
         '403':
-          description: 演示模式未开放（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED）
+          description: 旧客户端请求了演示会话（FEATURE_DISABLED），或需要有效体验码（ACCESS_CODE_REQUIRED）
           content:
             application/json:
               schema:
@@ -441,15 +439,6 @@ paths:
             text/event-stream:
               schema:
                 type: string
-              examples:
-                taskEvent:
-                  summary: 一帧业务事件
-                  value: |
-                    id: tsk_dec_001:3
-                    event: decision.evidence
-                    data: {"eventId":"tsk_dec_001:3","taskId":"tsk_dec_001","type":"decision.evidence","occurredAt":"2026-11-14T06:00:02Z","data":{"items":[]}}
-
-                    : keep-alive
         '401':
           $ref: '#/components/responses/AuthRequired'
         '404':
@@ -558,7 +547,6 @@ paths:
         生成一次性绑定尝试（10 分钟内有效）。客户端用系统浏览器打开 openUrl，由服务端设置只对回调路径有效的
         HttpOnly Cookie 后跳转到知乎授权页；回调时用这个 Cookie（以及知乎回传时的 state）把授权结果关联到本次尝试。
         授权完成后状态为 awaiting_confirm，用户在客户端确认账号后才生效。再次发起会作废尚未完成的旧尝试。
-        Mock 模式不打开浏览器：openUrl 为 null，状态直接进入 awaiting_confirm（演示账号）。
       parameters:
         - $ref: '#/components/parameters/XRequestId'
       requestBody:
@@ -907,7 +895,7 @@ components:
   schemas:
     DataMode:
       type: string
-      enum: [live, cache, mock]
+      enum: [live, cache]
     ApiMeta:
       type: object
       required: [requestId, servedAt]
@@ -985,7 +973,8 @@ components:
           description: linux 仅用于开发与测试环境；比赛安装包为 Windows / macOS。
         demoMode:
           type: boolean
-          default: false
+          deprecated: true
+          description: 旧客户端兼容字段。可以省略或传 false，传 true 返回 403 FEATURE_DISABLED。
         accessCode:
           type: string
           minLength: 16
@@ -1014,7 +1003,7 @@ components:
       properties:
         sessionToken:
           type: string
-          description: 服务端生成的短期不可预测 token；示例中的 token 仅为占位。
+          description: 服务端生成的短期不可预测 token。
         expiresAt:
           type: string
           format: date-time
@@ -1864,9 +1853,9 @@ components:
           type: string
           pattern: '^zat_[A-Za-z0-9_-]{8,64}$'
         openUrl:
-          type: [string, 'null']
+          type: string
           format: uri
-          description: 用系统浏览器打开的服务端入口（不是知乎授权页本身）；Mock 模式为 null
+          description: 用系统浏览器打开的服务端授权入口
         expiresAt:
           type: string
           format: date-time

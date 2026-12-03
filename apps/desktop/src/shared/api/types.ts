@@ -377,7 +377,7 @@ export interface ZhihuAccountData {
 export interface ZhihuBindStart {
   attemptId: string;
   /** 用系统浏览器打开的服务端入口；Mock 模式为 null。 */
-  openUrl: string | null;
+  openUrl: string;
   expiresAt: string;
 }
 

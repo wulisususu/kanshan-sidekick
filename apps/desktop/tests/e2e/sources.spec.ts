@@ -1,7 +1,8 @@
 /**
  * 随手问来源卡（P1 · 排版稿 ③）：默认收成一行折叠条（带作者概况），展开后看全部来源卡和说明，可以再收起。
  */
-import { _electron as electron, expect, test, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -10,8 +11,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-sources-'));
-  env.KANSHAN_MOCK_SCENARIO = 'ask-many-sources';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'ask-many-sources';
   return env;
 }
 
@@ -50,7 +50,7 @@ test('来源默认收成一行，展开看全部与收起，并标注作者概�
     await bar.click();
     await expect(bar).toHaveAttribute('aria-expanded', 'true');
     await expect(cards).toHaveCount(5);
-    await expect(panel.getByText('［示意］RAG 上线后的监控指标', { exact: true })).toBeVisible();
+    await expect(panel.getByText('RAG 上线后的监控指标', { exact: true })).toBeVisible();
     await expect(panel.getByText(/5 条知乎来源 · 观点可能不同 · 摘录不是全文/)).toBeVisible();
 
     await bar.click();

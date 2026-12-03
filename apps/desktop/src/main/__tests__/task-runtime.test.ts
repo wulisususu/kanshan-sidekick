@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { MockApiClient } from '../api/mock-client';
+import { MockApiClient } from '../../../tests/fixtures/mock-client';
 import { TaskRuntime } from '../api/task-runtime';
 import type { TaskView } from '../../shared/task/model';
 

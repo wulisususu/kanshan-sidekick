@@ -1,7 +1,8 @@
 /**
  * 看山报已读时机（P1）：加载失败、空列表不清除未读；成功看到列表后才标记。
  */
-import { _electron as electron, expect, test, type ElectronApplication, type Page } from '@playwright/test';
+import { electron } from './fixture-electron';
+import { expect, test, type ElectronApplication, type Page } from '@playwright/test';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -11,8 +12,7 @@ function launchEnv(): Record<string, string> {
   const env: Record<string, string> = Object.fromEntries(Object.entries(process.env).filter((item): item is [string, string] => typeof item[1] === 'string'));
   delete env.ELECTRON_RUN_AS_NODE;
   env.KANSHAN_USER_DATA = mkdtempSync(join(tmpdir(), 'kanshan-brief-read-'));
-  env.KANSHAN_MOCK_SCENARIO = 'brief-unavailable';
-  env.KANSHAN_API_MODE = 'mock'; // 测试不连服务器、不消耗真实额度
+  env.KANSHAN_E2E_SCENARIO = 'brief-unavailable';
   return env;
 }
 
@@ -48,13 +48,13 @@ test('看山报失败/空列表不清除未读，成功看到列表后才标记�
     await expect.poll(() => seenAt(panel)).toBeNull();
     await expect(pet.locator('.badge')).toHaveCount(1);
 
-    await panel.evaluate(() => window.kanshan.app.setMockScenario('brief-empty'));
+    electron.setScenario(app, 'brief-empty');
     await panel.getByRole('button', { name: '重试' }).click();
     await expect(panel.getByText('热榜现在是空的')).toBeVisible({ timeout: 15_000 });
     await expect.poll(() => seenAt(panel)).toBeNull();
     await expect(pet.locator('.badge')).toHaveCount(1);
 
-    await panel.evaluate(() => window.kanshan.app.setMockScenario('brief-live'));
+    electron.setScenario(app, 'brief-live');
     await panel.getByRole('button', { name: '刷新' }).click();
     await expect.poll(() => seenAt(panel), { timeout: 15_000 }).not.toBeNull();
     await expect(panel.locator('.list-item').first()).toBeVisible();
