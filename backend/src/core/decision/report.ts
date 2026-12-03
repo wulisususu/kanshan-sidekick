@@ -36,8 +36,43 @@ const OUTPUT_SHAPE = `{
   "minority_views": [{"text": "...", "evidence_ids": ["E7"], "confidence": "low"}],
   "risks": [{"text": "...", "evidence_ids": ["E4"], "confidence": "medium"}],
   "applicability": [{"text": "观点成立的前提条件", "evidence_ids": ["E1"], "confidence": "medium"}],
-  "limitations": ["证据不足或覆盖不到的地方"]
+  "limitations": ["证据不足或覆盖不到的地方"],
+  "follow_up": null
 }`;
+
+/** 可选跟进建议（V1.3 DecisionReport.followUp）：大多数报告不需要；由核对模型确认后才展示。 */
+const FOLLOW_UP_RULE = [
+  '13. follow_up（可选，大多数情况填 null，拿不准也填 null）：最多给一项，只在下面两种情况之一给出：',
+  '   a) {"kind": "clarify", "question": "...", "quote": "..."}：结论确实取决于用户在问题里没有交代的某个条件（例如这双鞋要解决什么穿着需求），换一个答案结论就会不同。question 是用户能直接回答的一个具体问题，不超过 30 字；用户已经写明的条件不要再问。quote 是用户问题里和这个条件相关的原文片段，逐字摘抄，不超过 30 字。给出 clarify 时 summary 写成条件式（“如果……就……”）。',
+  '   b) {"kind": "search", "quote": "..."}：用户问题里有一个具体的子问题，而 evidence 几乎没有回答它（例如问了“怎么和父母说”，证据只讨论城市选择）。quote 是这个子问题在用户问题里的原文，逐字摘抄，4–30 字。',
+  '   follow_up 不改变其他字段的要求，不要因为它省略观点。',
+].join('\n');
+
+/** 分析模型提出的跟进候选（服务端校验后交给核对模型确认）。 */
+export type FollowUpCandidate = { kind: 'clarify'; question: string; quote: string } | { kind: 'search'; quote: string };
+
+const FU_QUESTION_MAX = 40;
+const FU_QUOTE_MAX = 30;
+const squash = (t: string) => t.normalize('NFKC').replace(/\s+/g, '');
+
+/**
+ * 校验 follow_up：格式不对、摘录不是用户原问题里的原文、问题太长或含网址 / 赞同数时返回 null（不要求修复，报告照常）。
+ * search 的子问题就是原问题里的那段原文（去掉首尾标点），保证与原问题对应。
+ */
+export function parseFollowUp(v: unknown, question: string): FollowUpCandidate | null {
+  if (!isObj(v) || typeof v.quote !== 'string') return null;
+  const quote = v.quote.trim().replace(/^[\s，,。；;、：:！？!?“”"']+|[\s，,。；;、：:“”"']+$/gu, '');
+  const n = Array.from(quote).length;
+  if (n < 2 || n > FU_QUOTE_MAX || !squash(question).includes(squash(quote))) return null;
+  if (URL_RE.test(quote) || VOTE_RE.test(quote)) return null;
+  if (v.kind === 'search') return n >= 4 ? { kind: 'search', quote } : null;
+  if (v.kind !== 'clarify' || typeof v.question !== 'string') return null;
+  let q = v.question.trim();
+  const qn = Array.from(q).length;
+  if (qn < 4 || qn > FU_QUESTION_MAX || URL_RE.test(q) || VOTE_RE.test(q)) return null;
+  if (!/[？?]$/.test(q)) q = `${q}？`;
+  return { kind: 'clarify', question: q, quote };
+}
 
 /** 系统提示词按档位固定（保持前缀稳定，便于命中上游前缀缓存）。 */
 export function systemPrompt(depth: DecisionDepth): string {
@@ -59,7 +94,8 @@ export function systemPrompt(depth: DecisionDepth): string {
   ];
   if (DEPTH_LIMITS[depth].perSection) rules.push('11. 每个数组最多 3 条，每条观点不超过 60 字，summary 不超过 120 字。');
   else rules.push('11. 尽量覆盖证据中出现的不同观点，每条观点不超过 100 字，summary 不超过 200 字。');
-  rules.push(`12. 只输出一个 JSON 对象，不要输出其他文字，结构如下（字段名必须一致）：\n${OUTPUT_SHAPE}`);
+  rules.push(FOLLOW_UP_RULE);
+  rules.push(`14. 只输出一个 JSON 对象，不要输出其他文字，结构如下（字段名必须一致）：\n${OUTPUT_SHAPE}`);
   return rules.join('\n');
 }
 
@@ -148,7 +184,9 @@ export function parseReport(
   depth: DecisionDepth,
   /** 内容几乎相同的证据归到同一来源（similarGroups）；共识按不同来源计数。 */
   groupKey: (id: string) => string = (id) => id,
-): { body: ReportBody | null; problems: string[] } {
+  /** 用户原问题：校验 follow_up 的摘录（不传则不解析 follow_up）。 */
+  question?: string,
+): { body: ReportBody | null; problems: string[]; followUp?: FollowUpCandidate | null } {
   const problems: string[] = [];
   let obj: unknown;
   try {
@@ -217,5 +255,6 @@ export function parseReport(
   const summary = typeof summaryRaw === 'string' ? truncate(summaryRaw.trim(), SUMMARY_MAX) : '';
   const body: ReportBody = { summary, consensus, disagreements, minorityViews, risks, applicability, limitations };
   if (URL_RE.test(JSON.stringify(body))) problems.push('输出里出现了网址或域名');
-  return { body: problems.length ? null : body, problems: [...new Set(problems)] };
+  const followUp = question === undefined ? null : parseFollowUp(obj.follow_up, question);
+  return { body: problems.length ? null : body, problems: [...new Set(problems)], followUp };
 }

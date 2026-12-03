@@ -86,36 +86,58 @@ describe('通勤与费用取舍：计算', () => {
   });
 });
 
+describe('通勤与费用取舍：可以直接问用户的缺项（第 4 组）', () => {
+  it('缺通勤方向、到岗天数和费用周期：三个问题都引用用户原文里的数字，按影响先后排列', () => {
+    const r = analyzeCommuteTradeoff('我每天通勤 1 小时，搬到公司附近能缩到 20 分钟，但要多花 800 元，值得搬吗？');
+    expect(r).toEqual({ status: 'needsInput', missing: ['1 小时、20 分钟是单程还是往返？', '每周或每月去公司几天？', '800 元是每月还是每年？'] });
+    const lead = tradeoffLead(r)!;
+    expect(lead).toBe('还差这些条件才能算清：①1 小时、20 分钟是单程还是往返？②每周或每月去公司几天？③800 元是每月还是每年？补齐后看山会按你的数字重新算每省一小时通勤要花多少钱，再给条件式结论。');
+  });
+
+  it('用户在原句里补齐后重新计算：单程 60 → 20 分钟、每周到岗 4 天、每月多花 800 元 ≈ 23 小时 / 35 元每小时', () => {
+    const r = calc('我单程通勤 60 分钟，搬到公司附近单程降到 20 分钟，每周到岗 4 天，每月多花 800 元，值得搬吗？');
+    expect(r.savedMinutesPerDay).toBe(80);
+    expect(r.savedHoursPerMonth).toBeCloseTo((80 * 52 * 4) / 12 / 60, 8);
+    expect(r.display).toMatchObject({ savedHoursPerMonth: '23', pricePerHour: '35' });
+    expect(tradeoffLead(r)).toContain('每月省下约 23 小时；每月多花 800 元，折合约 35 元/小时');
+  });
+
+  it('修改时旧值还残留、和新值冲突：引出“A 还是 B”的澄清，而不是挑一个算', () => {
+    const r = analyzeCommuteTradeoff('我单程通勤 60 分钟，搬到公司附近单程降到 20 分钟，每周去公司 4 天，每月多花 800 元。补充：每周去公司 3 天。值得搬吗？');
+    expect(r).toEqual({ status: 'needsInput', missing: ['每周去公司 4 天还是 3 天？'] });
+    const r2 = analyzeCommuteTradeoff('现在单程 70 分钟，现在单程 60 分钟，搬过去单程 20 分钟，每周到岗 4 天，每月多花 800 元，值吗？');
+    expect(r2).toEqual({ status: 'needsInput', missing: ['现在单程通勤是 70 分钟还是 60 分钟？'] });
+  });
+});
+
 describe('通勤与费用取舍：边界', () => {
   it('缺少到岗频率：返回具体待确认项，不猜', () => {
     const r = analyzeCommuteTradeoff('我现在单程通勤 70 分钟，搬到公司附近每月多花 800 元，单程能缩到 20 分钟，值得搬吗？');
     expect(r.status).toBe('needsInput');
     if (r.status !== 'needsInput') return;
-    expect(r.missing).toEqual([expect.stringMatching(/每周.*去公司几天/)]);
+    expect(r.missing).toEqual(['每周或每月去公司几天？']);
     const lead = tradeoffLead(r)!;
-    expect(lead.startsWith('按你的输入')).toBe(true);
-    expect(lead).toMatch(/还缺.*去公司几天/);
-    expect(lead).not.toMatch(/\d+ 小时/);
+    expect(lead.startsWith('还差这些条件才能算清：①每周或每月去公司几天？')).toBe(true);
+    expect(lead).not.toMatch(/\d+ 小时|偏向/);
   });
 
   it('到岗频率说法冲突：列为待确认项', () => {
     const r = analyzeCommuteTradeoff('单程 70 分钟，搬过去单程 20 分钟，每月多花 800 元。每周去公司 4 天，不过下个季度可能每周去公司 2 天，值吗？');
     expect(r.status).toBe('needsInput');
-    if (r.status === 'needsInput') expect(r.missing.join()).toMatch(/4.*2|说法不一/);
+    if (r.status === 'needsInput') expect(r.missing).toEqual(['每周去公司 4 天还是 2 天？']);
   });
 
   it('不知道是单程还是往返：列为待确认项', () => {
     const r = analyzeCommuteTradeoff('每天通勤 70 分钟，搬过去只要 20 分钟，每月多花 800 元，每周去 4 天，值吗？');
     expect(r.status).toBe('needsInput');
-    if (r.status === 'needsInput') expect(r.missing).toEqual([expect.stringMatching(/单程还是往返/)]);
+    if (r.status === 'needsInput') expect(r.missing).toEqual(['70 分钟、20 分钟是单程还是往返？']);
   });
 
   it('缺多项时全部列出', () => {
     const r = analyzeCommuteTradeoff('通勤太远了，想搬到公司附近租房，每月多花 800 元，值吗？');
     expect(r.status).toBe('needsInput');
     if (r.status === 'needsInput') {
-      expect(r.missing.join('；')).toMatch(/通勤时间/);
-      expect(r.missing.join('；')).toMatch(/去公司几天/);
+      expect(r.missing).toEqual(['现在和搬过去后，单程通勤各要多久？', '每周或每月去公司几天？']);
     }
   });
 

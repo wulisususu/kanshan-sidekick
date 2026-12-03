@@ -240,6 +240,12 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 
 .sum-card { display: flex; flex-direction: column; gap: 12px; padding: 16px 18px; background: var(--paper); border: 1.5px solid color-mix(in srgb, var(--ink) 70%, transparent); border-radius: 16px; box-shadow: 3px 4px 0 color-mix(in srgb, var(--ink) 9%, transparent); flex-shrink: 0; }
 .sum-card__top { display: flex; align-items: center; gap: 8px; }
+/* 报告的唯一跟进动作（补充条件 / 补查子问题）：紧跟总结卡，虚线框区别于结论本身 */
+.fu-card { display: flex; flex-direction: column; gap: 8px; padding: 14px 16px; border: 1.5px dashed var(--line-strong); border-radius: 14px; background: var(--paper-sub); flex-shrink: 0; }
+.fu-card__title { margin: 0; font-family: var(--serif, var(--font)); font-size: 14.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink); }
+.fu-card__lead { margin: 0; font-size: 13.5px; line-height: 21px; color: var(--ink-2); }
+.fu-card__list { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 4px; font-size: 14px; line-height: 22px; color: var(--ink); }
+.fu-card__foot { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
 .sum-card__seal { width: 24px; height: 24px; border-radius: 6px; background: var(--play-text); color: #fff; font-family: var(--serif, var(--font)); font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
 .sum-card__label { font-family: var(--serif, var(--font)); font-size: 15px; font-weight: 700; letter-spacing: 0.06em; }
 .sum-card__badge { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; line-height: 16px; color: var(--ink-3); text-align: right; }

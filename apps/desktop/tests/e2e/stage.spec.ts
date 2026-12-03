@@ -220,6 +220,30 @@ test('第二档：分岔剧场 → 帮我拿主意；同路人小屋 → 心事�
   await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
 });
 
+test('分岔剧场：报告里的「补充条件」与桌宠菜单是同一套交互（带原题回到可编辑输入，可回原报告）', async () => {
+  const stage = await readyStage();
+  await stage.evaluate(() => window.__stage.open('fencha'));
+  const room = stage.locator('.room--live');
+  await expect(room).toBeVisible({ timeout: 30_000 });
+  const original = '我每天通勤 1 小时，搬到公司附近能缩到 20 分钟，但要多花 800 元，值得搬吗？';
+  await room.getByLabel('你的问题').fill(original);
+  await room.getByRole('button', { name: '下一步：看检索计划' }).click();
+  await expect(room.getByLabel('检索角度 1')).toBeVisible({ timeout: 20_000 });
+  await room.getByRole('button', { name: '开始分析' }).click();
+  await expect(room.getByText('看山总结')).toBeVisible({ timeout: 60_000 });
+  const card = room.locator('.fu-card');
+  await expect(card.locator('li')).toHaveText(['1 小时、20 分钟是单程还是往返？', '每周或每月去公司几天？', '800 元是每月还是每年？']);
+  await stage.waitForTimeout(600);
+  await stage.screenshot({ path: join(SHOTS, 'stage-room-decision-followup.png') });
+  await card.getByRole('button', { name: '补充条件' }).click();
+  await expect(room.getByLabel('你的问题')).toHaveValue(original);
+  await expect(room.getByText(/在原句里把这些说清楚/)).toBeVisible();
+  await room.getByRole('button', { name: '回到原报告' }).click();
+  await expect(room.locator('.fu-card')).toHaveCount(1);
+  await room.getByRole('button', { name: '回到岛上' }).click();
+  await stage.waitForFunction(() => window.__stage.mode() === 'home', null, { timeout: 30_000 });
+});
+
 test('听雨亭陪坐不弹任何功能窗；看山头顶偶尔浮一句固定文案，角落小灯可去心事剧场', async () => {
   const stage = await readyStage();
   await stage.evaluate(() => window.__stage.open('rain'));

@@ -50,6 +50,7 @@ export interface CommuteCalculation {
   display: { savedMinutesPerDay: number; savedHoursPerMonth: string; extraCostPerMonth: number; pricePerHour: string | null };
 }
 
+/** missing：按影响先后排列、可以直接问用户的问题（引用用户原文里的数字），冲突时问“A 还是 B”。 */
 export type TradeoffResult = CommuteCalculation | { status: 'needsInput'; missing: string[] } | { status: 'notApplicable' };
 
 // ---------- 数字 ----------
@@ -125,6 +126,8 @@ interface Duration extends Located {
   /** delta 的方向：+1 = 省下，-1 = 多花。 */
   sign: 1 | -1;
   trip: Trip | null;
+  /** 用户原文里的写法（“1 小时”“70 分钟”），追问时原样引用。 */
+  text: string;
 }
 
 const DURATION_RE = new RegExp(
@@ -167,7 +170,7 @@ function findDurations(q: string): Duration[] {
       role = 'delta';
       sign = -1;
     } else if (MOVE.test(loc.prefix) && !NOW.test(loc.prefix)) role = 'after';
-    out.push({ ...loc, minutes, role, sign, trip: tripOf(loc.prefix) ?? tripOf(loc.suffix.slice(0, 6)) });
+    out.push({ ...loc, minutes, role, sign, trip: tripOf(loc.prefix) ?? tripOf(loc.suffix.slice(0, 6)), text: m[0].replace(/\s+/g, ' ').trim() });
   }
   // 没写单程 / 往返的时长：沿用前一个时长的说法；第一个也没写时，全文只出现一种说法才用它。
   const global = ONE_WAY.test(q) !== ROUND_TRIP.test(q) ? (ONE_WAY.test(q) ? 'oneWay' : 'roundTrip') : null;
@@ -270,8 +273,8 @@ function findFrequency(q: string): Frequency | { conflict: string } | null {
     [weekly, 'week', '每周'],
   ] as const) {
     if (!values) continue;
-    if (values.some((v) => Number.isNaN(v))) return { conflict: `${unit}去公司几天（问题里的天数超出了${unit}的天数）` };
-    if (values.length > 1) return { conflict: `${unit}去公司几天（问题里有 ${values.map((v) => `${v} 天`).join('、')}几种说法不一）` };
+    if (values.some((v) => Number.isNaN(v))) return { conflict: `${unit}实际去公司几天？（问题里的天数超出了${unit === '每周' ? '一周' : '一个月'}）` };
+    if (values.length > 1) return { conflict: `${unit}去公司 ${values.map((v) => `${v} 天`).join('还是 ')}？` };
     return { kind, days: values[0]! };
   }
   if (EVERY_WORKDAY.test(q)) return { kind: 'week', days: 5 };
@@ -303,8 +306,11 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
   const values = (role: Role) => [...new Set(durations.filter((d) => d.role === role).map((d) => roundTrip(d) * (role === 'delta' ? d.sign : 1)))];
   let savedMinutes: number | null = null;
   let timeBasis = '';
-  if (!durations.length) missing.push('现在和搬过去后的单程（或往返）通勤时间');
-  else if (durations.some((d) => d.trip === null)) missing.push('问题里的通勤时间是单程还是往返');
+  if (!durations.length) missing.push('现在和搬过去后，单程通勤各要多久？');
+  else if (durations.some((d) => d.trip === null)) {
+    const texts = [...new Set(durations.filter((d) => d.trip === null).map((d) => d.text))];
+    missing.push(`${texts.join('、')}是单程还是往返？`);
+  }
   else {
     const before = values('before');
     const after = values('after');
@@ -312,19 +318,20 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
     const one = durations[0]!.trip === 'oneWay' && durations.every((d) => d.trip === 'oneWay');
     const show = (m: number) => `${fmt(one ? m / 2 : m)} 分钟`;
     const label = one ? '单程' : '每天往返';
-    if (before.length > 1) missing.push(`现在的通勤时间（问题里有 ${before.map(show).join('、')}几种说法）`);
-    else if (after.length > 1) missing.push(`搬过去后的通勤时间（问题里有 ${after.map(show).join('、')}几种说法）`);
-    else if (delta.length > 1) missing.push('通勤能缩短多少（问题里有几种说法）');
+    const which = (vals: number[]) => vals.map(show).join('还是 ');
+    if (before.length > 1) missing.push(`现在${label}通勤是 ${which(before)}？`);
+    else if (after.length > 1) missing.push(`搬过去后${label}通勤是 ${which(after)}？`);
+    else if (delta.length > 1) missing.push(`${label}通勤能缩短 ${which(delta)}？`);
     else if (before.length && after.length) {
       savedMinutes = before[0]! - after[0]!;
       if (delta.length && !near(delta[0]!, savedMinutes)) {
-        missing.push('通勤能缩短多少（前后时间之差和直接写的缩短时间对不上）');
+        missing.push(`${label}通勤能缩短多少？（前后相差 ${show(savedMinutes)}，和写的缩短 ${show(delta[0]!)}对不上）`);
         savedMinutes = null;
       } else timeBasis = `${label} ${show(before[0]!)}变为 ${show(after[0]!)}`;
     } else if (delta.length) {
       savedMinutes = delta[0]!;
       timeBasis = `${label}${savedMinutes >= 0 ? '缩短' : '增加'} ${show(Math.abs(savedMinutes))}`;
-    } else missing.push(before.length ? '搬过去后的通勤时间' : '现在的通勤时间');
+    } else missing.push(before.length ? `搬过去后${label}通勤要多久？` : `现在${label}通勤要多久？`);
     if (savedMinutes !== null && one) timeBasis += '，单程差值乘二';
   }
 
@@ -333,7 +340,7 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
   let daysPerMonth: number | null = null;
   let freqText = '';
   let freqBasis = '';
-  if (!freq) missing.push('每周（或每月）去公司几天');
+  if (!freq) missing.push('每周或每月去公司几天？');
   else if ('conflict' in freq) missing.push(freq.conflict);
   else if (freq.kind === 'month') {
     daysPerMonth = freq.days;
@@ -356,12 +363,12 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
   const moneyBasis: string[] = [];
   const recurring = money.filter((m) => m.category !== 'once');
   if (!recurring.length) {
-    missing.push('每月要多花（或能省下）多少钱');
+    missing.push('每月要多花（或能省下）多少钱？');
     extra = null;
   } else {
     const undated = recurring.find((m) => m.period === null);
     if (undated) {
-      missing.push(`${fmt(undated.amount)} 元是每月还是每年的差价`);
+      missing.push(`${fmt(undated.amount)} 元是每月还是每年？`);
       extra = null;
     } else {
       for (const cat of ['rent', 'transport'] as const) {
@@ -378,9 +385,9 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
         const after = vals('after');
         let diff: number | null = null;
         if (delta.length === 1) diff = delta[0]!;
-        else if (delta.length > 1) missing.push(`每月${name}差多少（问题里有几种说法）`);
+        else if (delta.length > 1) missing.push(`每月${name}差 ${delta.map((v) => `${fmt(Math.abs(v))} 元`).join('还是 ')}？`);
         else if (before.length === 1 && after.length === 1) diff = after[0]! - before[0]!;
-        else missing.push(`每月${name}差多少（现在和搬过去后各要多少）`);
+        else missing.push(`每月${name}现在和搬过去后各要多少？`);
         if (diff === null) extra = null;
         else {
           if (extra !== null) extra += diff;
@@ -391,7 +398,7 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
   }
 
   if (missing.length || savedMinutes === null || daysPerMonth === null || extra === null) {
-    return { status: 'needsInput', missing: missing.length ? missing : ['通勤时间和每月差价'] };
+    return { status: 'needsInput', missing: missing.length ? missing : ['现在和搬过去后的通勤时间、每月差价各是多少？'] };
   }
 
   const savedHours = (savedMinutes * daysPerMonth) / 60;
@@ -435,6 +442,8 @@ export function analyzeCommuteTradeoff(question: string): TradeoffResult {
 
 // ---------- 总结句 ----------
 
+const CIRCLED = ['①', '②', '③', '④', '⑤', '⑥'];
+
 /** 数值是否被四舍五入过（是就写“约”）。 */
 const approx = (exact: number, shown: string) => `${Math.abs(exact - Number(shown)) > 1e-9 ? '约' : ''} ${shown}`;
 
@@ -444,7 +453,7 @@ const approx = (exact: number, shown: string) => `${Math.abs(exact - Number(show
  */
 export function tradeoffLead(r: TradeoffResult): string | null {
   if (r.status === 'notApplicable') return null;
-  if (r.status === 'needsInput') return `按你的输入还算不出每省一小时通勤要多花多少钱，还缺：${r.missing.join('；')}。补上这些就能算出时间价格。`;
+  if (r.status === 'needsInput') return `还差这些条件才能算清：${r.missing.map((m, i) => `${CIRCLED[i] ?? `${i + 1}.`}${m}`).join('')}补齐后看山会按你的数字重新算每省一小时通勤要花多少钱，再给条件式结论。`;
   const d = r.display;
   const minutes = Math.abs(d.savedMinutesPerDay);
   const hoursAbs = d.savedHoursPerMonth.replace(/^-/, '');
@@ -472,7 +481,7 @@ export function tradeoffLead(r: TradeoffResult): string | null {
 /** 写进报告局限的说明：计算只用了用户自己写的数字。notApplicable 返回 null。 */
 export function tradeoffNote(r: TradeoffResult): string | null {
   if (r.status === 'notApplicable') return null;
-  if (r.status === 'needsInput') return `总结开头没有替你估算时间价格：问题里还缺 ${r.missing.length} 项关键信息，知乎回答里的金额和时长是别人的情况，没有拿来顶替。`;
+  if (r.status === 'needsInput') return `问题里还缺 ${r.missing.length} 项算清取舍的关键信息，这次没有替你下结论；知乎回答里的金额和时长是别人的情况，没有拿来顶替。`;
   const counted = r.notCounted.length ? `，没算${r.notCounted.join('、')}` : '';
   return `总结开头的时间价格只按你在问题里写的数字计算（${r.basis.join('；')}）${counted}；预算、当地租金、通勤是否稳定等问题里没写的情况需要你自己代入。`;
 }

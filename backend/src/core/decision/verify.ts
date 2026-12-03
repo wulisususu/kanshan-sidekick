@@ -21,7 +21,7 @@
 import type { ModelMessage } from '../model/port.js';
 import { truncate } from '../text.js';
 import type { Claim, DecisionDepth, ZhihuEvidence } from '../types.js';
-import { DEPTH_LIMITS, SUMMARY_MAX, summaryProblems, type ReportBody } from './report.js';
+import { DEPTH_LIMITS, SUMMARY_MAX, summaryProblems, type FollowUpCandidate, type ReportBody } from './report.js';
 
 /** 单次核对最多处理多少条观点；超出的标为 uncertain（深入档极端情况下才会触发）。 */
 export const VERIFY_MAX_CLAIMS = 40;
@@ -40,6 +40,10 @@ export const VERIFY_SYSTEM_PROMPT = [
   '5. 每条观点都要给出结果，不要遗漏，不要输出解释。',
   '6. <summary> 是报告顶部的总结。判断它是否只依据你判为 supported 或 uncertain 的观点：只要有一句话依赖你判为 not_supported 的观点，或者表达了证据没有支持的结论，summary.verdict 就是 inconsistent，',
   '   并在 summary.revised 里给出改写：只能使用 supported / uncertain 观点里的意思，不加新观点，保留不确定性说明，不超过 120 字；一致时 revised 留空字符串。',
+  '7. <follow_up>（可能没有）是分析给出的跟进建议，需要你确认：',
+  '   - kind=clarify：只有用户问题里确实没有提供这个条件，并且不同的答案会让结论明显不同，才是 confirmed；用户已经写了、或者答案不影响结论，就是 rejected。',
+  '   - kind=search：只看 <evidence> 里本轮采用的全部证据，它们确实没有具体回答 sub_question（没有做法、经历或建议）才是 confirmed；只要有一条证据具体谈到了，就是 rejected。',
+  '   有 <follow_up> 时在输出里加 "follow_up": {"verdict": "confirmed|rejected"}；没有时不要输出这个字段。',
   '只输出 JSON：{"results": [{"id": "c1", "verdict": "supported|not_supported|uncertain", "supporting_ids": ["E1"]}], "summary": {"verdict": "consistent|inconsistent", "revised": ""}}',
 ].join('\n');
 
@@ -68,18 +72,36 @@ export function collectClaims(body: ReportBody): ClaimRef[] {
   return refs;
 }
 
-export function verifyMessages(question: string, refs: ClaimRef[], evidence: ZhihuEvidence[], depth: DecisionDepth, summary = ''): ModelMessage[] {
+export function verifyMessages(question: string, refs: ClaimRef[], evidence: ZhihuEvidence[], depth: DecisionDepth, summary = '', followUp: FollowUpCandidate | null = null): ModelMessage[] {
   const chars = DEPTH_LIMITS[depth].chars;
   const cited = new Set(refs.slice(0, VERIFY_MAX_CLAIMS).flatMap((r) => r.claim.evidenceIds));
   const claims = refs.slice(0, VERIFY_MAX_CLAIMS).map((r) => ({ id: r.id, text: r.claim.text, evidence_ids: r.claim.evidenceIds }));
-  const ev = evidence.filter((e) => cited.has(e.evidenceId)).map((e) => ({ id: e.evidenceId, text: truncate(e.excerpt, chars) }));
+  // 补查候选要判断“本轮采用的证据有没有覆盖”：这时把交给分析模型的全部证据都给核对模型，不只是被引用的
+  const coverage = followUp?.kind === 'search';
+  const ev = evidence.filter((e) => coverage || cited.has(e.evidenceId)).map((e) => ({ id: e.evidenceId, text: truncate(e.excerpt, chars) }));
+  const fu = followUp ? (followUp.kind === 'clarify' ? { kind: 'clarify', question: followUp.question, quote: followUp.quote } : { kind: 'search', sub_question: followUp.quote }) : null;
   return [
     { role: 'system', content: VERIFY_SYSTEM_PROMPT },
     {
       role: 'user',
-      content: `用户的问题：${question}\n<claims>\n${JSON.stringify(claims)}\n</claims>\n<evidence>\n${JSON.stringify(ev)}\n</evidence>\n<summary>\n${JSON.stringify(summary)}\n</summary>`,
+      content:
+        `用户的问题：${question}\n<claims>\n${JSON.stringify(claims)}\n</claims>\n<evidence>\n${JSON.stringify(ev)}\n</evidence>\n<summary>\n${JSON.stringify(summary)}\n</summary>` +
+        (fu ? `\n<follow_up>\n${JSON.stringify(fu)}\n</follow_up>` : ''),
     },
   ];
+}
+
+/** 解析核对输出里对跟进候选的判定；缺失或不合格返回 null（不能当作确认）。 */
+export function parseFollowUpVerdict(raw: string): 'confirmed' | 'rejected' | null {
+  let obj: unknown;
+  try {
+    obj = JSON.parse(raw);
+  } catch {
+    return null;
+  }
+  if (!isObj(obj) || !isObj(obj.follow_up)) return null;
+  const v = obj.follow_up.verdict;
+  return v === 'confirmed' || v === 'rejected' ? v : null;
 }
 
 type Json = Record<string, unknown>;

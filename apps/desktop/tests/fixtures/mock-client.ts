@@ -375,9 +375,22 @@ export class MockApiClient implements ApiClient {
       }
       if (event.type === 'decision.report') {
         const data = event.data as { report: Record<string, unknown> };
-        return { ...event, data: { report: { ...data.report, query: question, depth } } };
+        const followUp = mockFollowUp(question);
+        return { ...event, data: { report: { ...data.report, query: question, depth, ...(followUp ? { followUp } : {}) } } };
       }
       return event;
     });
   }
+}
+
+/**
+ * 测试替身：两类固定问题带上 V1.3 followUp（真实规则在 backend/src/core/decision/tradeoff.ts 与核对流程里）。
+ * 通勤问题没写单程 / 往返、到岗天数时给 clarify；问到“怎么和父母说”的原题给 search（补查后的新问题不再给）。
+ */
+function mockFollowUp(question: string): Record<string, unknown> | null {
+  if (/通勤/.test(question) && !/单程|往返/.test(question)) {
+    return { kind: 'clarify', questions: ['1 小时、20 分钟是单程还是往返？', '每周或每月去公司几天？', '800 元是每月还是每年？'], source: 'tradeoff' };
+  }
+  if (question.includes('怎么和父母说') && !question.includes('（背景：')) return { kind: 'search', subQuestion: '怎么和父母说' };
+  return null;
 }

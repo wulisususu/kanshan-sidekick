@@ -20,6 +20,13 @@
  * 分岔剧场的取舍计算（tradeoff.ts）：只读 ctx.input.question，在核对之后由 report() 拼进摘要开头
  * （“按你的输入：…”在前，“知乎经验：…”在后）。计算句不交给分析 / 核对模型，核对模型只核对知乎经验和引用；
  * 精简与深入用同一个完整问题，得到相同的计算门槛。不增加模型调用。
+ *
+ * 跟进动作（V1.3 DecisionReport.followUp，每个报告最多一个）：
+ *   1. 取舍计算缺参（tradeoff needsInput）→ clarify(source=tradeoff)：摘要只列待补条件，不拼模型的站队句；
+ *   2. 否则用现有分析调用里可选的 follow_up 候选（摘录须是用户原文），在现有核对调用里让核对模型确认：
+ *      clarify（用户没给且会改变结论；取舍参数齐全时不问）或 search（本轮采用的全部证据都没覆盖这个子问题）；
+ *      候选格式不对、核对未完成 / 超时、没给判定或判 rejected 都不出动作，报告照常。
+ *   服务端从不自动补查：动作只是让桌面端带用户回到问题 / 检索计划确认后再走 POST /decision。
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AppError, UpstreamError } from '../errors.js';
@@ -28,14 +35,16 @@ import type { ModelMessage, ModelPort } from '../model/port.js';
 import type { QuotaManager } from '../quota.js';
 import type { TaskContext } from '../tasks/types.js';
 import type { DecisionDepth, DecisionReport, SearchAngle, ZhihuEvidence } from '../types.js';
+
+type DecisionFollowUp = NonNullable<DecisionReport['followUp']>;
 import type { DecisionEnginePort, DecisionTaskInput } from '../engines.js';
 import { CachedZhihuSearch } from '../zhihu/search.js';
 import { EvidenceSet, groupKeyOf, reusableEvidence, similarGroups, type EvidenceEntry } from './evidence.js';
 import { DecisionPlanner, type PlanInput } from './planner.js';
-import { analysisMessages, parseReport, repairMessages, selectForAnalysis, SUMMARY_MAX, type ReportBody } from './report.js';
+import { analysisMessages, parseReport, repairMessages, selectForAnalysis, SUMMARY_MAX, type FollowUpCandidate, type ReportBody } from './report.js';
 import { analyzeCommuteTradeoff, tradeoffLead, tradeoffNote, type TradeoffResult } from './tradeoff.js';
 import { truncate } from '../text.js';
-import { applyVerdicts, claimTexts, collectClaims, parseSummaryVerdict, parseVerdicts, settleSummary, verifyMessages } from './verify.js';
+import { applyVerdicts, claimTexts, collectClaims, parseFollowUpVerdict, parseSummaryVerdict, parseVerdicts, settleSummary, verifyMessages } from './verify.js';
 
 /** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
 const SEARCH_COUNT = 10;
@@ -72,6 +81,8 @@ interface Verified {
   verification: Verification;
   /** 核对没完成时的原因（写进局限，不含上游正文）。 */
   failReason?: string;
+  /** 核对模型确认过的跟进候选（没有候选、核对未完成、未确认都是 null）。 */
+  followUp: FollowUpCandidate | null;
 }
 
 interface AnalysisContext {
@@ -174,19 +185,23 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     let raw = await this.callModel(ctx, messages);
     if (raw === null) return;
     ctx.emit('analysis.stage', { stage: STAGE_RISK });
-    let result = parseReport(raw, allowed, depth, groupKey);
+    let result = parseReport(raw, allowed, depth, groupKey, question);
     if (!result.body) {
       this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report failed validation, repairing once');
       raw = await this.callModel(ctx, repairMessages(messages, raw, result.problems));
       if (raw === null) return;
-      result = parseReport(raw, allowed, depth, groupKey);
+      result = parseReport(raw, allowed, depth, groupKey, question);
     }
     if (!result.body) {
       this.o.log?.warn({ taskId: ctx.taskId, problems: result.problems.length }, 'decision report rejected after repair');
       throw new AppError('UPSTREAM_UNAVAILABLE', { message: '分析结果没有通过引用核对，已找到的回答保留着，可以稍后重新分析', retryable: true });
     }
     if (ctx.signal.aborted) return;
-    const verified = await this.verify(ctx, question, depth, result.body, chosen, groupKey);
+    // 取舍缺参优先（确定性、影响主结论）：这时不再拿模型候选去问核对模型；参数齐全时计算句已说明未知量，不再追问缺参。
+    const tradeoff = analyzeCommuteTradeoff(question);
+    let candidate = result.followUp ?? null;
+    if (tradeoff.status === 'needsInput' || (tradeoff.status === 'calculated' && candidate?.kind === 'clarify')) candidate = null;
+    const verified = await this.verify(ctx, question, depth, result.body, chosen, groupKey, candidate);
     if (!verified) return; // 核对中被取消
     ctx.emit('decision.report', { report: { ...this.report(question, depth, verified, chosen, entries.length, meta), ...(groups.length ? { evidenceGroups: groups } : {}) } });
   }
@@ -195,12 +210,21 @@ export class LiveDecisionEngine implements DecisionEnginePort {
    * 语义核对（verify.ts）：再调一次模型逐条对照观点与引用的回答。任何失败都不让任务失败，
    * 只把报告标为“未完成核对”（status=unavailable），观点保持结构校验后的样子。取消时返回 null。
    */
-  private async verify(ctx: TaskContext<DecisionTaskInput>, question: string, depth: DecisionDepth, body: ReportBody, evidence: ZhihuEvidence[], groupKey: (id: string) => string): Promise<Verified | null> {
+  private async verify(
+    ctx: TaskContext<DecisionTaskInput>,
+    question: string,
+    depth: DecisionDepth,
+    body: ReportBody,
+    evidence: ZhihuEvidence[],
+    groupKey: (id: string) => string,
+    candidate: FollowUpCandidate | null,
+  ): Promise<Verified | null> {
     const refs = collectClaims(body);
-    if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0, summary: 'unchecked' } };
+    // 没有观点就没有核对调用，候选也就没人确认：不出动作
+    if (!refs.length) return { body, verification: { status: 'checked', removed: 0, uncertain: 0, summary: 'unchecked' }, followUp: null };
     const unavailable = (reason: string): Verified => {
       this.o.log?.warn({ taskId: ctx.taskId, reason }, 'decision verification unavailable');
-      return { body, verification: { status: 'unavailable', removed: 0, uncertain: 0 }, failReason: reason };
+      return { body, verification: { status: 'unavailable', removed: 0, uncertain: 0 }, failReason: reason, followUp: null };
     };
     ctx.emit('analysis.stage', { stage: STAGE_VERIFY });
     try {
@@ -212,7 +236,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     const timeout = AbortSignal.timeout(this.o.verifyTimeoutMs ?? VERIFY_TIMEOUT_MS);
     let raw: string;
     try {
-      raw = await this.o.model.chatJson({ messages: verifyMessages(question, refs, evidence, depth, body.summary) }, AbortSignal.any([ctx.signal, timeout]));
+      raw = await this.o.model.chatJson({ messages: verifyMessages(question, refs, evidence, depth, body.summary, candidate) }, AbortSignal.any([ctx.signal, timeout]));
     } catch (err) {
       if (ctx.signal.aborted) return null;
       if (timeout.aborted) return unavailable('核对超时');
@@ -227,6 +251,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     return {
       body: { ...applied.body, summary: settled.summary },
       verification: { status: 'checked', removed: applied.removed, uncertain: applied.uncertain, summary: settled.state },
+      followUp: candidate && parseFollowUpVerdict(raw) === 'confirmed' ? candidate : null,
     };
   }
 
@@ -251,11 +276,15 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     }
   }
 
-  /** 检索成功但零条回答、问题本身可算时：只发计算结论（没有观点、证据和引用）。 */
+  /**
+   * 检索成功但零条回答：问题本身可算时只发计算结论；确定性识别到取舍缺参时只发待补条件（没有观点、证据和引用）。
+   * 其他问题照旧不发报告。
+   */
   private emitCalculationOnly(ctx: TaskContext<DecisionTaskInput>): void {
     const { question, depth } = ctx.input;
     const tradeoff = analyzeCommuteTradeoff(question);
-    if (tradeoff.status !== 'calculated') return;
+    if (tradeoff.status === 'notApplicable') return;
+    const followUp = followUpOf(tradeoff, null);
     const report: DecisionReport = {
       query: question,
       summary: composeSummary(tradeoff, NO_EVIDENCE_SUMMARY),
@@ -264,12 +293,16 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       minorityViews: [],
       risks: [],
       applicability: [],
-      limitations: [tradeoffNote(tradeoff)!, '这次没有找到可引用的知乎回答，上面只有按你的输入算出的结果，没有过来人的经验可以对照。'],
+      limitations: [
+        tradeoffNote(tradeoff)!,
+        tradeoff.status === 'calculated' ? '这次没有找到可引用的知乎回答，上面只有按你的输入算出的结果，没有过来人的经验可以对照。' : '这次没有找到可引用的知乎回答，补齐条件后可以换个说法再搜一次。',
+      ],
       depth,
       evidenceRefs: [],
       createdAt: iso(this.o.clock.now()),
       // 与“没有可核对的观点”时一致：没有观点被删，摘要不是模型写的、未经核对模型判断
       verification: { status: 'checked', removed: 0, uncertain: 0, summary: 'unchecked' },
+      ...(followUp ? { followUp } : {}),
     };
     ctx.emit('decision.report', { report });
   }
@@ -294,6 +327,7 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     }
     const calcNote = tradeoffNote(tradeoff);
     if (calcNote) notes.push(calcNote);
+    const followUp = followUpOf(tradeoff, verified.followUp);
     return {
       query: question,
       ...body,
@@ -304,20 +338,33 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       evidenceRefs: chosen.map((e) => e.evidenceId),
       createdAt: iso(this.o.clock.now()),
       verification,
+      ...(followUp ? { followUp } : {}),
     };
   }
 }
+
+/** 报告的唯一跟进动作：取舍缺参优先，其次是核对确认过的模型候选。 */
+function followUpOf(tradeoff: TradeoffResult, confirmed: FollowUpCandidate | null): DecisionFollowUp | null {
+  if (tradeoff.status === 'needsInput') return { kind: 'clarify', questions: tradeoff.missing.slice(0, FOLLOW_UP_QUESTIONS), source: 'tradeoff' };
+  if (!confirmed) return null;
+  if (confirmed.kind === 'clarify') return { kind: 'clarify', questions: [confirmed.question], source: 'analysis' };
+  return { kind: 'search', subQuestion: confirmed.quote };
+}
+
+const FOLLOW_UP_QUESTIONS = 3;
 
 const NO_EVIDENCE_SUMMARY = '这次没有找到可引用的知乎回答。';
 const EXPERIENCE_LABEL = '知乎经验：';
 
 /**
- * 看山总结：可算时“按你的输入：…”在前、“知乎经验：…”在后，各自署明依据；不适用时原样返回经验摘要。
+ * 看山总结：可算时“按你的输入：…”在前、“知乎经验：…”在后，各自署明依据；缺参时只列待补条件（不拼模型的经验摘要，
+ * 避免在条件不全时替用户站队；零证据时补一句没有可引用的回答）；不适用时原样返回经验摘要。
  * 超过摘要上限时先截经验部分，优先保留计算门槛。
  */
 export function composeSummary(tradeoff: TradeoffResult, experience: string): string {
   const lead = tradeoffLead(tradeoff);
   if (!lead) return experience;
+  if (tradeoff.status === 'needsInput') return truncate(experience === NO_EVIDENCE_SUMMARY ? `${lead}这次也没有找到可引用的知乎回答。` : lead, SUMMARY_MAX);
   const room = SUMMARY_MAX - Array.from(lead).length - 1 - EXPERIENCE_LABEL.length;
   if (room < 12) return truncate(lead, SUMMARY_MAX);
   return `${lead} ${EXPERIENCE_LABEL}${truncate(experience, room)}`;

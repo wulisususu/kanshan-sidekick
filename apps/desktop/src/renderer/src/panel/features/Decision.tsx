@@ -3,12 +3,13 @@
  * 证据先行；关闭面板、隐藏窗口、断线都不取消任务；只有“取消分析”会。
  */
 import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
-import type { Claim, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef, ZhihuEvidence } from '../../../../shared/api/types';
+import type { Claim, DecisionDepth, DecisionFollowUp, DecisionPlan, DecisionReport, DecisionSourceContext, SearchAngle, SourceRef, ZhihuEvidence } from '../../../../shared/api/types';
 import { isTerminal } from '../../../../shared/api/types';
 import { checkQuestion, charLength, TEXT_LIMIT } from '../../../../shared/text/limit';
 import { evidenceDataTag, type TaskView } from '../../../../shared/task/model';
 import { lateDecisionTask } from '../../../../shared/decision/resume';
 import { summaryBadge } from '../../../../shared/decision/summary';
+import { followUpCopy, readFollowUp, readFollowUpLink, saveFollowUpLink, searchQuestion } from '../../../../shared/decision/follow-up';
 import { COMPACT_EVIDENCE, deltaText, FULL_EVIDENCE, riskTotal } from '../../../../shared/decision/delta';
 import { decisionTitle, isBrowseContext, zhihuBackLink } from '../../../../shared/decision/source';
 import { evidencePeople, reportMetaLine } from '../../../../shared/people';
@@ -78,6 +79,30 @@ function readLeans(taskId: string): Record<string, string> {
   }
 }
 
+/** 本机存储（读写失败不影响主流程）。 */
+const storage = {
+  getItem: (k: string) => {
+    try {
+      return localStorage.getItem(k);
+    } catch {
+      return null;
+    }
+  },
+  setItem: (k: string, v: string) => {
+    try {
+      localStorage.setItem(k, v);
+    } catch {
+      /* 只保存在本机，失败不影响 */
+    }
+  },
+};
+
+/** 正在从某份报告的跟进动作出发补一轮（补充条件 / 补查子问题）。 */
+interface FollowFrom {
+  fromTaskId: string;
+  fu: DecisionFollowUp;
+}
+
 /** 用户已经看过或关掉过提示的决策任务（面板存活期间）：晚到的任务看过一次就不再自动切过去。 */
 const seenTasks = new Set<string>();
 
@@ -94,6 +119,8 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
   const [offer, setOffer] = useState<string | null>(null);
   /** 分析进行中时新带入的问题；独立于输入草稿，等当前任务结束后可继续。 */
   const [pending, setPending] = useState<PendingQuestion | null>(null);
+  /** 从报告的跟进动作出发：输入 / 计划页显示要补什么，并能回到原报告；新一轮受理后记下它从哪份报告来。 */
+  const [follow, setFollow] = useState<FollowFrom | null>(null);
   /** 本次进入页面后用户是否动过（输入、生成计划、从任务页退出）。 */
   const touched = useRef(false);
   /** 本次进入页面后用户关掉过提示 / 刚从里面退出来的任务，不再自动切过去。 */
@@ -299,12 +326,44 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       }
       // 分析已受理：问题“发送”出去了，清掉草稿
       clearDraft('decision');
+      if (follow) {
+        saveFollowUpLink(storage, r.data.taskId, { fromTaskId: follow.fromTaskId, kind: follow.fu.kind });
+        setFollow(null);
+      }
       setView({ kind: 'task', taskId: r.data.taskId });
     } finally {
       busyRef.current = false;
       setBusy(false);
     }
   };
+
+  const backToReport = () => {
+    if (!follow) return;
+    touched.current = true;
+    const id = follow.fromTaskId;
+    setFollow(null);
+    setError(null);
+    setView({ kind: 'task', taskId: id });
+  };
+  const followBanner = follow ? (
+    <Banner
+      actions={
+        <Button size="sm" variant="text" onClick={backToReport}>
+          回到原报告
+        </Button>
+      }
+    >
+      {follow.fu.kind === 'clarify' ? (
+        <>
+          在原句里把这些说清楚：{follow.fu.questions.join(' ')}
+          <br />
+          看山会按修改后的完整问题重新检索和计算，原报告保留着。
+        </>
+      ) : (
+        <>补查「{follow.fu.subQuestion}」：确认检索方向后才会重新搜索，原报告和来源都保留着。</>
+      )}
+    </Banner>
+  ) : null;
 
   if (view.kind === 'task') {
     return (
@@ -321,8 +380,32 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
           // 明确要换新问题：旧问题不再是草稿
           clearDraft('decision');
           setQuestion('');
+          setFollow(null);
           setView({ kind: 'input' });
           setNotice(null);
+        }}
+        onFollowUp={(t, fu) => {
+          leaveTask();
+          setNotice(null);
+          setError(null);
+          // 补查时不带原来的知乎问题链接：带了的话检索计划会固定第一个角度为原问题，补查就不聚焦了
+          const o: Origin = { sourceContext: t.sourceContext ?? 'panel', sourceRef: fu.kind === 'clarify' && t.sourceUrl ? { questionId: null, url: t.sourceUrl } : null };
+          setOrigin(o);
+          setFollow({ fromTaskId: t.taskId, fu });
+          if (fu.kind === 'clarify') {
+            // 带原题回到可编辑输入：保留原来的选项和数字，用户在原句里改清楚含糊的值
+            setQuestion(t.question);
+            setView({ kind: 'input' });
+            return;
+          }
+          const q = searchQuestion(t.question, fu.subQuestion);
+          setQuestion(q);
+          setView({ kind: 'input' });
+          void makePlan(q, o);
+        }}
+        onOpenTask={(id) => {
+          leaveTask();
+          setView({ kind: 'task', taskId: id });
         }}
         onRetry={(t) => {
           leaveTask();
@@ -360,6 +443,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       >
         <p className="t-heading">{plan.question}</p>
         <p className="t-meta">看山会从这几个角度在知乎搜索真实回答。可以改关键词，保留 2–3 个。</p>
+        {followBanner}
         {offerBanner}
         {pendingBanner}
         {angles.map((a, i) => (
@@ -395,6 +479,7 @@ export function Decision({ intent, navigate, close, toast }: PageProps) {
       <p className="t-title">你在纠结什么？</p>
       <p className="t-meta">看山会把问题拆成 2–3 个检索角度，先找来知乎上的真实回答，再整理共识、分歧、少数派和风险。</p>
       {notice && <Banner tone="warn">{notice}</Banner>}
+      {followBanner}
       {offerBanner}
       {pendingBanner}
       <div className="field">
@@ -557,9 +642,36 @@ function countText(parts: [number, string][]): string {
     .join(' · ');
 }
 
+/** 报告的唯一跟进动作（契约 V1.3 followUp）：紧跟在总结卡后面，一个问题列表 + 一个按钮。 */
+function FollowUpCard({ fu, depth, onAct }: { fu: DecisionFollowUp; depth: DecisionDepth; onAct: () => void }) {
+  const c = followUpCopy(fu, depth);
+  return (
+    <section className="fu-card" aria-label={c.title}>
+      <p className="fu-card__title">{c.title}</p>
+      <p className="fu-card__lead">{c.lead}</p>
+      <ul className="fu-card__list">
+        {c.items.map((q) => (
+          <li key={q}>{q}</li>
+        ))}
+      </ul>
+      <div className="fu-card__foot">
+        <span className="t-meta grow">{fu.kind === 'search' ? '确认检索方向后才会重新搜索，这份报告保留着' : '在原句里改清楚，确认检索计划后重新分析'}</span>
+        <Button size="sm" variant="primary" onClick={onAct}>
+          {c.action}
+        </Button>
+      </div>
+    </section>
+  );
+}
+
 /** 看山总结主卡（排版稿 ②）：一句话总结 + 共识 / 分歧 / 要当心各一条要点；核对状态缩成右上角一行小字。 */
 function SummaryCard({ report, deep }: { report: DecisionReport; deep: boolean }) {
-  const b = summaryBadge(report.verification);
+  const fu = readFollowUp(report);
+  // 取舍缺参时摘要是系统列出的待补条件（没有替用户下结论），不套用“总结是否已核对”的标记
+  const b =
+    fu?.kind === 'clarify' && fu.source === 'tradeoff'
+      ? { label: '待补条件', tone: 'warn' as const, title: '条件不全，这里没有替你下结论；下面的观点仍对照来源核对', systemNote: false }
+      : summaryBadge(report.verification);
   const v = report.verification;
   const notes: string[] = [b.title];
   if (v?.status === 'checked') {
@@ -610,11 +722,15 @@ interface TaskViewProps {
   onNewQuestion: () => void;
   onRetry: (t: TaskView) => void;
   onEditAngles: (t: TaskView) => void;
+  /** 报告的跟进动作：带用户回到问题 / 检索计划，确认后才发起新一轮。 */
+  onFollowUp: (t: TaskView, fu: DecisionFollowUp) => void;
+  /** 打开另一份报告（补完的新一轮返回上一轮对照）。 */
+  onOpenTask: (taskId: string) => void;
   navigate: PageProps['navigate'];
   toast: PageProps['toast'];
 }
 
-function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, onNewQuestion, onRetry, onEditAngles, navigate, toast }: TaskViewProps) {
+function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, onNewQuestion, onRetry, onEditAngles, onFollowUp, onOpenTask, navigate, toast }: TaskViewProps) {
   const tasks = usePanel((s) => s.tasks);
   const motion = usePanel((s) => s.prefs.animation);
   // 深入分析是挂在原报告下面的子任务：从子任务进来（恢复 / 最近一次任务）时改看它的父任务，深入版在里面切换。
@@ -636,6 +752,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
   const [current, setCurrent] = useState<SectionId>('core');
   const scrollRef = useRef<HTMLDivElement>(null);
   const hasTask = !!t;
+  const followLink = useMemo(() => readFollowUpLink(storage, rootId), [rootId]);
 
   const deepRunning = !!deep && !isTerminal(deep.status);
   const deepReady = deep?.status === 'succeeded' && !!deep.report;
@@ -748,7 +865,9 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     else if (r.error.code === 'EVIDENCE_UNAVAILABLE') toast(r.error.message || '原来的证据不能复用，需要重新搜索。', { label: '重新搜索', run: () => onRetry(t) });
     else toast(errorText(r.error.code, r.error.message));
   };
-  const canDeepen = t.depth !== 'full' && !deepRunning && !deepReady;
+  // 零证据的报告（只有计算结论或待补条件）没有可复用的回答，深入分析会被拒绝：不提供
+  const canDeepen = t.depth !== 'full' && !deepRunning && !deepReady && t.evidence.length > 0;
+  const followUp = !running && t.status === 'succeeded' ? readFollowUp(report) : null;
 
   let footer: ReactElement;
   if (running) {
@@ -818,6 +937,19 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
     >
       {notice && <Banner tone="warn" actions={<Button size="sm" variant="text" onClick={onDismissNotice}>知道了</Button>}>{notice}</Banner>}
       {pendingBanner}
+      {followLink && (
+        <Banner
+          actions={
+            tasks[followLink.fromTaskId] ? (
+              <Button size="sm" variant="text" onClick={() => onOpenTask(followLink.fromTaskId)}>
+                看上一轮报告
+              </Button>
+            ) : undefined
+          }
+        >
+          {followLink.kind === 'clarify' ? '这是补充条件后重新分析的一轮' : '这是补查后的一轮'}，上一轮的报告和来源都保留着。
+        </Banner>
+      )}
       <div className="rep">
         {tocItems.length > 0 && (
           <nav className="rep__toc" aria-label="报告目录">
@@ -927,6 +1059,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
           {report && (
             <>
               <SummaryCard report={report} deep={showDeep} />
+              {followUp && <FollowUpCard fu={followUp} depth={report.depth} onAct={() => onFollowUp(t, followUp)} />}
               {delta && (
                 <p className="delta-line">
                   <span className="newchip">深入</span>

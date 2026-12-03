@@ -275,7 +275,12 @@ export interface DecisionReport {
   verification?: ReportVerification;
   /** V1.1 内容几乎相同的证据组（转载 / 搬运），组内只算一条来源。 */
   evidenceGroups?: string[][];
+  /** V1.3 唯一优先跟进动作；缺失 = 照常展示（旧快照 / 旧服务）。 */
+  followUp?: DecisionFollowUp;
 }
+
+/** V1.3 报告跟进动作：clarify 问 1–3 个具体条件；search 补查原问题里没被覆盖的子问题。都要用户确认检索计划后才发起新任务。 */
+export type DecisionFollowUp = { kind: 'clarify'; questions: string[]; source?: 'tradeoff' | 'analysis' } | { kind: 'search'; subQuestion: string };
 
 /** 暂定：随手问来源卡，字段只来自知乎搜索结果。 */
 export interface SourceCard {

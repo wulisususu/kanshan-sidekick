@@ -702,6 +702,25 @@ export interface components {
             verification?: components["schemas"]["ReportVerification"];
             /** @description V1.1 内容几乎相同的证据组（转载、搬运后小改；可选，只列至少 2 条的组）。组内每条证据仍保留自己的 ID 和链接， 但只能算一条独立来源：共识至少来自 2 个不同来源。缺失表示没有这样的组。 */
             evidenceGroups?: string[][];
+            followUp?: components["schemas"]["DecisionFollowUp"];
+        };
+        /** @description V1.3 报告的唯一优先跟进动作（可选，缺失 = 照常展示报告）。clarify：结论受用户没给的条件影响，问 1–3 个具体问题， 用户在原问题里补齐后重新生成检索计划并分析；search：原问题里某个子问题本轮证据没有覆盖，用户确认后以它为重点重新检索。 两种动作都不由服务端自动发起，必须经用户确认检索计划后走 POST /decision（照常扣额度），原报告保留。 */
+        DecisionFollowUp: components["schemas"]["DecisionFollowUpClarify"] | components["schemas"]["DecisionFollowUpSearch"];
+        DecisionFollowUpClarify: {
+            /** @enum {string} */
+            kind: "clarify";
+            questions: string[];
+            /**
+             * @description tradeoff：服务端按用户原文确定性识别的取舍缺项，此时 summary 只列待补条件（没有替用户下结论）； analysis：分析模型提出、经核对确认的关键缺参，summary 仍是条件式的经验归纳。缺失按 analysis 处理。
+             * @enum {string}
+             */
+            source?: "tradeoff" | "analysis";
+        };
+        DecisionFollowUpSearch: {
+            /** @enum {string} */
+            kind: "search";
+            /** @description 用户原问题里的原文片段（服务端校验对应关系），核对确认本轮采用的证据没有覆盖它。 */
+            subQuestion: string;
         };
         /** @description V1.1 报告级语义核对状态（可选，缺失 = 未核对的旧报告）。checked：每条观点都对照其引用的回答核对过； unavailable：核对没有完成（模型不可用、额度不足、超时或输出不合格），观点仅按结构校验，不能当作已核对，摘要也未核对。 */
         ReportVerification: {

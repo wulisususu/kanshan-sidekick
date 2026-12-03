@@ -1,5 +1,10 @@
 # API Contract Changelog
 
+## 2026-12-03 — V1.3 决策报告跟进动作
+
+- `DecisionReport.followUp?`：`{ kind: 'clarify', questions: string[1..3], source?: 'tradeoff' | 'analysis' }` 或 `{ kind: 'search', subQuestion }`。一个报告最多一个动作；缺失表示照常展示（旧快照、旧服务）。
+- 动作只是建议：客户端带用户回到可编辑问题 / 检索计划，确认后照常 `POST /decision/plan`、`POST /decision`，服务端不自动检索。向后兼容：旧客户端忽略该字段即可。
+
 ## 2026-12-03 — 真实服务数据
 
 - 响应的 `meta.dataMode` 只取 `live` 或 `cache`。

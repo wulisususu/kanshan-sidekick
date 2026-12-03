@@ -41,14 +41,14 @@ class ScriptedModel implements ModelPort {
   planCalls = 0;
   /** 语义核对调用（系统提示词是“事实核对助手”）单独记录；默认全部判为支持并给出全部引用。 */
   verifyCalls: ModelMessage[][] = [];
-  verifyReply: Reply | ((claims: { id: string; text: string; evidence_ids: string[] }[]) => string) = (claims) =>
+  verifyReply: Reply | ((claims: { id: string; text: string; evidence_ids: string[] }[], user: string) => string) = (claims) =>
     JSON.stringify({ results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })), summary: { verdict: 'consistent', revised: '' } });
 
   async chatJson(opts: { messages: ModelMessage[] }, signal?: AbortSignal): Promise<string> {
     if (opts.messages[0]?.content.includes('事实核对助手')) {
       this.verifyCalls.push(opts.messages);
       const claims = JSON.parse(opts.messages[1]!.content.split('<claims>\n')[1]!.split('\n</claims>')[0]!);
-      const r = typeof this.verifyReply === 'function' ? this.verifyReply(claims) : this.verifyReply;
+      const r = typeof this.verifyReply === 'function' ? this.verifyReply(claims, opts.messages[1]!.content) : this.verifyReply;
       if (r === 'hang') {
         return new Promise((_, reject) => {
           const fail = () => reject(Object.assign(new Error('aborted'), { name: 'AbortError' }));
@@ -1177,8 +1177,8 @@ describe('分岔剧场：看山总结先给按用户输入算出的门槛，再�
     expect(types(taskId)).not.toContain('analysis.stage');
   });
 
-  it('零条回答且没有可算参数（缺参 / 普通问题）：照旧按空结果结束，不编报告', async () => {
-    for (const question of [NO_FREQ_Q, QUESTION]) {
+  it('零条回答且是普通问题：照旧按空结果结束，不编报告', async () => {
+    for (const question of [QUESTION]) {
       const zhihu = new FakeZhihu();
       zhihu.searchResult = [];
       const { model, s } = await setup({ zhihu });
@@ -1195,10 +1195,10 @@ describe('分岔剧场：看山总结先给按用户输入算出的门槛，再�
     model.replies = [generic()];
     const snap = await waitForTask(app!, s, await decide(s, { question: NO_FREQ_Q }), terminal);
     const sum: string = snap.report.summary;
-    expect(sum.startsWith('按你的输入还算不出每省一小时通勤要多花多少钱，还缺：每周（或每月）去公司几天。')).toBe(true);
-    expect(sum).toContain(`知乎经验：${GENERIC}`);
-    expect(sum).not.toMatch(/元\/小时|省下.*小时/);
-    expect(snap.report.limitations[0]).toMatch(/还缺 1 项关键信息/);
+    expect(sum).toBe('还差这些条件才能算清：①每周或每月去公司几天？补齐后看山会按你的数字重新算每省一小时通勤要花多少钱，再给条件式结论。');
+    expect(sum).not.toMatch(/元\/小时|省下.*小时|5 天/);
+    expect(snap.report.followUp).toEqual({ kind: 'clarify', questions: ['每周或每月去公司几天？'], source: 'tradeoff' });
+    expect(snap.report.limitations[0]).toMatch(/还缺 1 项算清取舍的关键信息/);
   });
 
   it('普通开放问题：摘要和局限与原来完全一致', async () => {
@@ -1254,5 +1254,234 @@ describe('分岔剧场：看山总结先给按用户输入算出的门槛，再�
     const snap = await waitForTask(app!, s, taskId, terminal);
     expect(snap).toMatchObject({ status: 'cancelled', report: null });
     expect(types(taskId)).not.toContain('decision.report');
+  });
+});
+
+// ---------- 分岔剧场：主动追问与证据补查（DecisionReport.followUp） ----------
+
+describe('分岔剧场：报告里的唯一跟进动作', () => {
+  type Fu = Record<string, unknown> | null | string;
+  /** 在合格报告上加分析模型的可选 follow_up。 */
+  const withFu = (fu: Fu, over: Record<string, unknown> = {}) => JSON.stringify({ ...JSON.parse(goodReport()), follow_up: fu, ...over });
+  /** 核对替身：观点全部支持，follow_up 按 rule 判定（undefined = 不给判定）。 */
+  const verifyFu =
+    (rule: (user: string) => 'confirmed' | 'rejected' | undefined) =>
+    (claims: { id: string; evidence_ids: string[] }[], user: string) => {
+      const v = rule(user);
+      return JSON.stringify({
+        results: claims.map((c) => ({ id: c.id, verdict: 'supported', supporting_ids: c.evidence_ids })),
+        summary: { verdict: 'consistent', revised: '' },
+        ...(v ? { follow_up: { verdict: v } } : {}),
+      });
+    };
+  const followUpBlock = (user: string) => (user.includes('<follow_up>') ? JSON.parse(user.split('<follow_up>\n')[1]!.split('\n</follow_up>')[0]!) : null);
+  const evidenceBlock = (user: string) => JSON.parse(user.split('<evidence>\n')[1]!.split('\n</evidence>')[0]!) as { id: string; text: string }[];
+
+  // 第 4 组：通勤和房租差价，缺通勤方向、到岗天数和费用周期
+  const COMMUTE_MISSING = '我每天通勤 1 小时，搬到公司附近能缩到 20 分钟，但要多花 800 元，值得搬吗？';
+  const MISSING_QS = ['1 小时、20 分钟是单程还是往返？', '每周或每月去公司几天？', '800 元是每月还是每年？'];
+  // 第 6 组：7 折鞋和已有 3 双鞋
+  const SHOES = '有双鞋打 7 折，可我已经有 3 双鞋了，还要不要买？';
+  const SHOES_FU = { kind: 'clarify', question: '这双鞋主要想解决什么穿着需求？', quote: '我已经有 3 双鞋了' };
+  // 第 7 组：回老家考公还是留大城市，怎么和父母说
+  const HOMETOWN = '毕业了，回老家考公还是留在大城市？想留下的话怎么和父母说？';
+  const HOMETOWN_FU = { kind: 'search', quote: '怎么和父母说' };
+
+  it('第 4 组：缺参时主摘要只给待补条件，不拼模型的站队句；经核对的风险和经验条目都保留；不多调模型', async () => {
+    const { model, s } = await setup();
+    const r = JSON.parse(goodReport());
+    r.summary = '［测试替身］800 元换时间通常划算，多数人建议搬。';
+    model.replies = [JSON.stringify(r)];
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_MISSING }), terminal);
+    expect(snap.status).toBe('succeeded');
+    const rep = snap.report;
+    expect(rep.summary).toBe(`还差这些条件才能算清：①${MISSING_QS[0]}②${MISSING_QS[1]}③${MISSING_QS[2]}补齐后看山会按你的数字重新算每省一小时通勤要花多少钱，再给条件式结论。`);
+    expect(rep.summary).not.toMatch(/划算|建议搬/);
+    expect(rep.followUp).toEqual({ kind: 'clarify', questions: MISSING_QS, source: 'tradeoff' });
+    expect(rep.risks).toEqual([expect.objectContaining({ text: '［测试替身］边缘岗位接触不到核心', verification: 'supported' })]);
+    expect(rep.consensus).toHaveLength(1);
+    expect(rep.verification).toMatchObject({ status: 'checked' });
+    expect(model.calls).toHaveLength(1);
+    expect(model.verifyCalls).toHaveLength(1);
+    expect(app!.quota.used('generalModel')).toBe(2);
+  });
+
+  it('第 4 组：深入分析用同一规则，得到相同的待补条件', async () => {
+    const { model, s } = await setup();
+    model.replies = [goodReport(), goodReport(['E1', 'E5', 'E9'])];
+    const parent = await decide(s, { question: COMMUTE_MISSING });
+    const p = await waitForTask(app!, s, parent, terminal);
+    const deep = await post(s, `/decision/${parent}/deepen`, { depth: 'full' });
+    const c = await waitForTask(app!, s, deep.json().data.taskId, terminal);
+    expect(c.report.summary).toBe(p.report.summary);
+    expect(c.report.followUp).toEqual(p.report.followUp);
+  });
+
+  it('第 4 组：补齐后的新问题照常算出数字门槛和条件式结论，不再追问', async () => {
+    const { model, s } = await setup();
+    model.replies = [goodReport()];
+    const snap = await waitForTask(app!, s, await decide(s, { question: '我单程通勤 60 分钟，搬到公司附近单程降到 20 分钟，每周到岗 4 天，每月多花 800 元，值得搬吗？' }), terminal);
+    expect(snap.report.summary).toMatch(/^按你的输入：.*每月省下约 23 小时；每月多花 800 元，折合约 35 元\/小时。.*偏向搬/);
+    expect(snap.report.followUp).toBeUndefined();
+  });
+
+  it('第 6 组：模型提出关键缺参、核对确认用户没给且会改变结论 → clarify；摘要保留条件式结论；核对请求带上候选', async () => {
+    const { model, s } = await setup();
+    model.replies = [withFu(SHOES_FU, { summary: '［测试替身］如果新鞋和已有 3 双用途重复，多数回答认为折扣不值得；用途不同则另说。' })];
+    model.verifyReply = verifyFu(() => 'confirmed');
+    const snap = await waitForTask(app!, s, await decide(s, { question: SHOES }), terminal);
+    expect(snap.report.followUp).toEqual({ kind: 'clarify', questions: ['这双鞋主要想解决什么穿着需求？'], source: 'analysis' });
+    expect(snap.report.summary).toBe('［测试替身］如果新鞋和已有 3 双用途重复，多数回答认为折扣不值得；用途不同则另说。');
+    const user = model.verifyCalls[0]![1]!.content;
+    expect(followUpBlock(user)).toEqual({ kind: 'clarify', question: '这双鞋主要想解决什么穿着需求？', quote: '我已经有 3 双鞋了' });
+    expect(model.verifyCalls[0]![0]!.content).toMatch(/用户问题里确实没有提供/);
+    expect(model.calls[0]![0]!.content).toContain('follow_up');
+    expect(app!.quota.used('generalModel')).toBe(2);
+  });
+
+  type Rule = () => 'confirmed' | 'rejected' | undefined;
+  it.each<[string, Fu, Rule]>([
+    ['核对判定用户已经交代过 / 不会改变结论', SHOES_FU, () => 'rejected' as const],
+    ['核对没对候选给出判定', SHOES_FU, () => undefined],
+    ['摘录不在用户原问题里', { ...SHOES_FU, quote: '我是马拉松跑者' }, () => 'confirmed' as const],
+    ['问题太长', { ...SHOES_FU, question: '这双鞋'.repeat(30) }, () => 'confirmed' as const],
+    ['可选字段格式不对', '要补充用途', () => 'confirmed' as const],
+    ['未知的动作类型', { kind: 'buy', quote: '我已经有 3 双鞋了' }, () => 'confirmed' as const],
+  ])('第 6 组：%s → 不出动作，报告和核对状态照常，不触发修复', async (_name, fu, rule) => {
+    const { model, s } = await setup();
+    model.replies = [withFu(fu)];
+    model.verifyReply = verifyFu(rule);
+    const snap = await waitForTask(app!, s, await decide(s, { question: SHOES }), terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.report.followUp).toBeUndefined();
+    expect(snap.report.consensus).toHaveLength(1);
+    expect(snap.report.verification.status).toBe('checked');
+    expect(model.calls).toHaveLength(1);
+  });
+
+  it('第 7 组：证据只讨论城市选择 → 记录原题里的「怎么和父母说」为补查目标；核对看本轮采用的全部证据', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      return [1, 2, 3].map((i) => item(angle, i, { contentText: `［测试替身］角度${angle}第${i}条：大城市机会多但房价高，老家安稳但行业少，编号 ${angle * 100 + i}，各有取舍。` }));
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [withFu(HOMETOWN_FU, { summary: '［测试替身］留大城市看重机会，回老家看重安稳，取决于行业和家庭情况。' })];
+    // 替身核对：证据里没人谈父母沟通才确认
+    model.verifyReply = verifyFu((user) => (evidenceBlock(user).some((e) => e.text.includes('父母')) ? 'rejected' : 'confirmed'));
+    const snap = await waitForTask(app!, s, await decide(s, { question: HOMETOWN }), terminal);
+    expect(snap.report.followUp).toEqual({ kind: 'search', subQuestion: '怎么和父母说' });
+    expect(snap.report.summary).toBe('［测试替身］留大城市看重机会，回老家看重安稳，取决于行业和家庭情况。');
+    expect(snap.report.consensus).toHaveLength(1);
+    const user = model.verifyCalls[0]![1]!.content;
+    expect(followUpBlock(user)).toEqual({ kind: 'search', sub_question: '怎么和父母说' });
+    // 覆盖判断看的是交给分析模型的全部证据，不只是被引用的那几条
+    expect(evidenceBlock(user).map((e) => e.id)).toEqual(snap.report.evidenceRefs);
+  });
+
+  it('第 7 组：证据里有家庭沟通经验 → 不出补查动作', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      return [1, 2, 3].map((i) => item(angle, i, { contentText: `［测试替身］角度${angle}第${i}条：我先把在大城市的收入和计划算清楚，再找父母长谈了两次，编号 ${angle * 100 + i}。` }));
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [withFu(HOMETOWN_FU)];
+    model.verifyReply = verifyFu((user) => (evidenceBlock(user).some((e) => e.text.includes('父母')) ? 'rejected' : 'confirmed'));
+    const snap = await waitForTask(app!, s, await decide(s, { question: HOMETOWN }), terminal);
+    expect(snap.report.followUp).toBeUndefined();
+  });
+
+  it('第 9 组：核对超时 → 报告和核对状态照常；模型提出的缺口不展示，计算逻辑确定的缺项仍提示', async () => {
+    const a = await setup({ env: { DECISION_VERIFY_TIMEOUT_MS: '1000' } });
+    a.model.replies = [withFu(HOMETOWN_FU)];
+    a.model.verifyReply = 'hang';
+    const r1 = (await waitForTask(app!, a.s, await decide(a.s, { question: '朋友找我借 5000 元，说半年还，怎么和他说清楚？' }), terminal)).report;
+    expect(r1.verification.status).toBe('unavailable');
+    expect(r1.followUp).toBeUndefined();
+    expect(r1.consensus).toHaveLength(1);
+    await app?.close();
+    app = undefined;
+
+    const b = await setup({ env: { DECISION_VERIFY_TIMEOUT_MS: '1000' } });
+    b.model.replies = [goodReport()];
+    b.model.verifyReply = 'hang';
+    const r2 = (await waitForTask(app!, b.s, await decide(b.s, { question: COMMUTE_MISSING }), terminal)).report;
+    expect(r2.verification.status).toBe('unavailable');
+    expect(r2.followUp).toEqual({ kind: 'clarify', questions: MISSING_QS, source: 'tradeoff' });
+  });
+
+  it('缺参和证据缺口同时出现：只给影响主结论的缺参；不拿模型候选去问核对模型', async () => {
+    const { model, s } = await setup();
+    model.replies = [withFu({ kind: 'search', quote: '值得搬吗' })];
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_MISSING }), terminal);
+    expect(snap.report.followUp).toEqual({ kind: 'clarify', questions: MISSING_QS, source: 'tradeoff' });
+    expect(model.verifyCalls[0]![1]!.content).not.toContain('<follow_up>');
+  });
+
+  it('通勤参数齐全时不追问模型提出的缺参（计算句已说明未知量），证据缺口仍可补查', async () => {
+    const MAIN = '我现在单程通勤 70 分钟。搬到公司附近，每月要多花 800 元，但单程能缩到 20 分钟。我每周去公司 4 天，打算至少住一年。值得搬吗？过来人最容易低估哪些成本？';
+    const a = await setup();
+    a.model.replies = [withFu({ kind: 'clarify', question: '你的月收入大概多少？', quote: '值得搬吗' })];
+    a.model.verifyReply = verifyFu(() => 'confirmed');
+    const r1 = (await waitForTask(app!, a.s, await decide(a.s, { question: MAIN }), terminal)).report;
+    expect(r1.followUp).toBeUndefined();
+    expect(r1.summary).toMatch(/^按你的输入：.*约 29 小时.*约 28 元\/小时/);
+    await app?.close();
+    app = undefined;
+    const b = await setup();
+    b.model.replies = [withFu({ kind: 'search', quote: '过来人最容易低估哪些成本' })];
+    b.model.verifyReply = verifyFu(() => 'confirmed');
+    const r2 = (await waitForTask(app!, b.s, await decide(b.s, { question: MAIN }), terminal)).report;
+    expect(r2.followUp).toEqual({ kind: 'search', subQuestion: '过来人最容易低估哪些成本' });
+  });
+
+  it('全部检索成功但零证据：确定性缺参照样给补充项并说明没有可引用的材料；不调用模型', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [];
+    const { model, s } = await setup({ zhihu });
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_MISSING }), terminal);
+    expect(snap).toMatchObject({ status: 'succeeded', evidence: [] });
+    expect(snap.report.followUp).toEqual({ kind: 'clarify', questions: MISSING_QS, source: 'tradeoff' });
+    expect(snap.report.summary).toMatch(/^还差这些条件才能算清：.*这次也没有找到可引用的知乎回答。$/);
+    expect(snap.report).toMatchObject({ consensus: [], risks: [], evidenceRefs: [] });
+    expect(model.calls).toHaveLength(0);
+  });
+
+  it('已能给出有效条件判断的问题（第 1、2、3、8、10 组、换电池）：模型不提动作时报告没有 followUp 字段', async () => {
+    const { model, s } = await setup();
+    model.replies = [withFu(null, { summary: '［测试替身］电池健康低于 80% 且机身没问题时修电池更划算；主板老化、系统不再更新时换整机。' })];
+    model.verifyReply = verifyFu(() => 'confirmed');
+    const taskId = await decide(s, { question: '手机用了三年电池不行了，换电池还是直接换新机？' });
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect('followUp' in snap.report).toBe(false);
+    expect(snap.report.summary).toBe('［测试替身］电池健康低于 80% 且机身没问题时修电池更划算；主板老化、系统不再更新时换整机。');
+    expect(model.verifyCalls[0]![1]!.content).not.toContain('<follow_up>');
+    expect(events(taskId, 'decision.report')[0]!.report).toEqual(snap.report);
+  });
+
+  it('部分检索失败时经核对的补查动作照常给出；核对中取消不发报告', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      if (q === ANGLES[2]!.query) throw zhihuError('unavailable', 90001);
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      return [item(angle, 1), item(angle, 2)];
+    };
+    const a = await setup({ zhihu });
+    a.model.replies = [withFu(HOMETOWN_FU, {}), goodReport()];
+    a.model.verifyReply = verifyFu(() => 'confirmed');
+    const r1 = (await waitForTask(app!, a.s, await decide(a.s, { question: HOMETOWN }), terminal)).report;
+    expect(r1.followUp).toEqual({ kind: 'search', subQuestion: '怎么和父母说' });
+    expect(r1.limitations.join()).toMatch(/检索角度搜索失败/);
+    await app?.close();
+    app = undefined;
+
+    const b = await setup();
+    b.model.replies = [withFu(HOMETOWN_FU)];
+    b.model.verifyReply = 'hang';
+    const taskId = await decide(b.s, { question: HOMETOWN });
+    await waitForTask(app!, b.s, taskId, (t) => t.stage === '正在逐条核对引用');
+    await post(b.s, `/tasks/${taskId}/cancel`, {});
+    expect(await waitForTask(app!, b.s, taskId, terminal)).toMatchObject({ status: 'cancelled', report: null });
   });
 });
