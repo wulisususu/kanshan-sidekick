@@ -1083,3 +1083,176 @@ describe('evidenceComplete：快照与终态事件', () => {
     expect('evidenceComplete' in snap).toBe(false);
   });
 });
+
+// ---------- 分岔剧场：时长与费用取舍（core/decision/tradeoff.ts） ----------
+
+describe('分岔剧场：看山总结先给按用户输入算出的门槛，再给核对过的知乎经验', () => {
+  const COMMUTE_Q = '我现在单程通勤 70 分钟。搬到公司附近，每月要多花 800 元，但单程能缩到 20 分钟。我每周去公司 4 天，打算至少住一年。值得搬吗？过来人最容易低估哪些成本？';
+  const NO_FREQ_Q = '我现在单程通勤 70 分钟，搬到公司附近每月多花 800 元，单程能缩到 20 分钟，值得搬吗？';
+  const GENERIC = '［测试替身］通勤时间有隐性成本，800 元值不值取决于收入等因素，样本有限。';
+
+  /** 知乎回答里故意带上别人的金额和时长：不能被当成用户的数据。 */
+  function commuteZhihu(): FakeZhihu {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = (q: string) => {
+      const angle = ANGLES.findIndex((a) => a.query === q) + 1;
+      // 每个角度第一条带别人的数字，其余是互不相同的普通经验（避免被当成搬运内容分组）
+      return [item(angle, 1, { contentText: `［测试替身］角度${angle}：我以前每周去公司 5 天，单程 90 分钟，搬到公司旁边每月多花 1500 元，最低估的是搬家折腾和周末社交变远。` }), item(angle, 2), item(angle, 3)];
+    };
+    return zhihu;
+  }
+
+  const generic = (ids: string[] = ['E1', 'E2', 'E3']) => JSON.stringify({ ...JSON.parse(goodReport(ids)), summary: GENERIC });
+
+  it('主案例：decision.report 和快照的总结都先给约 29 小时、约 28 元/小时和条件判断，再给经核对的知乎经验；不多调模型', async () => {
+    const { model, s } = await setup({ zhihu: commuteZhihu() });
+    model.replies = [generic()];
+    const taskId = await decide(s, { question: COMMUTE_Q });
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap.status).toBe('succeeded');
+    const fromEvent = events(taskId, 'decision.report')[0]!.report;
+    expect(snap.report).toEqual(fromEvent);
+    const sum: string = snap.report.summary;
+    expect(sum.startsWith('按你的输入：每天往返省 100 分钟，按每周到岗 4 天、每年 52 周折算，每月省下约 29 小时；每月多花 800 元，折合约 28 元/小时。')).toBe(true);
+    expect(sum).toMatch(/若你愿意为省下的一小时付这个价格，且差价在预算内，单看房租和通勤就偏向搬/);
+    expect(sum.indexOf('约 28 元/小时')).toBeLessThan(sum.indexOf(`知乎经验：${GENERIC}`));
+    expect(Array.from(sum).length).toBeLessThanOrEqual(400);
+    // 知乎摘录里的 5 天 / 90 分钟 / 1500 元没有混进计算
+    expect(sum).not.toMatch(/1500|90 分钟|5 天/);
+    expect(snap.report.query).toBe(COMMUTE_Q);
+    expect(snap.report.verification).toMatchObject({ status: 'checked', summary: 'checked' });
+    expect(snap.report.limitations[0]).toMatch(/^总结开头的时间价格只按你在问题里写的数字计算/);
+    // 计算句不交给分析 / 核对模型：核对模型只看模型自己写的经验摘要
+    expect(model.verifyCalls[0]![1]!.content).toContain(`<summary>\n${JSON.stringify(GENERIC)}\n</summary>`);
+    expect(model.calls).toHaveLength(1);
+    expect(model.verifyCalls).toHaveLength(1);
+    expect(app!.quota.used('generalModel')).toBe(2);
+  });
+
+  it('核对模型删掉的结论不会因为拼接摘要重新出现（withheld 时经验部分换成系统说明，计算句照常在前）', async () => {
+    const { model, s } = await setup({ zhihu: commuteZhihu() });
+    const r = JSON.parse(goodReport());
+    r.summary = '［测试替身］多数回答认为搬过去一定后悔，样本有限。';
+    r.risks = [{ text: '［测试替身］搬过去一定后悔', evidence_ids: ['E2'], confidence: 'medium' }];
+    model.replies = [JSON.stringify(r)];
+    model.verifyReply = (claims) =>
+      JSON.stringify({ results: claims.map((c) => ({ id: c.id, verdict: c.text.includes('一定后悔') ? 'not_supported' : 'supported', supporting_ids: c.evidence_ids })), summary: { verdict: 'consistent', revised: '' } });
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_Q }), terminal);
+    expect(snap.report.verification).toMatchObject({ removed: 1, summary: 'withheld' });
+    expect(snap.report.summary).not.toContain('一定后悔');
+    expect(snap.report.summary.startsWith('按你的输入：')).toBe(true);
+    expect(snap.report.summary).toMatch(/知乎经验：逐条核对删掉了 1 条/);
+  });
+
+  it('深入分析：复用原证据、不再搜索知乎，用同一个完整问题得到相同的计算门槛', async () => {
+    const { zhihu, model, s } = await setup({ zhihu: commuteZhihu() });
+    model.replies = [generic(), generic(['E1', 'E4', 'E9'])];
+    const parent = await decide(s, { question: COMMUTE_Q });
+    const p = await waitForTask(app!, s, parent, terminal);
+    const deep = await post(s, `/decision/${parent}/deepen`, { depth: 'full' });
+    expect(deep.statusCode, deep.body).toBe(202);
+    const c = await waitForTask(app!, s, deep.json().data.taskId, terminal);
+    expect(c.status).toBe('succeeded');
+    expect(c.evidence).toEqual(p.evidence);
+    expect(zhihu.calls.search).toBe(3);
+    const lead = (sum: string) => sum.slice(0, sum.indexOf('知乎经验：'));
+    expect(lead(c.report.summary)).toBe(lead(p.report.summary));
+    expect(lead(c.report.summary)).toContain('约 29 小时');
+  });
+
+  it('检索成功但零条回答：参数充分时只展示计算结论，证据与引用为空，说明没找到可引用的回答；不调用模型', async () => {
+    const zhihu = new FakeZhihu();
+    zhihu.searchResult = [];
+    const { model, s } = await setup({ zhihu });
+    const taskId = await decide(s, { question: COMMUTE_Q });
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.evidence).toEqual([]);
+    expect(snap.report).toMatchObject({ query: COMMUTE_Q, consensus: [], disagreements: [], minorityViews: [], risks: [], applicability: [], evidenceRefs: [] });
+    expect(snap.report.summary).toMatch(/^按你的输入：.*约 29 小时.*约 28 元\/小时.*知乎经验：这次没有找到可引用的知乎回答。$/);
+    expect(snap.report.limitations.join()).toMatch(/没有找到可引用的知乎回答/);
+    expect(events(taskId, 'decision.report')[0]!.report).toEqual(snap.report);
+    expect(model.calls).toHaveLength(0);
+    expect(model.verifyCalls).toHaveLength(0);
+    expect(types(taskId)).not.toContain('analysis.stage');
+  });
+
+  it('零条回答且没有可算参数（缺参 / 普通问题）：照旧按空结果结束，不编报告', async () => {
+    for (const question of [NO_FREQ_Q, QUESTION]) {
+      const zhihu = new FakeZhihu();
+      zhihu.searchResult = [];
+      const { model, s } = await setup({ zhihu });
+      const snap = await waitForTask(app!, s, await decide(s, { question }), terminal);
+      expect(snap, question).toMatchObject({ status: 'succeeded', evidence: [], report: null });
+      expect(model.calls).toHaveLength(0);
+      await app?.close();
+      app = undefined;
+    }
+  });
+
+  it('缺到岗频率：摘要只列缺少的关键信息，不拿知乎摘录里的“每周 5 天”顶替，也不出现时间价格', async () => {
+    const { model, s } = await setup({ zhihu: commuteZhihu() });
+    model.replies = [generic()];
+    const snap = await waitForTask(app!, s, await decide(s, { question: NO_FREQ_Q }), terminal);
+    const sum: string = snap.report.summary;
+    expect(sum.startsWith('按你的输入还算不出每省一小时通勤要多花多少钱，还缺：每周（或每月）去公司几天。')).toBe(true);
+    expect(sum).toContain(`知乎经验：${GENERIC}`);
+    expect(sum).not.toMatch(/元\/小时|省下.*小时/);
+    expect(snap.report.limitations[0]).toMatch(/还缺 1 项关键信息/);
+  });
+
+  it('普通开放问题：摘要和局限与原来完全一致', async () => {
+    const { model, s } = await setup();
+    model.replies = [goodReport()];
+    const snap = await waitForTask(app!, s, await decide(s), terminal);
+    expect(snap.report.summary).toBe('［测试替身］多数回答认为关键在于能否接触核心业务，但样本有限。');
+    expect(snap.report.limitations).toEqual(['［测试替身］样本主要来自互联网从业者']);
+  });
+
+  it('部分角度搜索失败：计算句照常在前，局限说明失败的角度；全部角度失败仍按原报错契约', async () => {
+    const zhihu = commuteZhihu();
+    const base = zhihu.searchResult as (q: string) => ZhihuSearchItem[];
+    zhihu.searchResult = (q: string) => {
+      if (q === ANGLES[1]!.query) throw zhihuError('unavailable', 90001);
+      return base(q);
+    };
+    const { model, s } = await setup({ zhihu });
+    model.replies = [generic()];
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_Q }), terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.report.summary).toMatch(/^按你的输入：.*约 29 小时/);
+    expect(snap.report.limitations.join()).toMatch(/有 1 个检索角度搜索失败/);
+    await app?.close();
+    app = undefined;
+
+    const down = new FakeZhihu();
+    down.searchResult = () => {
+      throw zhihuError('unavailable', 90001);
+    };
+    const b = await setup({ zhihu: down });
+    const failed = await waitForTask(app!, b.s, await decide(b.s, { question: COMMUTE_Q }), terminal);
+    expect(failed).toMatchObject({ status: 'failed', report: null, error: { code: 'UPSTREAM_UNAVAILABLE' } });
+  });
+
+  it('无法完成核对：报告标 unavailable，计算句照常在前，经验部分保持结构校验后的样子', async () => {
+    const { model, s } = await setup({ zhihu: commuteZhihu() });
+    model.replies = [generic()];
+    model.verifyReply = new UpstreamError('deepseek', 'unavailable', 503, 'down');
+    const snap = await waitForTask(app!, s, await decide(s, { question: COMMUTE_Q }), terminal);
+    expect(snap.status).toBe('succeeded');
+    expect(snap.report.verification.status).toBe('unavailable');
+    expect(snap.report.summary).toMatch(/^按你的输入：.*约 28 元\/小时.*知乎经验：/);
+    expect(snap.report.limitations[0]).toMatch(/没能完成逐条核对/);
+  });
+
+  it('分析中取消：任务 cancelled，不发报告（计算结论不会绕过取消单独发出）', async () => {
+    const { model, s } = await setup({ zhihu: commuteZhihu() });
+    model.replies = ['hang'];
+    const taskId = await decide(s, { question: COMMUTE_Q });
+    await waitForTask(app!, s, taskId, (t) => t.stage === '正在比较观点');
+    await post(s, `/tasks/${taskId}/cancel`, {});
+    const snap = await waitForTask(app!, s, taskId, terminal);
+    expect(snap).toMatchObject({ status: 'cancelled', report: null });
+    expect(types(taskId)).not.toContain('decision.report');
+  });
+});

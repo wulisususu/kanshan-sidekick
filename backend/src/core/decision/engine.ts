@@ -8,13 +8,18 @@
  * deepen（API-09）：只复用父任务的证据（路由已确认完整、同数据模式、已结束），不调用知乎；用全部证据做深入分析。
  *
  * 结果与失败：
- *   - 所有角度都搜索成功但没有可用回答 → 任务 succeeded、没有证据也没有报告（前端显示“没找到相关回答”），不调用模型；
+ *   - 所有角度都搜索成功但没有可用回答 → 任务 succeeded、没有证据，不调用模型；问题本身给足了可算的取舍参数（tradeoff.ts）时
+ *     发一份只有计算结论的报告（证据与引用为空），否则没有报告（前端显示“没找到相关回答”）；
  *   - 知乎 30001（可能只是并发触发的频率限制）→ 该角度等 1.2 秒重试一次；
  *   - 部分角度失败 → 用已有证据继续分析，局限里如实说明（不提示去点深入分析）；证据集不算完整，不能深入分析；
  *   - 全部角度失败 → task.error（都是额度原因时 QUOTA_EXHAUSTED，否则 UPSTREAM_UNAVAILABLE）；
  *   - 分析额度不足 / 模型异常 / 两次输出都不合格 → task.error，已推送的证据保留在快照里；
  *   - 用户取消 → 立即停止，后续不再发起任何上游调用（运行时丢弃取消后的事件）。
  * 断线重连、关闭面板、进程重启后的恢复由 TaskRuntime 负责（事件持久化 + Last-Event-ID + 快照）。
+ *
+ * 分岔剧场的取舍计算（tradeoff.ts）：只读 ctx.input.question，在核对之后由 report() 拼进摘要开头
+ * （“按你的输入：…”在前，“知乎经验：…”在后）。计算句不交给分析 / 核对模型，核对模型只核对知乎经验和引用；
+ * 精简与深入用同一个完整问题，得到相同的计算门槛。不增加模型调用。
  */
 import { setTimeout as sleep } from 'node:timers/promises';
 import { AppError, UpstreamError } from '../errors.js';
@@ -27,7 +32,9 @@ import type { DecisionEnginePort, DecisionTaskInput } from '../engines.js';
 import { CachedZhihuSearch } from '../zhihu/search.js';
 import { EvidenceSet, groupKeyOf, reusableEvidence, similarGroups, type EvidenceEntry } from './evidence.js';
 import { DecisionPlanner, type PlanInput } from './planner.js';
-import { analysisMessages, parseReport, repairMessages, selectForAnalysis, type ReportBody } from './report.js';
+import { analysisMessages, parseReport, repairMessages, selectForAnalysis, SUMMARY_MAX, type ReportBody } from './report.js';
+import { analyzeCommuteTradeoff, tradeoffLead, tradeoffNote, type TradeoffResult } from './tradeoff.js';
+import { truncate } from '../text.js';
 import { applyVerdicts, claimTexts, collectClaims, parseSummaryVerdict, parseVerdicts, settleSummary, verifyMessages } from './verify.js';
 
 /** 每个角度搜索的条数（zhihu_search 单次最多 10 条）。 */
@@ -119,7 +126,8 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     if (failed === 0) ctx.markEvidenceComplete();
 
     if (set.size === 0) {
-      if (failed === 0) return; // 没找到相关回答：如实结束，不调用模型、不编报告
+      // 没找到相关回答：如实结束，不调用模型、不编观点；用户自己给足了取舍参数时只发计算结论
+      if (failed === 0) return this.emitCalculationOnly(ctx);
       if (failed === angles.length && quotaFailed === failed) throw new AppError('QUOTA_EXHAUSTED', { message: '今天的知乎搜索额度已用完，请稍后再试' });
       throw new AppError('UPSTREAM_UNAVAILABLE', { message: failed === angles.length ? '知乎搜索暂时不可用，请稍后再试' : '部分角度搜索失败，其余角度没有找到相关回答', retryable: true });
     }
@@ -243,9 +251,34 @@ export class LiveDecisionEngine implements DecisionEnginePort {
     }
   }
 
+  /** 检索成功但零条回答、问题本身可算时：只发计算结论（没有观点、证据和引用）。 */
+  private emitCalculationOnly(ctx: TaskContext<DecisionTaskInput>): void {
+    const { question, depth } = ctx.input;
+    const tradeoff = analyzeCommuteTradeoff(question);
+    if (tradeoff.status !== 'calculated') return;
+    const report: DecisionReport = {
+      query: question,
+      summary: composeSummary(tradeoff, NO_EVIDENCE_SUMMARY),
+      consensus: [],
+      disagreements: [],
+      minorityViews: [],
+      risks: [],
+      applicability: [],
+      limitations: [tradeoffNote(tradeoff)!, '这次没有找到可引用的知乎回答，上面只有按你的输入算出的结果，没有过来人的经验可以对照。'],
+      depth,
+      evidenceRefs: [],
+      createdAt: iso(this.o.clock.now()),
+      // 与“没有可核对的观点”时一致：没有观点被删，摘要不是模型写的、未经核对模型判断
+      verification: { status: 'checked', removed: 0, uncertain: 0, summary: 'unchecked' },
+    };
+    ctx.emit('decision.report', { report });
+  }
+
   private report(question: string, depth: DecisionDepth, verified: Verified, chosen: ZhihuEvidence[], total: number, meta: AnalysisContext): DecisionReport {
     const { body, verification } = verified;
-    // 系统补充的局限只陈述事实（核对结果、样本量、取样范围、失败的角度），放在模型写的局限之前。
+    const tradeoff = analyzeCommuteTradeoff(question);
+    // 系统补充的局限只陈述事实（核对结果、样本量、取样范围、失败的角度、取舍计算的依据），放在模型写的局限之前。
+    // 核对没完成 / 删了观点的说明保持在首条（桌面端与 README 的约定），计算依据排在系统说明的最后。
     const notes: string[] = [];
     if (verification.status === 'unavailable') notes.push(`这次没能完成逐条核对（${verified.failReason ?? '核对未完成'}），观点只检查了引用格式，请对照来源自行判断。`);
     else if (verification.removed > 0) notes.push(`逐条核对时删掉了 ${verification.removed} 条没有得到所引用回答支持的观点。`);
@@ -259,9 +292,13 @@ export class LiveDecisionEngine implements DecisionEnginePort {
           : `精简分析只用了其中 ${chosen.length} 条回答（共 ${total} 条），可以点“深入分析”看全部。`,
       );
     }
+    const calcNote = tradeoffNote(tradeoff);
+    if (calcNote) notes.push(calcNote);
     return {
       query: question,
       ...body,
+      // 摘要在核对之后才拼：核对模型删掉的结论已经不在 body.summary 里，计算句也不会被核对改写
+      summary: composeSummary(tradeoff, body.summary),
       limitations: [...notes, ...body.limitations],
       depth,
       evidenceRefs: chosen.map((e) => e.evidenceId),
@@ -269,4 +306,19 @@ export class LiveDecisionEngine implements DecisionEnginePort {
       verification,
     };
   }
+}
+
+const NO_EVIDENCE_SUMMARY = '这次没有找到可引用的知乎回答。';
+const EXPERIENCE_LABEL = '知乎经验：';
+
+/**
+ * 看山总结：可算时“按你的输入：…”在前、“知乎经验：…”在后，各自署明依据；不适用时原样返回经验摘要。
+ * 超过摘要上限时先截经验部分，优先保留计算门槛。
+ */
+export function composeSummary(tradeoff: TradeoffResult, experience: string): string {
+  const lead = tradeoffLead(tradeoff);
+  if (!lead) return experience;
+  const room = SUMMARY_MAX - Array.from(lead).length - 1 - EXPERIENCE_LABEL.length;
+  if (room < 12) return truncate(lead, SUMMARY_MAX);
+  return `${lead} ${EXPERIENCE_LABEL}${truncate(experience, room)}`;
 }
