@@ -27,7 +27,7 @@ import { bridge } from '../lib/bridge';
 import { INVITE_DECLINED_TEXT, INVITE_TEXT, isHeartMemory, REVISIT_AFTER, REVISIT_TEXT, revisitPatch, type RevisitReply } from '../../../shared/heart';
 import { PetPlaceholder } from '../design-system/PetStill';
 import { assetUrl, effectiveOutfit, type Outfit } from '../../../shared/pet/outfit';
-import { IconBall, IconBookmark, IconChat, IconGear, IconIsland, IconNews, IconScale } from '../design-system/icons';
+import { IconBall, IconBookmark, IconChat, IconGear, IconIsland, IconNews, IconScale, IconStar } from '../design-system/icons';
 import { BOX, fallbackMask, loadHitMaps } from './hitmaps';
 import { BOX_X, MENU_INSET, PET_BOTTOM_INSET, PET_RIGHT_INSET } from '../../../shared/pet/window-geometry';
 import { PetPointerController } from '../../../shared/pet/pointer-state';
@@ -63,6 +63,9 @@ const MENU_ITEMS: { route: PanelRoute; label: string; icon: ReactElement }[] = [
   { route: 'playground', label: '游乐场', icon: <IconBall /> },
   { route: 'memory', label: '看山记得', icon: <IconBookmark /> },
 ];
+
+/** 主动陪伴气泡停留 90 秒，没人理会就轻轻收起（不算婉拒）。 */
+const NUDGE_TTL_MS = 90_000;
 
 export function PetApp() {
   const [layout, setLayout] = useState<PetLayout | null>(null);
@@ -202,6 +205,20 @@ export function PetApp() {
         }
         void refreshMemories();
         break;
+      case 'companion-nudge': {
+        // 主动陪伴：信息级且排在同级最后（rank -1），不压过警告、进度、记忆回访和请帖
+        const n = e.nudge;
+        setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: false });
+        pushBubble({
+          id: `nudge-${n.id}`, kind: 'info', rank: -1, text: n.text, nudgeId: n.id, createdAt: t, expiresAt: t + NUDGE_TTL_MS,
+          actions: [
+            { id: 'nudge-chat', label: '聊聊这个' },
+            ...(n.kind === 'update' ? [{ id: 'nudge-open', label: '看看原帖' }] : []),
+            { id: 'nudge-later', label: '先不用' },
+          ],
+        });
+        break;
+      }
       case 'invite':
         // 晚间请帖：信息级（低于警告与任务进度），不打断操作；90 秒没理就自己收起
         setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: false });
@@ -544,6 +561,19 @@ export function PetApp() {
       await bridge.stage.open();
       return;
     }
+    if (act.startsWith('nudge-') && b.nudgeId) {
+      if (act === 'nudge-chat') {
+        void bridge.companion.feedback(b.nudgeId, 'chat');
+        setOneShot({ kind: 'greeting', until: t + ONESHOT_MS, fromInteraction: true });
+        await bridge.pet.openPanel({ route: 'quick-ask', qaIntent: 'new-topic', nudgeId: b.nudgeId });
+      } else if (act === 'nudge-open') {
+        await bridge.companion.feedback(b.nudgeId, 'open');
+      } else {
+        await bridge.companion.feedback(b.nudgeId, 'later');
+        pushBubble({ id: 'nudge-bye', kind: 'info', rank: -1, text: '好，那我先不打扰啦', createdAt: Date.now(), expiresAt: Date.now() + 2500 });
+      }
+      return;
+    }
     if (act === 'invite-skip') {
       pushBubble({ id: 'invite-bye', kind: 'info', text: INVITE_DECLINED_TEXT, createdAt: t, expiresAt: t + 3500 });
       return;
@@ -581,7 +611,7 @@ export function PetApp() {
           className="bubble bubble--card"
           role="dialog"
           aria-label={bubble.text}
-          data-testid={`bubble-${bubble.id.startsWith('mem-') ? 'revisit' : bubble.id}`}
+          data-testid={`bubble-${bubble.id.startsWith('mem-') ? 'revisit' : bubble.id.startsWith('nudge-') ? 'nudge' : bubble.id}`}
           style={{ left: Math.max(4, layout.petX - 40), bottom: layout.height - layout.petY + 6 }}
         >
           <p className="bubble__text">{bubble.text}</p>
@@ -655,10 +685,17 @@ export function PetApp() {
             </button>
           ))}
           <div className="menu__sep" role="separator" />
-          <button type="button" role="menuitem" className="menu__item" onClick={() => void choose('settings')}>
-            <IconGear />
-            设置
-          </button>
+          {/* 我的收藏和设置并排一行：多一个入口但菜单不变高（桌宠窗口高度是固定预留的） */}
+          <div className="menu__row">
+            <button type="button" role="menuitem" className="menu__item menu__item--half" data-testid="menu-favorites" onClick={() => void choose('favorites')}>
+              <IconStar />
+              我的收藏
+            </button>
+            <button type="button" role="menuitem" className="menu__item menu__item--half" onClick={() => void choose('settings')}>
+              <IconGear />
+              设置
+            </button>
+          </div>
         </div>
       )}
 

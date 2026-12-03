@@ -28,6 +28,7 @@ const SCOPES: Partial<Record<QuotaResource, 'device' | 'ip'>> = {
   askDevice: 'device',
   planDevice: 'device',
   decisionDevice: 'device',
+  discoverDevice: 'device',
   aiTasksPerIp: 'ip',
 };
 
@@ -38,6 +39,7 @@ const EXHAUSTED_TEXT: Partial<Record<QuotaResource, string>> = {
   planDevice: '这台设备今天的「帮我拿主意」次数用完了，明天再来吧',
   decisionDevice: '这台设备今天的「帮我拿主意」次数用完了，明天再来吧',
   aiTasksPerIp: '当前网络今天的使用次数到上限了，明天再来吧',
+  discoverDevice: '今天看山帮你翻收藏找延伸的次数用完了，明天再来吧',
 };
 
 /** 公开模式下创建一个 AI 任务要扣的配额：单设备（按计数主体）+ 单 IP，同一事务里一起扣。 */

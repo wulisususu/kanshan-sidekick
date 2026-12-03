@@ -7,6 +7,8 @@ import type {
   DecisionDepth,
   DecisionPlan,
   DecisionRequest,
+  FavoritesDiscoverData,
+  FavoritesDiscoverRequest,
   GamePack,
   PlanRequest,
   SessionData,
@@ -52,6 +54,8 @@ export interface ApiClient {
   zhihuFavlists(): Promise<ApiResult<ZhihuFavlistsData>>;
   zhihuFavlistItems(favlistId: string, offset: string | null): Promise<ApiResult<ZhihuFavItemsData>>;
   zhihuRecent(): Promise<ApiResult<ZhihuFavItemsData>>;
+  /** V1.4 收藏相似发现（主动陪伴）：只发收藏标题 / 摘要 / 链接，不带任何知乎凭证。 */
+  favoritesDiscover(req: FavoritesDiscoverRequest): Promise<ApiResult<FavoritesDiscoverData>>;
 }
 
 export const networkError = (message = '网络连接失败'): ApiErrorBody => ({ code: 'NETWORK_ERROR', message, retryable: true });

@@ -217,7 +217,7 @@ export function ExternalLink({ url, children, onOpen }: { url: string; children:
  * comments：露出几条评论区回应。列表里 1 条保持克制，来源抽屉里精读时 2 条（知乎「答主 + 评论区」的真实互动）。
  * 摘录和评论里的知乎方括号表情码统一换成 Unicode 表情。
  */
-export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo, comments = 1 }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[]; comments?: number }) {
+export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo, comments = 1, extra }: { e: ZhihuEvidence; onOpenUrl: (url: string) => void; compact?: boolean; highlighted?: boolean; similarTo?: string[]; comments?: number; extra?: ReactNode }) {
   const role = e.authorBadgeText ?? e.authorHeadline;
   const shownComments = compact ? [] : e.featuredComments.filter((c) => c.content?.trim()).slice(0, comments);
   return (
@@ -244,7 +244,8 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo, co
         <span className="num">评论 {count(e.commentCount)}</span>
         {e.createTime && <span className="num">{dateLabel(e.createTime)} 发布</span>}
         <span>抓取 {hhmm(e.capturedAt)}</span>
-        <span style={{ marginLeft: 'auto' }}>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+          {extra}
           <ExternalLink url={e.url} onOpen={onOpenUrl}>看原回答</ExternalLink>
         </span>
       </div>
@@ -252,7 +253,8 @@ export function EvidenceCard({ e, onOpenUrl, compact, highlighted, similarTo, co
   );
 }
 
-export function SourceCardView({ s, onOpenUrl }: { s: SourceCardData; onOpenUrl: (url: string) => void }) {
+/** extra：卡片右下角原文链接旁的轻按钮（例如「收藏 / 已收藏」）。 */
+export function SourceCardView({ s, onOpenUrl, extra }: { s: SourceCardData; onOpenUrl: (url: string) => void; extra?: ReactNode }) {
   return (
     <article className="card" style={{ gap: 4 }}>
       <p className="clamp-2" style={{ margin: 0, fontSize: 13, fontWeight: 700, lineHeight: '20px' }}>{cleanZhihuEmoji(s.title)}</p>
@@ -261,7 +263,8 @@ export function SourceCardView({ s, onOpenUrl }: { s: SourceCardData; onOpenUrl:
         <PersonMark name={s.authorName} size={20} />
         <span style={{ color: s.authorName?.trim() ? 'var(--ink)' : undefined, fontWeight: 700 }}>{author(s.authorName)}</span>
         <span className="num">赞同 {count(s.voteUpCount)}</span>
-        <span style={{ marginLeft: 'auto' }}>
+        <span style={{ marginLeft: 'auto', display: 'inline-flex', gap: 10, alignItems: 'center' }}>
+          {extra}
           <ExternalLink url={s.url} onOpen={onOpenUrl}>原文</ExternalLink>
         </span>
       </div>

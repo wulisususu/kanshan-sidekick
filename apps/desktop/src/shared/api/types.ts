@@ -422,3 +422,38 @@ export interface ZhihuFavItemsData {
   total: number | null;
   capturedAt: string;
 }
+
+// ---------- 主动陪伴：收藏相似发现（契约 V1.4） ----------
+
+export interface FavoritesDiscoverSeed {
+  title: string;
+  summary?: string;
+  url: string;
+  favlistTitle?: string;
+  deltaComments?: number;
+}
+
+export interface FavoritesDiscoverRequest {
+  seeds: FavoritesDiscoverSeed[];
+  focusKeywords?: string[];
+  excludeUrls?: string[];
+  mode: 'proactive' | 'chat-recall';
+}
+
+export interface FavoritesDiscoverItem {
+  title: string;
+  url: string;
+  authorName: string | null;
+  voteUpCount: number | null;
+  excerpt: string | null;
+  capturedAt: string;
+}
+
+export interface FavoritesDiscoverData {
+  opener: string;
+  reason: string;
+  suggestedPrompt: string;
+  items: FavoritesDiscoverItem[];
+  queries: string[];
+  generatedBy: 'model' | 'template';
+}

@@ -32,6 +32,8 @@ tags:
     description: 随手问与决策台共用的任务、SSE 和取消接口
   - name: Zhihu Account
     description: 知乎账号绑定（OAuth，服务端保存 token）与收藏夹
+  - name: Favorites Companion
+    description: 主动式收藏陪伴：基于收藏摘要在知乎找相似 / 延伸回答（只读、独立轻额度）
 security:
   - bearerAuth: []
 paths:
@@ -806,6 +808,47 @@ paths:
           $ref: '#/components/responses/FeatureDisabled'
         '409':
           $ref: '#/components/responses/ZhihuNotBound'
+        '429':
+          $ref: '#/components/responses/RateLimited'
+        '503':
+          $ref: '#/components/responses/UpstreamUnavailable'
+  /api/v1/favorites/discover:
+    post:
+      tags: [Favorites Companion]
+      operationId: discoverFromFavorites
+      summary: 基于 1–3 条收藏摘要，在知乎找 2–3 篇相似 / 互补的真实回答，并给一句桌宠开场白
+      description: |
+        只读、低频：客户端只发收藏的标题、摘要、链接（不传任何知乎凭证或个人 Access Secret）。
+        服务端提炼 1–2 条检索词，走带 6 小时缓存的知乎搜索，排除 excludeUrls 后保留 2–3 条带作者 / 赞同数 / 摘录 / 原文链接的结果；
+        通用模型可用时用一次超短调用（≤260 tokens，6 秒超时）写开场白、理由和建议首句，否则用规则模板，永不因模型失败整条报错。
+        独立轻额度：每个计数主体每天 discoverDevice 次（默认 20），不占随手问 / 帮我拿主意的额度。
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/FavoritesDiscoverRequest'
+      parameters:
+        - $ref: '#/components/parameters/XRequestId'
+      responses:
+        '200':
+          description: 发现结果（items 可能为空：知乎没有搜到可用的新内容）
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, meta]
+                properties:
+                  data:
+                    $ref: '#/components/schemas/FavoritesDiscoverData'
+                  meta:
+                    $ref: '#/components/schemas/SuccessMeta'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/AuthRequired'
+        '403':
+          $ref: '#/components/responses/FeatureDisabled'
         '429':
           $ref: '#/components/responses/RateLimited'
         '503':
@@ -2016,3 +2059,106 @@ components:
         capturedAt:
           type: string
           format: date-time
+    FavoritesDiscoverSeed:
+      type: object
+      required: [title, url]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          minLength: 1
+          maxLength: 120
+        summary:
+          type: string
+          maxLength: 300
+        url:
+          type: string
+          maxLength: 2000
+          description: 知乎 https 链接；本地「主题」收藏没有链接时为空串
+        favlistTitle:
+          type: string
+          maxLength: 40
+        deltaComments:
+          type: integer
+          minimum: 0
+          maximum: 1000000
+    FavoritesDiscoverRequest:
+      type: object
+      required: [seeds, mode]
+      additionalProperties: false
+      properties:
+        seeds:
+          type: array
+          minItems: 1
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/FavoritesDiscoverSeed'
+        focusKeywords:
+          type: array
+          maxItems: 5
+          items:
+            type: string
+            minLength: 1
+            maxLength: 20
+        excludeUrls:
+          type: array
+          maxItems: 50
+          items:
+            type: string
+            maxLength: 2000
+        mode:
+          type: string
+          enum: [proactive, chat-recall]
+    FavoritesDiscoverItem:
+      type: object
+      required: [title, url, authorName, voteUpCount, excerpt, capturedAt]
+      additionalProperties: false
+      properties:
+        title:
+          type: string
+          maxLength: 80
+        url:
+          type: string
+          format: uri
+        authorName:
+          type: [string, 'null']
+        voteUpCount:
+          type: [integer, 'null']
+          minimum: 0
+        excerpt:
+          type: [string, 'null']
+          maxLength: 120
+          description: 搜索摘录（不是全文）
+        capturedAt:
+          type: string
+          format: date-time
+          description: 这批搜索结果真实的抓取时间（命中缓存时是缓存时间）
+    FavoritesDiscoverData:
+      type: object
+      required: [opener, reason, suggestedPrompt, items, queries, generatedBy]
+      additionalProperties: false
+      properties:
+        opener:
+          type: string
+          maxLength: 60
+          description: 桌宠气泡开场白（朋友口吻，≤46 字为宜）
+        reason:
+          type: string
+          maxLength: 80
+        suggestedPrompt:
+          type: string
+          maxLength: 200
+          description: 点进随手问时预填的首句（客户端预填，不自动发送）
+        items:
+          type: array
+          maxItems: 3
+          items:
+            $ref: '#/components/schemas/FavoritesDiscoverItem'
+        queries:
+          type: array
+          maxItems: 2
+          items:
+            type: string
+        generatedBy:
+          type: string
+          enum: [model, template]

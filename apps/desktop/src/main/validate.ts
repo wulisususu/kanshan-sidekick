@@ -6,6 +6,7 @@ import type { MemoryDraft } from '../shared/memory';
 import type { PanelRoute } from '../shared/pet/animation';
 import { TEXT_LIMIT } from '../shared/text/limit';
 import { isZhihuUrl } from '../shared/zhihu/url';
+import { DEFAULT_COMPANION, FOCUS_KEYWORDS_MAX, IDLE_CHOICES, WATCHED_FAVLISTS_MAX, type CompanionPrefs, type DiscoverMode, type DiscoverSeed, type LocalFavDraft, type NudgeFeedback } from '../shared/companion/types';
 
 const isStr = (v: unknown, max = 4000): v is string => typeof v === 'string' && v.length <= max;
 const ROUTES: PanelRoute[] = ['quick-ask', 'decision', 'daily-brief', 'playground', 'high-vote', 'memory', 'settings', 'favorites'];
@@ -72,6 +73,7 @@ export function panelOpen(v: unknown): PanelOpenRequest | null {
   if (r.conversationId && isStr(r.conversationId, 200)) out.conversationId = r.conversationId;
   if (r.taskId && isTaskId(r.taskId)) out.taskId = r.taskId;
   if (r.memoryId && isStr(r.memoryId, 80)) out.memoryId = r.memoryId;
+  if (isNudgeId(r.nudgeId)) out.nudgeId = r.nudgeId;
   if (r.handoff && isStr(r.handoff.question, 500) && (r.handoff.sourceContext === 'hot-topic' || r.handoff.sourceContext === 'high-vote')) {
     out.handoff = {
       question: r.handoff.question,
@@ -101,7 +103,7 @@ export function memoryDraft(v: unknown): MemoryDraft | null {
 
 const PREF_KEYS = new Set([
   'alwaysOnTop', 'launchAtLogin', 'animation', 'theme', 'outfit', 'wander', 'reminderBubbles', 'quickAskShortcut', 'selectionShortcutEnabled',
-  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'penaltyBest', 'hoopBest', 'hoopOneBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder', 'islandLamps',
+  'selectionShortcut', 'demoMode', 'useRealService', 'topics', 'panelSize', 'playedQuestionIds', 'highVoteBest', 'highVoteLeans', 'juggleBest', 'penaltyBest', 'hoopBest', 'hoopOneBest', 'laterCards', 'briefSeenAt', 'onboardedAt', 'briefOrder', 'islandLamps', 'companion',
 ]);
 
 export function prefsPatch(v: unknown): PrefsPatch | null {
@@ -123,6 +125,7 @@ export function prefsPatch(v: unknown): PrefsPatch | null {
   if (p.hoopOneBest !== undefined && (!Number.isInteger(p.hoopOneBest) || p.hoopOneBest < 0 || p.hoopOneBest > 1_000_000)) return null;
   if (p.onboardedAt !== undefined && p.onboardedAt !== null && !isStr(p.onboardedAt, 40)) return null;
   if (p.islandLamps !== undefined && !isLampList(p.islandLamps)) return null;
+  if (p.companion !== undefined && !isCompanionPrefs(p.companion)) return null;
   if (p.topics !== undefined && p.topics && Array.isArray(p.topics.followed) && (p.topics.followed.length > 20 || p.topics.followed.some((x: unknown) => typeof x !== 'string' || x.length > 40))) return null;
   if (p.highVoteLeans !== undefined) {
     const m = p.highVoteLeans as unknown;
@@ -163,3 +166,93 @@ export function isBindOpenUrl(v: unknown): v is string {
 export const isAttemptId = (v: unknown): v is string => isStr(v, 80) && /^zat_[A-Za-z0-9_-]{8,64}$/.test(v);
 export const isFavlistId = (v: unknown): v is string => isStr(v, 20) && /^[0-9]{1,20}$/.test(v);
 export const isOffset = (v: unknown): v is string | null => v === null || (isStr(v, 19) && /^[0-9]{1,19}$/.test(v));
+
+// ---------- 主动式收藏陪伴 ----------
+
+const isHour = (v: unknown): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= 23;
+const keyword = (v: unknown): v is string => typeof v === 'string' && v.trim().length > 0 && Array.from(v).length <= 12;
+
+/** 设置页写入的陪伴偏好：整份校验，任何一项不合格就拒绝。 */
+export function isCompanionPrefs(v: unknown): v is CompanionPrefs {
+  const c = v as CompanionPrefs;
+  if (!c || typeof c !== 'object') return false;
+  const keys = Object.keys(c);
+  if (keys.length !== Object.keys(DEFAULT_COMPANION).length || keys.some((k) => !(k in DEFAULT_COMPANION))) return false;
+  return (
+    typeof c.enabled === 'boolean' &&
+    [0, 1, 2, 3].includes(c.dailyLimit) &&
+    isHour(c.quietStartHour) &&
+    isHour(c.quietEndHour) &&
+    (IDLE_CHOICES as readonly number[]).includes(c.idleMinutes) &&
+    typeof c.monitorUpdates === 'boolean' &&
+    typeof c.recommendSimilar === 'boolean' &&
+    Array.isArray(c.watchedFavlistIds) &&
+    c.watchedFavlistIds.length <= WATCHED_FAVLISTS_MAX &&
+    c.watchedFavlistIds.every((id) => isFavlistId(id)) &&
+    Array.isArray(c.focusKeywords) &&
+    c.focusKeywords.length <= FOCUS_KEYWORDS_MAX &&
+    c.focusKeywords.every(keyword)
+  );
+}
+
+/** 读回偏好文件时的宽松修复：坏字段回到默认值，不因为一项坏数据丢掉整份设置。 */
+export function sanitizeCompanion(v: unknown): CompanionPrefs {
+  const c = (v && typeof v === 'object' ? v : {}) as Partial<CompanionPrefs>;
+  const d = DEFAULT_COMPANION;
+  return {
+    enabled: typeof c.enabled === 'boolean' ? c.enabled : d.enabled,
+    dailyLimit: [0, 1, 2, 3].includes(c.dailyLimit as number) ? (c.dailyLimit as CompanionPrefs['dailyLimit']) : d.dailyLimit,
+    quietStartHour: isHour(c.quietStartHour) ? c.quietStartHour : d.quietStartHour,
+    quietEndHour: isHour(c.quietEndHour) ? c.quietEndHour : d.quietEndHour,
+    idleMinutes: (IDLE_CHOICES as readonly number[]).includes(c.idleMinutes as number) ? (c.idleMinutes as CompanionPrefs['idleMinutes']) : d.idleMinutes,
+    monitorUpdates: typeof c.monitorUpdates === 'boolean' ? c.monitorUpdates : d.monitorUpdates,
+    recommendSimilar: typeof c.recommendSimilar === 'boolean' ? c.recommendSimilar : d.recommendSimilar,
+    watchedFavlistIds: Array.isArray(c.watchedFavlistIds) ? c.watchedFavlistIds.filter((id) => isFavlistId(id)).slice(0, WATCHED_FAVLISTS_MAX) : [],
+    focusKeywords: Array.isArray(c.focusKeywords) ? c.focusKeywords.filter(keyword).slice(0, FOCUS_KEYWORDS_MAX) : [],
+  };
+}
+
+export const isNudgeId = (v: unknown): v is string => isStr(v, 60) && /^nudge_[A-Za-z0-9]{6,40}$/.test(v);
+export const isFeedback = (v: unknown): v is NudgeFeedback => v === 'chat' || v === 'later' || v === 'open' || v === 'expired';
+export const isDiscoverMode = (v: unknown): v is DiscoverMode => v === 'proactive' || v === 'chat-recall';
+
+const optCount = (v: unknown): number | null | undefined => (v === undefined || v === null ? null : Number.isInteger(v) && (v as number) >= 0 && (v as number) < 1e12 ? (v as number) : undefined);
+
+/** 收进看山本地收藏：url 可空（主题收藏），有就必须是知乎 https 链接。 */
+export function localFavDraft(v: unknown): LocalFavDraft | null {
+  const d = v as LocalFavDraft;
+  if (!d || typeof d !== 'object' || !isStr(d.title, 400) || !d.title.trim()) return null;
+  if (!isStr(d.url, 2000) || (d.url !== '' && !isZhihuUrl(d.url))) return null;
+  const like = optCount(d.likeCount);
+  const comment = optCount(d.commentCount);
+  if (like === undefined || comment === undefined) return null;
+  if (d.summary != null && !isStr(d.summary, 2000)) return null;
+  if (d.authorName != null && !isStr(d.authorName, 200)) return null;
+  if (d.note !== undefined && !isStr(d.note, 400)) return null;
+  if (d.tags !== undefined && (!Array.isArray(d.tags) || d.tags.length > 8 || !d.tags.every((t) => isStr(t, 40)))) return null;
+  const types = ['answer', 'article', 'zvideo', 'pin', 'question', 'unknown'];
+  return {
+    title: d.title,
+    url: d.url,
+    summary: d.summary ?? null,
+    authorName: d.authorName ?? null,
+    likeCount: like,
+    commentCount: comment,
+    ...(d.contentType && types.includes(d.contentType) ? { contentType: d.contentType } : {}),
+    ...(d.note ? { note: d.note } : {}),
+    ...(d.tags ? { tags: d.tags } : {}),
+  };
+}
+
+/** 相似发现的种子：1–3 条，只有标题 / 摘要 / 链接。 */
+export function discoverSeeds(v: unknown): DiscoverSeed[] | null {
+  if (!Array.isArray(v) || v.length < 1 || v.length > 3) return null;
+  const out: DiscoverSeed[] = [];
+  for (const s of v as DiscoverSeed[]) {
+    if (!s || !isStr(s.title, 400) || !s.title.trim() || !isStr(s.url, 2000) || (s.url !== '' && !isZhihuUrl(s.url))) return null;
+    if (s.summary !== undefined && !isStr(s.summary, 2000)) return null;
+    if (s.favlistTitle !== undefined && !isStr(s.favlistTitle, 200)) return null;
+    out.push({ title: s.title, url: s.url, ...(s.summary ? { summary: s.summary } : {}), ...(s.favlistTitle ? { favlistTitle: s.favlistTitle } : {}) });
+  }
+  return out;
+}

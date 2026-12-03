@@ -79,6 +79,7 @@ async function startFixtureServer(scenario: string) {
       case '/zhihu/account/confirm': return send(res, await fixture.zhihuConfirm(body.attemptId, body.accept));
       case '/zhihu/favlists': return send(res, await fixture.zhihuFavlists());
       case '/zhihu/collections/recent': return send(res, await fixture.zhihuRecent());
+      case '/favorites/discover': return send(res, await fixture.favoritesDiscover(body));
     }
     if (group === 'tasks') {
       if (action === 'cancel') return send(res, await fixture.cancel(id));

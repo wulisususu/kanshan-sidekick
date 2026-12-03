@@ -11,7 +11,7 @@ export interface PageIntent extends Omit<PanelOpenRequest, 'route'> {
   /** 从报告页「继续追问」带入：输入区上方显示「接续自 ·《…》」小条，发送时把问题接在这个话题后面（可点 × 清除）。 */
   askContext?: { title: string };
   /** 打开设置时直接进入的子页面。 */
-  section?: 'account';
+  section?: 'account' | 'companion';
 }
 
 export interface PageProps {

@@ -102,6 +102,10 @@ export interface Bubble {
   actions?: BubbleAction[];
   /** 回访气泡对应的记忆 */
   memoryId?: string;
+  /** 主动陪伴气泡对应的推荐 */
+  nudgeId?: string;
+  /** 同级气泡里的先后（默认 0）：主动陪伴为 -1，同为信息级时让位于记忆回访、请帖、任务完成等。 */
+  rank?: number;
   /** 点击后打开的面板页面；警告气泡点击关闭。 */
   target?: PanelRoute;
   createdAt: number;
@@ -111,14 +115,18 @@ export interface Bubble {
 
 const BUBBLE_RANK: Record<BubbleKind, number> = { warn: 3, progress: 2, info: 1 };
 
-/** 同一时间只显示一个：服务警告 / 任务失败 > 任务进度 > 信息提示；同级取最新。 */
+/** 同一时间只显示一个：服务警告 / 任务失败 > 任务进度 > 信息提示；同级先比 rank（主动陪伴最低），再取最新。 */
 export function pickBubble(candidates: Bubble[], now: number): Bubble | null {
   let best: Bubble | null = null;
   for (const b of candidates) {
     if (b.expiresAt !== null && b.expiresAt <= now) continue;
-    if (!best || BUBBLE_RANK[b.kind] > BUBBLE_RANK[best.kind] || (BUBBLE_RANK[b.kind] === BUBBLE_RANK[best.kind] && b.createdAt > best.createdAt)) {
+    if (!best) {
       best = b;
+      continue;
     }
+    const kind = BUBBLE_RANK[b.kind] - BUBBLE_RANK[best.kind];
+    const rank = (b.rank ?? 0) - (best.rank ?? 0);
+    if (kind > 0 || (kind === 0 && (rank > 0 || (rank === 0 && b.createdAt > best.createdAt)))) best = b;
   }
   return best;
 }

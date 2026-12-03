@@ -11,6 +11,8 @@ import type {
   DecisionDepth,
   DecisionPlan,
   DecisionRequest,
+  FavoritesDiscoverData,
+  FavoritesDiscoverRequest,
   GamePack,
   PlanRequest,
   SessionData,
@@ -177,6 +179,34 @@ export class MockApiClient implements ApiClient {
     if (g) return g;
     const items = [...(zhihuFavorites.items as ZhihuFavItem[])].sort((a, b) => Date.parse(b.favTime ?? '') - Date.parse(a.favTime ?? ''));
     return this.ok({ items, isEnd: true, nextOffset: null, total: null, capturedAt: iso(this.now()) });
+  }
+
+  /** 收藏相似发现（V1.4）：按种子标题给 3 篇示意延伸回答，排除已收藏链接；scenario=discover-404 模拟旧版服务。 */
+  async favoritesDiscover(req: FavoritesDiscoverRequest): Promise<ApiResult<FavoritesDiscoverData>> {
+    await this.latency(200);
+    if (this.opts.scenario() === 'discover-404') return this.fail(404, { code: 'VALIDATION_ERROR', message: '接口不存在', retryable: false });
+    const seed = req.seeds[0];
+    const topic = seed.title.replace(/^［示意］/, '').slice(0, 14);
+    const exclude = new Set(req.excludeUrls ?? []);
+    const items = [0, 1, 2, 3]
+      .map((i) => ({
+        title: `［示意］${topic}：延伸回答 ${i + 1}`,
+        url: `https://www.zhihu.com/question/${80000000 + i}/answer/${81000000 + i}`,
+        authorName: `示意答主 ${i + 1}`,
+        voteUpCount: 300 - i * 50,
+        excerpt: `和《${topic}》互补的一个角度：先列清单，再按自己的节奏挑重点……`,
+        capturedAt: iso(this.now()),
+      }))
+      .filter((i) => !exclude.has(i.url))
+      .slice(0, 3);
+    return this.ok({
+      opener: `翻到你之前存的《${topic}》，知乎上又冒出几篇相关回答，歇会儿一起看看？`,
+      reason: `按《${topic}》的主题在知乎搜了搜，挑了 ${items.length} 篇可以对照着看的回答。`,
+      suggestedPrompt: `聊聊我收藏的《${topic}》，结合这几篇新找到的知乎回答，帮我补充些实用建议。`,
+      items,
+      queries: [topic],
+      generatedBy: 'template',
+    });
   }
 
   async usage(): Promise<ApiResult<UsageData>> {

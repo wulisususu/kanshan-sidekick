@@ -418,6 +418,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/favorites/discover": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * 基于 1–3 条收藏摘要，在知乎找 2–3 篇相似 / 互补的真实回答，并给一句桌宠开场白
+         * @description 只读、低频：客户端只发收藏的标题、摘要、链接（不传任何知乎凭证或个人 Access Secret）。
+         *     服务端提炼 1–2 条检索词，走带 6 小时缓存的知乎搜索，排除 excludeUrls 后保留 2–3 条带作者 / 赞同数 / 摘录 / 原文链接的结果；
+         *     通用模型可用时用一次超短调用（≤260 tokens，6 秒超时）写开场白、理由和建议首句，否则用规则模板，永不因模型失败整条报错。
+         *     独立轻额度：每个计数主体每天 discoverDevice 次（默认 20），不占随手问 / 帮我拿主意的额度。
+         */
+        post: operations["discoverFromFavorites"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -987,6 +1010,46 @@ export interface components {
             total: number | null;
             /** Format: date-time */
             capturedAt: string;
+        };
+        FavoritesDiscoverSeed: {
+            title: string;
+            summary?: string;
+            /** @description 知乎 https 链接；本地「主题」收藏没有链接时为空串 */
+            url: string;
+            favlistTitle?: string;
+            deltaComments?: number;
+        };
+        FavoritesDiscoverRequest: {
+            seeds: components["schemas"]["FavoritesDiscoverSeed"][];
+            focusKeywords?: string[];
+            excludeUrls?: string[];
+            /** @enum {string} */
+            mode: "proactive" | "chat-recall";
+        };
+        FavoritesDiscoverItem: {
+            title: string;
+            /** Format: uri */
+            url: string;
+            authorName: string | null;
+            voteUpCount: number | null;
+            /** @description 搜索摘录（不是全文） */
+            excerpt: string | null;
+            /**
+             * Format: date-time
+             * @description 这批搜索结果真实的抓取时间（命中缓存时是缓存时间）
+             */
+            capturedAt: string;
+        };
+        FavoritesDiscoverData: {
+            /** @description 桌宠气泡开场白（朋友口吻，≤46 字为宜） */
+            opener: string;
+            reason: string;
+            /** @description 点进随手问时预填的首句（客户端预填，不自动发送） */
+            suggestedPrompt: string;
+            items: components["schemas"]["FavoritesDiscoverItem"][];
+            queries: string[];
+            /** @enum {string} */
+            generatedBy: "model" | "template";
         };
     };
     responses: {
@@ -1801,6 +1864,41 @@ export interface operations {
             401: components["responses"]["AuthRequired"];
             403: components["responses"]["FeatureDisabled"];
             409: components["responses"]["ZhihuNotBound"];
+            429: components["responses"]["RateLimited"];
+            503: components["responses"]["UpstreamUnavailable"];
+        };
+    };
+    discoverFromFavorites: {
+        parameters: {
+            query?: never;
+            header?: {
+                /** @description 客户端生成的请求追踪 ID；服务端未提供时自行生成。 */
+                "X-Request-Id"?: components["parameters"]["XRequestId"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["FavoritesDiscoverRequest"];
+            };
+        };
+        responses: {
+            /** @description 发现结果（items 可能为空：知乎没有搜到可用的新内容） */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        data: components["schemas"]["FavoritesDiscoverData"];
+                        meta: components["schemas"]["SuccessMeta"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["AuthRequired"];
+            403: components["responses"]["FeatureDisabled"];
             429: components["responses"]["RateLimited"];
             503: components["responses"]["UpstreamUnavailable"];
         };

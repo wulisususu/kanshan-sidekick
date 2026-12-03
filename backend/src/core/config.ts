@@ -44,6 +44,8 @@ export interface QuotaLimits {
   decisionDevice: number;
   /** 同一出口 IP 每天能创建的 AI 任务总数（防止换 deviceId 绕过单设备额度；按 NAT / 场馆网络留足余量）。 */
   aiTasksPerIp: number;
+  /** V1.4 主动式收藏陪伴：每个计数主体每天能做几次相似发现（独立轻额度，不占随手问 / 拿主意）。 */
+  discoverDevice: number;
 }
 
 export interface AppConfig {
@@ -343,6 +345,7 @@ export function loadConfig(env: Env = process.env): AppConfig {
         planDevice: int(env, 'QUOTA_PLAN_PER_DEVICE', 30),
         decisionDevice: int(env, 'QUOTA_DECISION_PER_DEVICE', 12),
         aiTasksPerIp: int(env, 'QUOTA_AI_TASKS_PER_IP', 600),
+        discoverDevice: int(env, 'QUOTA_DISCOVER_PER_DEVICE', 20),
       },
     },
     zhihu: {
@@ -427,7 +430,7 @@ export function describeConfig(c: AppConfig): Record<string, unknown> {
     deepseek: c.deepseek.apiKey ? 'configured' : 'missing',
     zhihuOAuth: oauthReady(c) ? 'ready' : c.zhihuOAuth.enabled ? 'incomplete' : 'off',
     accessCodes: c.access.required ? `required (${c.access.codes.length})` : `open (${c.access.codes.length} optional)`,
-    perDevice: { ask: c.quota.limits.askDevice, plan: c.quota.limits.planDevice, decision: c.quota.limits.decisionDevice },
+    perDevice: { ask: c.quota.limits.askDevice, plan: c.quota.limits.planDevice, decision: c.quota.limits.decisionDevice, discover: c.quota.limits.discoverDevice },
     perIp: { aiTasksPerDay: c.quota.limits.aiTasksPerIp, tasksPerMinute: c.taskRateLimitPerMinute },
     quotaTimeZone: c.quota.timeZone,
     backgroundJobs: c.jobs.enabled,

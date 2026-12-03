@@ -14,10 +14,11 @@ import { IconChevron } from '../../design-system/icons';
 import { usePanel } from '../store';
 import type { PageProps } from '../types';
 import { ZhihuAccountPage } from './ZhihuAccount';
+import { CompanionSettings } from './CompanionSettings';
 import type { UsageData, ZhihuAccountStatus } from '../../../../shared/api/types';
 import { quotaLine } from '../../lib/format';
 
-type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'about';
+type Sub = 'home' | 'shortcuts' | 'privacy' | 'account' | 'companion' | 'about';
 
 const ZHIHU_TAG: Record<ZhihuAccountStatus | 'disabled', string> = {
   disabled: '暂未开放',
@@ -95,7 +96,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   const info = usePanel((s) => s.info);
   const service = usePanel((s) => s.service);
   const setPrefs = usePanel((s) => s.setPrefs);
-  const [sub, setSub] = useState<Sub>(intent.section === 'account' ? 'account' : 'home');
+  const [sub, setSub] = useState<Sub>(intent.section ?? 'home');
   const [error, setError] = useState<string | null>(null);
   const [zhihu, setZhihu] = useState<ZhihuAccountStatus | 'disabled' | null>(null);
   // 服务连接行：下载即直连真实服务，这里只如实显示连接状态和今日剩余额度（没有开关、没有体验码）。
@@ -105,7 +106,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   const verifySeq = useRef(0);
 
   useEffect(() => {
-    if (intent.section === 'account') setSub('account');
+    if (intent.section) setSub(intent.section);
   }, [intent.nonce, intent.section]);
 
   /** 真实领取一次会话做验证（一次性客户端，不影响当前会话）；顺带刷新今日剩余额度。 */
@@ -162,6 +163,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
   if (sub === 'shortcuts') return <Shortcuts prefs={prefs} apply={apply} error={error} onBack={back} close={close} selectionSupported={!!info?.selectionCopySupported} />;
   if (sub === 'privacy') return <Privacy prefs={prefs} apply={apply} onBack={back} close={close} toast={toast} />;
   if (sub === 'account') return <ZhihuAccountPage onBack={back} close={close} navigate={navigate} toast={toast} />;
+  if (sub === 'companion') return <CompanionSettings onBack={back} close={close} navigate={navigate} toast={toast} />;
   if (sub === 'about') {
     return (
       <PanelPage title="关于看山" onBack={back} onClose={close}>
@@ -287,6 +289,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
         [
           ['shortcuts', '快捷键'],
           ['privacy', '隐私与本地数据'],
+          ['companion', '主动陪伴与收藏提醒'],
           ['account', '知乎账号'],
           ['about', '关于看山'],
         ] as [Sub, string][]
@@ -294,6 +297,7 @@ export function Settings({ close, toast, navigate, intent }: PageProps) {
         <button key={key} type="button" className="nav-row" onClick={() => setSub(key)}>
           <span className="grow">{label}</span>
           {key === 'account' && zhihu ? <Tag tone={zhihu === 'bound' ? 'live' : undefined}>{ZHIHU_TAG[zhihu]}</Tag> : null}
+          {key === 'companion' ? <Tag tone={prefs.companion.enabled && prefs.reminderBubbles ? 'live' : undefined}>{prefs.companion.enabled && prefs.reminderBubbles ? `每天最多 ${prefs.companion.dailyLimit} 次` : '已关闭'}</Tag> : null}
           <IconChevron width={14} height={14} />
         </button>
       ))}
@@ -370,7 +374,7 @@ function Shortcuts({ prefs, apply, error, onBack, close, selectionSupported }: {
   );
 }
 
-type ClearKey = 'memory' | 'games' | 'topics' | 'later' | 'resume' | 'drafts' | 'history';
+type ClearKey = 'memory' | 'games' | 'topics' | 'later' | 'resume' | 'drafts' | 'history' | 'favorites';
 
 const CLEAR_LABELS: Record<ClearKey, string> = {
   memory: '看山记得',
@@ -379,6 +383,7 @@ const CLEAR_LABELS: Record<ClearKey, string> = {
   later: '“稍后看”的问题卡',
   drafts: '未提交的草稿',
   history: '随手问历史',
+  favorites: '看山本地收藏和收藏快照',
   resume: '重启后恢复任务用的记录',
 };
 
@@ -390,6 +395,7 @@ const EMPTY_CLEAR_SELECTION: Record<ClearKey, boolean> = {
   resume: false,
   drafts: false,
   history: false,
+  favorites: false,
 };
 
 function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: (p: Partial<Prefs>) => Promise<boolean>; onBack: () => void; close: () => void; toast: PageProps['toast'] }) {
@@ -474,6 +480,15 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
       finish('history', ok);
     }
 
+    if (sel.favorites) {
+      try {
+        await bridge.favorites.clearLocal();
+        finish('favorites', true);
+      } catch {
+        finish('favorites', false);
+      }
+    }
+
     if (failedKeys.length === 0) {
       setDrawer(false);
       setSel({ ...EMPTY_CLEAR_SELECTION });
@@ -490,13 +505,13 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
   return (
     <PanelPage title="隐私与本地数据" onBack={onBack} onClose={close}>
       <p className="set-row__title" style={{ fontWeight: 700 }}>看山不会</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>读你的屏幕、窗口标题或键盘输入；在后台读取或监听剪贴板；没有你的确认就发送任何文字。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>读你的屏幕、窗口标题或键盘输入；在后台读取或监听剪贴板；没有你的确认就发送你写下或拖给它的文字。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>只在你允许时</p>
       <p className="muted" style={{ margin: 0, fontSize: 13 }}>“用快捷键问选中的文字”默认关闭。开启后，只在你按下快捷键时读取一次选中的文字，先预览，确认后才发送；剪贴板只在仍是这次复制的内容时才恢复。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>会发送到看山服务器的</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>你确认提交的问题和追问，用来在知乎搜索并生成回答。开启「主动陪伴」时，看山挑中的那一条收藏的标题、摘要和链接（用来在知乎找相似回答，每天最多 20 次，不含任何知乎凭证或个人 Access Secret）。</p>
       <p className="set-row__title" style={{ fontWeight: 700 }}>只留在这台电脑上的</p>
-      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、未提交的草稿（加密，30 天自动过期）、随手问历史（加密，最近 20 段）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
+      <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山记得（加密）、未提交的草稿（加密，30 天自动过期）、随手问历史（加密，最近 20 段）、看山本地收藏与收藏快照（加密，最多 200 条）、个人 Access Secret（如果你填了，加密且只在本机）、游戏记录、关注主题、窗口位置和设置；连接真实服务时，还有重启后恢复任务用的会话凭证和进行中任务（加密）。</p>
       {info?.safeStorageAvailable === false && (
         <Banner tone="warn">系统安全存储不可用：看山记得不能使用，关闭应用后进行中的任务也无法在下次启动时恢复。看山不会改用明文保存这些内容。</Banner>
       )}
@@ -522,6 +537,7 @@ function Privacy({ prefs, apply, onBack, close, toast }: { prefs: Prefs; apply: 
                   ['later', `${prefs.laterCards.length} 张`],
                   ['drafts', '随手问 / 帮我拿主意 / 记忆表单没有发出去的文字（加密保存，30 天自动过期）'],
                   ['history', info?.safeStorageAvailable === false ? '系统安全存储不可用：只在本次运行保留' : '最近 20 段问答（加密保存）'],
+                  ['favorites', '收进看山的本地收藏、主动陪伴记下的收藏计数快照（加密保存）；个人 Access Secret 请在「知乎账号」里清除'],
                   ['resume', info?.safeStorageAvailable === false ? '系统安全存储不可用，本来就不会保存' : '加密保存的会话凭证和进行中任务。正在进行的任务会继续，但重启后不再恢复'],
                 ] as [ClearKey, string][]
               ).map(([k, hint]) => (

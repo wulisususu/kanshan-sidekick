@@ -8,6 +8,7 @@ import { bridge } from '../../lib/bridge';
 import { errorText, hhmm } from '../../lib/format';
 import { Banner, Button, ConfirmDialog, DataTag, PanelPage, Skeleton, StateView } from '../../design-system';
 import type { PageProps } from '../types';
+import { PersonalKeySection } from './PersonalKey';
 
 const FAILURE_TEXT: Record<ZhihuBindFailure, string> = {
   denied: '上次在知乎取消了授权，看山没有拿到任何信息。',
@@ -90,6 +91,7 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
   const page = (body: React.ReactNode) => (
     <PanelPage title="知乎账号" onBack={onBack} onClose={close} tag={tag}>
       {body}
+      <PersonalKeySection toast={toast} />
       {confirmUnbind && (
         <ConfirmDialog
           title="解除绑定？"
@@ -118,7 +120,7 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
         <StateView
           action="idle"
           title="账号绑定暂未开放"
-          text={<>绑定后可以浏览、消化你的知乎收藏。<br />服务端还没有配置知乎授权（需要赛事分配的应用凭证和登记的回调地址）。<br />不绑定也能使用全部其他功能。</>}
+          text={<>绑定后可以浏览、消化你的知乎收藏。<br />服务端还没有配置知乎授权（需要赛事分配的应用凭证和登记的回调地址）。<br />现在可以先用下面的「个人 Access Secret 直连」或看山本地收藏；不绑定也能使用全部其他功能。</>}
         />,
       );
     }

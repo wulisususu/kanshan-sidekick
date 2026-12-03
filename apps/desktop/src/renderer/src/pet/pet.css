@@ -44,3 +44,6 @@ html, body { background: transparent; overflow: hidden; user-select: none; width
 .menu__feature-text small { font-size: 11px; color: var(--ink-3); }
 .preview { position: absolute; z-index: 30; width: 300px; background: var(--paper); border-radius: 16px; box-shadow: var(--shadow-pop); padding: 14px; display: flex; flex-direction: column; gap: 10px; animation: pop var(--t-pop); }
 .preview__text { background: var(--paper-sub); border-radius: 10px; padding: 10px 12px; font-size: 13px; line-height: 21px; max-height: 88px; overflow: hidden; white-space: pre-wrap; word-break: break-all; }
+/* 底部一行并排两项（我的收藏 · 设置），菜单总高度不变 */
+.menu__row { display: flex; gap: 2px; }
+.menu__item--half { flex: 1; min-width: 0; }

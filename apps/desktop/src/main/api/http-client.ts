@@ -13,6 +13,8 @@ import type {
   DecisionDepth,
   DecisionPlan,
   DecisionRequest,
+  FavoritesDiscoverData,
+  FavoritesDiscoverRequest,
   GamePack,
   PlanRequest,
   SessionData,
@@ -176,6 +178,7 @@ export class HttpApiClient implements ApiClient {
   zhihuFavlistItems = (favlistId: string, offset: string | null) =>
     this.call<ZhihuFavItemsData>('GET', `/zhihu/favlists/${encodeURIComponent(favlistId)}/items?limit=20${offset ? `&offset=${encodeURIComponent(offset)}` : ''}`);
   zhihuRecent = () => this.call<ZhihuFavItemsData>('GET', '/zhihu/collections/recent?limit=30');
+  favoritesDiscover = (req: FavoritesDiscoverRequest) => this.call<FavoritesDiscoverData>('POST', '/favorites/discover', req);
 
   async streamEvents(taskId: string, lastEventId: string | null, signal: AbortSignal, handlers: EventStreamHandlers): Promise<StreamEnd> {
     const s = await this.ensureSession();

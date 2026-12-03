@@ -10,6 +10,7 @@ import type { KanshanMemory, MemoryDraft, MemoryResult } from './memory';
 import type { PreparedText } from './text/limit';
 import type { Rect, Size } from './geometry/panel';
 import type { HeartStoriesResult, IslandLamp } from '../../../xieyao-stage/src/heart/logic';
+import { DEFAULT_COMPANION, type CompanionNudge, type CompanionPrefs, type DiscoverMode, type DiscoverResult, type DiscoverSeed, type FavItemsResult, type FavlistsResult, type FavOverview, type LocalAddResult, type LocalFavDraft, type NudgeFeedback, type PersonalKeyStatus, type RecallCard, type TriggerResult, type UnifiedFavItem } from './companion/types';
 
 export type ApiMode = 'mock' | 'http';
 
@@ -56,6 +57,8 @@ export interface Prefs {
   islandLamps: IslandLamp[];
   /** 桌宠晚间请帖：今天已经递过（或婉拒过）的本地日期；每天最多一次。 */
   lastInviteDay: string | null;
+  /** 主动式收藏夹陪伴：每日上限、勿扰、空闲门槛、监控与推荐偏好、关注收藏夹与兴趣词。 */
+  companion: CompanionPrefs;
 }
 
 export const DEFAULT_PREFS: Prefs = {
@@ -88,6 +91,7 @@ export const DEFAULT_PREFS: Prefs = {
   stageBounds: null,
   islandLamps: [],
   lastInviteDay: null,
+  companion: DEFAULT_COMPANION,
 };
 
 export type PrefsPatch = Partial<Omit<Prefs, 'petPosition' | 'stageBounds'>>;
@@ -155,6 +159,8 @@ export interface PanelOpenRequest {
   memoryId?: string;
   /** 从看山报或高赞题带入决策台。 */
   handoff?: { question: string; sourceContext: 'hot-topic' | 'high-vote'; questionId: string | null; url: string | null };
+  /** 从桌宠主动气泡「聊聊这个」进入随手问：主进程按 id 取回这次推荐的上下文（种子收藏 + 找到的延伸回答）。 */
+  nudgeId?: string;
   /** 只由主进程填写：面板刚出现时桌宠在面板的哪一侧，页面从这一侧“长出来”。渲染进程发来的值会被校验丢弃。 */
   enterFrom?: 'left' | 'right';
 }
@@ -171,7 +177,9 @@ export type PetEvent =
   | { type: 'greet' }
   | { type: 'memory-due'; memory: KanshanMemory }
   /** 「谢邀，今晚岛上有戏，来吗？」晚间请帖（每天最多一次；设置页可手动递一张） */
-  | { type: 'invite' };
+  | { type: 'invite' }
+  /** 主动式收藏陪伴：闲时基于收藏冒出的一句朋友口吻气泡（信息级，不压过警告 / 进度 / 记忆回访 / 请帖）。 */
+  | { type: 'companion-nudge'; nudge: CompanionNudge };
 
 /**
  * 桌宠窗口坐标系里的光标位置。inside=false 表示光标离开了桌宠窗口。
@@ -309,6 +317,38 @@ export interface DesktopBridge {
   heart: {
     stories(mood: string, note: string): Promise<HeartStoriesResult>;
   };
+  /** 三轨合一收藏：知乎 OAuth / 个人 Access Secret 本机直连 / 看山本地收藏。个人密钥只进不出。 */
+  favorites: {
+    overview(): Promise<FavOverview>;
+    /** 远程近期收藏 + 本地收藏（合并去重）。 */
+    recent(): Promise<FavItemsResult>;
+    favlists(): Promise<FavlistsResult>;
+    favlistItems(favlistId: string, offset: string | null): Promise<FavItemsResult>;
+    localList(): Promise<UnifiedFavItem[]>;
+    localAdd(draft: LocalFavDraft): Promise<LocalAddResult>;
+    /** 按 localId 或规范化链接取消本地收藏。 */
+    localRemove(idOrUrl: string): Promise<boolean>;
+    /** 本地收藏的去重键（规范化链接 / topic:标题），用于各处「收藏 / 已收藏」状态。 */
+    savedKeys(): Promise<string[]>;
+    /** 把「稍后看」里的知乎链接迁进本地收藏，返回新增条数。 */
+    importLater(): Promise<number>;
+    onChanged(cb: () => void): () => void;
+    /** 清除看山本地收藏和收藏快照（隐私页）。 */
+    clearLocal(): Promise<void>;
+    personalKeyStatus(): Promise<PersonalKeyStatus>;
+    /** 先做一次最小只读验证，通过才加密保存。密钥原文之后不会再回到渲染进程。 */
+    savePersonalKey(secret: string): Promise<{ ok: boolean; status: PersonalKeyStatus; message?: string }>;
+    clearPersonalKey(): Promise<PersonalKeyStatus>;
+  };
+  /** 主动陪伴：回忆卡、相似发现、主动冒泡上下文与反馈。 */
+  companion: {
+    recall(offset: number): Promise<RecallCard[]>;
+    discover(seeds: DiscoverSeed[], mode: DiscoverMode): Promise<DiscoverResult>;
+    nudge(id: string): Promise<CompanionNudge | null>;
+    feedback(id: string, action: NudgeFeedback): Promise<void>;
+    /** 跳过时间窗与空闲门控，立刻走一遍真实链路（设置页体验 / 演示）。 */
+    triggerNow(): Promise<TriggerResult>;
+  };
   memory: {
     list(): Promise<MemoryResult<KanshanMemory[]>>;
     create(draft: MemoryDraft): Promise<MemoryResult<KanshanMemory>>;
@@ -395,4 +435,23 @@ export const IPC = {
   memoryUpdate: 'memory:update',
   memoryRemove: 'memory:remove',
   memoryClear: 'memory:clear',
+  favOverview: 'fav:overview',
+  favRecent: 'fav:recent',
+  favFavlists: 'fav:favlists',
+  favFavlistItems: 'fav:favlist-items',
+  favLocalList: 'fav:local-list',
+  favLocalAdd: 'fav:local-add',
+  favLocalRemove: 'fav:local-remove',
+  favSavedKeys: 'fav:saved-keys',
+  favImportLater: 'fav:import-later',
+  favChanged: 'fav:changed',
+  favClearLocal: 'fav:clear-local',
+  favKeyStatus: 'fav:key-status',
+  favKeySave: 'fav:key-save',
+  favKeyClear: 'fav:key-clear',
+  companionRecall: 'companion:recall',
+  companionDiscover: 'companion:discover',
+  companionNudge: 'companion:nudge',
+  companionFeedback: 'companion:feedback',
+  companionTrigger: 'companion:trigger',
 } as const;

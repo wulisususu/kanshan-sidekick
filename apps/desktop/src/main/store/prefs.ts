@@ -2,6 +2,7 @@ import { join } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { DEFAULT_PREFS, type Prefs, type PrefsPatch } from '../../shared/ipc';
 import { readJson, writeJson } from './json-file';
+import { sanitizeCompanion } from '../validate';
 
 /** 本地偏好（非敏感）。看山记得等敏感数据走 memory.ts 的加密存储。 */
 export class PrefsStore {
@@ -13,7 +14,7 @@ export class PrefsStore {
     this.file = join(userData, 'prefs.json');
     const saved = readJson<Partial<Prefs>>(this.file, {});
     const laterCards = Array.isArray(saved.laterCards) ? saved.laterCards.filter((card) => typeof card?.title === 'string' && !/^［示意］/.test(card.title)) : DEFAULT_PREFS.laterCards;
-    this.prefs = { ...DEFAULT_PREFS, ...saved, laterCards, topics: { ...DEFAULT_PREFS.topics, ...(saved.topics ?? {}) } };
+    this.prefs = { ...DEFAULT_PREFS, ...saved, laterCards, topics: { ...DEFAULT_PREFS.topics, ...(saved.topics ?? {}) }, companion: sanitizeCompanion(saved.companion) };
   }
 
   get(): Prefs {

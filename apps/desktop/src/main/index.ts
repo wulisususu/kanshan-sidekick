@@ -16,6 +16,7 @@ import { heartStories } from './heart';
 import type { TaskView } from '../shared/task/model';
 import { completeOutfits, handleAssetProtocol, registerAssetScheme, resolveAssetSets } from './assets';
 import { ACCESS_CODE_RE, AccessCodeStore } from './store/access-code-store';
+import { PERSONAL_KEY_RE } from './favorites/personal-key-store';
 import { effectiveOutfit, type Outfit } from '../shared/pet/outfit';
 import { HttpApiClient } from './api/http-client';
 import { ServiceMonitor } from './api/service-monitor';
@@ -28,6 +29,13 @@ import { QaHistoryStore } from './store/qa-history';
 import { loadDeviceId, PrefsStore } from './store/prefs';
 import * as v from './validate';
 import { WindowManager } from './windows';
+import { favKey } from '../shared/companion/favorites';
+import { PersonalZhihuDirectClient } from './favorites/direct-client';
+import { LocalFavoritesStore } from './favorites/local-store';
+import { PersonalZhihuKeyStore } from './favorites/personal-key-store';
+import { FavoritesService } from './favorites/service';
+import { CompanionEngine } from './companion/engine';
+import { DiscoverService } from './companion/discover';
 
 registerAssetScheme();
 
@@ -63,6 +71,11 @@ let tray: Tray | null = null;
 let httpClient: HttpApiClient;
 let availableOutfits: Outfit[] = [];
 let accessStore: AccessCodeStore | null = null;
+/** 主动式收藏陪伴：三轨收藏、相似发现、闲时主动冒泡（本地零模型推理）。 */
+let localFavs: LocalFavoritesStore;
+let favorites: FavoritesService;
+let discovery: DiscoverService;
+let companion: CompanionEngine;
 const ENV_ACCESS_CODE = process.env.KANSHAN_ACCESS_CODE?.trim() || null;
 let accessCode: string | null = null;
 let accessSource: AppInfo['accessCode'] = 'none';
@@ -239,7 +252,21 @@ function sendInvite(force = false): void {
   windows.sendPet({ type: 'invite' });
 }
 
+/** 主动陪伴的环境门控：只在到点后才读一次（空闲秒数、界面与任务状态）。 */
+function companionEnv() {
+  const stage = windows.stage;
+  const stageActive = !!stage && !stage.isDestroyed() && stage.isVisible() && !stage.isMinimized();
+  return {
+    busyUi: windows.isPanelOpen() || !windows.isIdle() || stageActive,
+    taskRunning: runtime.list().some((t) => !isTerminal(t.status)),
+    serviceDown: service.current === 'offline' || service.current === 'unavailable',
+    idleSec: powerMonitor.getSystemIdleTime(),
+  };
+}
+
 function pollPresence(): void {
+  // 复用这条 30 秒心跳：陪伴引擎内部每 60 秒才比较一次内存里的 nextTriggerAt，没到点零 I/O
+  companion?.tick();
   const idle = powerMonitor.getSystemIdleTime();
   if (idle >= 30 * 60) wasAway = true;
   else if (wasAway && idle < 5) {
@@ -302,10 +329,17 @@ function registerIpc(): void {
     const opened = await windows.openExternal(r.data.openUrl);
     return { ...r, data: { ...r.data, opened } };
   });
-  h(IPC.apiZhihuConfirm, (_e, attemptId: unknown, accept: unknown) =>
-    v.isAttemptId(attemptId) && typeof accept === 'boolean' ? client().zhihuConfirm(attemptId, accept) : bad('请求不合法'),
-  );
-  h(IPC.apiZhihuUnbind, () => client().zhihuUnbind());
+  h(IPC.apiZhihuConfirm, async (_e, attemptId: unknown, accept: unknown) => {
+    if (!v.isAttemptId(attemptId) || typeof accept !== 'boolean') return bad('请求不合法');
+    const r = await client().zhihuConfirm(attemptId, accept);
+    favorites.invalidateOauth();
+    return r;
+  });
+  h(IPC.apiZhihuUnbind, async () => {
+    const r = await client().zhihuUnbind();
+    favorites.invalidateOauth();
+    return r;
+  });
   h(IPC.apiZhihuFavlists, () => client().zhihuFavlists());
   h(IPC.apiZhihuFavlistItems, (_e, favlistId: unknown, offset: unknown) =>
     v.isFavlistId(favlistId) && v.isOffset(offset) ? client().zhihuFavlistItems(favlistId, offset) : bad('请求不合法'),
@@ -448,6 +482,55 @@ function registerIpc(): void {
   // 心事剧场：危机表达在 heartStories 里再拦一次（不调任何接口）；补充句只用于这一次请求，不写任何存储
   h(IPC.heartStories, (_e, mood: unknown, note: unknown) => heartStories(mood, note, { client: client() }));
 
+  // ---------- 三轨收藏与主动陪伴 ----------
+  // 个人 Access Secret：只进不出。渲染进程只能拿到 PersonalKeyStatus；密钥不写日志、不发给看山后端。
+  h(IPC.favOverview, () => favorites.overview());
+  h(IPC.favRecent, () => favorites.recent());
+  h(IPC.favFavlists, () => favorites.favlists());
+  h(IPC.favFavlistItems, (_e, favlistId: unknown, offset: unknown) =>
+    v.isFavlistId(favlistId) && v.isOffset(offset) ? favorites.favlistItems(favlistId, offset) : { items: [], remote: null, remoteError: { code: 'VALIDATION_ERROR', message: '请求不合法' }, capturedAt: new Date().toISOString(), isEnd: true, nextOffset: null, total: null },
+  );
+  h(IPC.favLocalList, () => localFavs.list());
+  h(IPC.favLocalAdd, (_e, raw: unknown) => {
+    const d = v.localFavDraft(raw);
+    return d ? localFavs.add(d) : { ok: false, message: '内容不合法' };
+  });
+  h(IPC.favLocalRemove, (_e, idOrUrl: unknown) => {
+    if (typeof idOrUrl !== 'string' || !idOrUrl || idOrUrl.length > 2000) return false;
+    const item = localFavs.list().find((i) => i.localId === idOrUrl || favKey(i) === idOrUrl || (i.url && favKey({ url: idOrUrl, title: '' }) === favKey(i)));
+    if (!item) return false;
+    favorites.dropLocalKey(favKey(item));
+    return localFavs.remove(item.localId!);
+  });
+  h(IPC.favSavedKeys, () => localFavs.keys());
+  h(IPC.favImportLater, () => localFavs.importLater(prefs.get().laterCards));
+  h(IPC.favClearLocal, () => {
+    localFavs.clear();
+    favorites.clearSnapshot();
+  });
+  h(IPC.favKeyStatus, () => favorites.personalStatus());
+  h(IPC.favKeySave, async (_e, secret: unknown) => {
+    const s = typeof secret === 'string' ? secret.trim() : '';
+    if (!PERSONAL_KEY_RE.test(s)) return { ok: false, status: favorites.personalStatus(), message: 'Access Secret 格式不对（16 位以上、不含空格）' };
+    return favorites.savePersonalKey(s);
+  });
+  h(IPC.favKeyClear, () => favorites.clearPersonalKey());
+  h(IPC.companionRecall, (_e, offset: unknown) => companion.recall(Number.isInteger(offset) && (offset as number) >= 0 && (offset as number) < 1000 ? (offset as number) : 0));
+  h(IPC.companionDiscover, (_e, seeds: unknown, mode: unknown) => {
+    const list = v.discoverSeeds(seeds);
+    if (!list || !v.isDiscoverMode(mode)) return { opener: '', reason: '', suggestedPrompt: '', items: [], via: 'recall' };
+    const c = prefs.get().companion;
+    return discovery.discover({ seeds: list, focusKeywords: c.focusKeywords, excludeUrls: localFavs.list().map((i) => i.url).filter(Boolean), mode });
+  });
+  h(IPC.companionNudge, (_e, id: unknown) => (v.isNudgeId(id) ? companion.nudge(id) : null));
+  h(IPC.companionFeedback, (_e, id: unknown, action: unknown) => {
+    if (!v.isNudgeId(id) || !v.isFeedback(action)) return;
+    const n = companion.feedback(id, action);
+    // 「看看原帖」由主进程打开（只开知乎官方链接），渲染进程不需要拿到链接再回传
+    if (n && action === 'open' && v.isZhihuUrl(n.seed.url)) void windows.openExternal(n.seed.url);
+  });
+  h(IPC.companionTrigger, () => companion.triggerNow());
+
   h(IPC.memoryList, () => memory.list());
   h(IPC.memoryCreate, (_e, raw: unknown) => {
     const d = v.memoryDraft(raw);
@@ -527,6 +610,16 @@ app.whenReady().then(() => {
     encrypt: (s) => safeStorage.encryptString(s),
     decrypt: (b) => safeStorage.decryptString(b),
   });
+  const sealed = {
+    available: cipherAvailable,
+    encrypt: (s: string) => safeStorage.encryptString(s),
+    decrypt: (b: Buffer) => safeStorage.decryptString(b),
+  };
+  const personalKeys = new PersonalZhihuKeyStore(userData, sealed);
+  const direct = new PersonalZhihuDirectClient({ secret: () => personalKeys.reveal(), fetch: (input, init) => net.fetch(input, init) });
+  localFavs = new LocalFavoritesStore(userData, sealed);
+  favorites = new FavoritesService({ userData, cipher: sealed, client, direct, keys: personalKeys, local: localFavs });
+  discovery = new DiscoverService({ client, direct });
   if (ENV_ACCESS_CODE && ACCESS_CODE_RE.test(ENV_ACCESS_CODE)) {
     accessCode = ENV_ACCESS_CODE;
     accessSource = 'env';
@@ -586,6 +679,20 @@ app.whenReady().then(() => {
   if (sessionState.tasks.length) runtime.restore(sessionState.tasks);
 
   prefs.onChange((p) => windows.broadcast(IPC.prefsChanged, p));
+  companion = new CompanionEngine({
+    userData,
+    prefs: () => prefs.get(),
+    favorites,
+    discover: (input) => discovery.discover(input),
+    env: companionEnv,
+    sendNudge: (nudge) => windows.sendPet({ type: 'companion-nudge', nudge }),
+  });
+  // 本地收藏变化：并入快照（回忆卡与主动陪伴能马上用到），并通知各窗口刷新「收藏 / 已收藏」状态
+  localFavs.onChange(() => {
+    favorites.absorb(localFavs.list());
+    windows.broadcast(IPC.favChanged, null);
+  });
+  favorites.absorb(localFavs.list());
   registerIpc();
   windows.createPet();
   createTray();

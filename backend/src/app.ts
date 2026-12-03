@@ -35,6 +35,7 @@ import { buildQuestionPack, highVoteRoutes, highVoteMigrations, PackStore } from
 import { quickAskMigrations, quickAskRoutes } from './features/quick-ask/index.js';
 import { decisionRoutes } from './features/decision/index.js';
 import { ZhihuAccountService, zhihuAccountMigrations, zhihuAccountRoutes } from './features/zhihu-account/index.js';
+import { favoritesCompanionRoutes } from './features/favorites-companion/index.js';
 import { PackRefreshJob } from './jobs/pack-refresh.js';
 import { QuotaCalibrationJob } from './jobs/quota-calibration.js';
 
@@ -213,6 +214,7 @@ export async function buildApp(opts: BuildOptions): Promise<FastifyInstance> {
       await api.register(quickAskRoutes);
       await api.register(decisionRoutes);
       await api.register(zhihuAccountRoutes, { service: zhihuAccount });
+      await api.register(favoritesCompanionRoutes);
     },
     { prefix: '/api/v1' },
   );

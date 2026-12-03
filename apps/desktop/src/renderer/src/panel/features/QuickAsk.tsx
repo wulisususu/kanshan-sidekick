@@ -19,6 +19,10 @@ import { IconChevron, IconClose } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
 import { TaskBanners } from './TaskBanners';
+import type { CompanionNudge } from '../../../../shared/companion/types';
+import { FavToggle } from './companion/FavToggle';
+import { NudgeBar } from './companion/NudgeBar';
+import { RecallCard } from './companion/RecallCard';
 
 const MAX_HISTORY_CONVERSATIONS = 20;
 const HISTORY_TITLE_CHARS = 40;
@@ -121,7 +125,12 @@ function Turn({ task, now, instantText, onHandoff, onRetry, retryDisabled }: { t
                     {task.sources.length} 条知乎来源{authors > 1 ? ' · 观点可能不同' : ''} · 摘录不是全文；回答正文里的链接不算可核验来源。
                   </p>
                   {task.sources.map((s) => (
-                    <SourceCardView key={s.url} s={s} onOpenUrl={openUrl} />
+                    <SourceCardView
+                      key={s.url}
+                      s={s}
+                      onOpenUrl={openUrl}
+                      extra={<FavToggle draft={{ title: s.title, url: s.url, summary: s.excerpt, authorName: s.authorName, likeCount: s.voteUpCount }} />}
+                    />
                   ))}
                 </div>
               )}
@@ -157,6 +166,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   const tasks = usePanel((s) => s.tasks);
   const now = usePanel((s) => s.now);
   const motion = usePanel((s) => s.prefs.animation);
+  const companionOn = usePanel((s) => s.prefs.companion.enabled);
   const refreshTasks = usePanel((s) => s.refreshTasks);
   const entryMode = intent.qaIntent ?? (intent.taskId ? 'resume-conversation' : intent.prefill || intent.followUp ? 'new-topic' : 'follow-up-current');
   const [marker, setMarker] = useState<QaConvMarker>(() => {
@@ -185,6 +195,28 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
   /** 从报告页「继续追问」带进来的话题：显示成输入区上方的「接续自」小条，发送时才接到问题前面。 */
   const [askCtx, setAskCtx] = useState<string | null>(intent.askContext?.title ?? null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
+  /** 从桌宠主动气泡进来：这次推荐的上下文（种子收藏 + 延伸回答），显示成输入区上方的参考条。 */
+  const [nudge, setNudge] = useState<CompanionNudge | null>(null);
+
+  // 主动气泡「聊聊这个」：取回推荐上下文，预填开场句（A3：只预填，用户点发送或改两字再发）
+  useEffect(() => {
+    if (!intent.nudgeId) {
+      setNudge(null);
+      return;
+    }
+    let alive = true;
+    void bridge.companion.nudge(intent.nudgeId).then((n) => {
+      if (!alive) return;
+      setNudge(n);
+      if (n) {
+        setInput(n.suggestedPrompt);
+        inputRef.current?.focus();
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [intent.nonce, intent.nudgeId]);
 
   // 拖放 / 划词预填：不自动发送（A3）
   useEffect(() => {
@@ -225,7 +257,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
 
   // 草稿（P1 连续性）：没有显式带入时恢复上次未发送的问题；输入防抖保存，发送成功清空输入即自动清除。
   useEffect(() => {
-    if (intent.prefill || intent.followUp) return;
+    if (intent.prefill || intent.followUp || intent.nudgeId) return;
     void loadDraft<string>('quick-ask', (v) => (typeof v === 'string' ? v : null)).then((s) => {
       if (s) setInput((cur) => (cur ? cur : s));
     });
@@ -356,6 +388,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       setNotice(null);
       // 话题已经接进这段对话了，之后的追问不用再带
       setAskCtx(null);
+      setNudge(null);
       anchor.current = r.data.taskId;
     } finally {
       sendingRef.current = false;
@@ -418,6 +451,13 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       ) : (
         <div className="row" style={{ alignItems: 'flex-end' }}>
           <div className="grow" style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+            {nudge && (
+              <NudgeBar
+                nudge={nudge}
+                onClose={() => setNudge(null)}
+                onDecide={() => navigate('decision', { prefill: { text: nudge.seed.title, originalLength: charLength(nudge.seed.title), exceedsLimit: false } })}
+              />
+            )}
             {askCtx && (
               <div className="ask-ctx">
                 <span className="ask-ctx__text" title={askCtx}>接续自 ·《{clipContextTitle(askCtx)}》</span>
@@ -461,6 +501,7 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
       onClose={close}
       tag={
         <div className="row" style={{ gap: 2 }}>
+          <Button size="sm" variant="text" onClick={() => navigate('favorites')}>收藏</Button>
           <Button size="sm" variant="text" onClick={() => setHistoryOpen(true)}>最近</Button>
           {turns.length > 0 && !active && (
             <Button size="sm" variant="text" onClick={newConversation}>新问题</Button>
@@ -477,6 +518,16 @@ export function QuickAsk({ intent, navigate, close }: PageProps) {
             <p className="t-title">想知道点什么？</p>
             <p className="muted" style={{ margin: 0, fontSize: 13 }}>看山用知乎直答快速回答，并单独找来知乎上的真实回答作为来源。</p>
           </div>
+        )}
+        {turns.length === 0 && !submitError && companionOn && !nudge && (
+          <RecallCard
+            onOpenAll={() => navigate('favorites')}
+            onChat={(prompt, title) => {
+              setInput(prompt);
+              setAskCtx(title);
+              inputRef.current?.focus();
+            }}
+          />
         )}
         {turns.map((t) => (
           <Turn

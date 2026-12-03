@@ -310,3 +310,55 @@ html, body, #root { height: 100%; background: transparent; overflow: hidden; }
 /* 高赞猜猜猜：揭晓后的答主身份对照（作答前不渲染） */
 .hv-card__who { margin: -2px 0 0; display: flex; flex-wrap: wrap; gap: 2px 10px; font-size: 12px; line-height: 18px; color: var(--ink-3); }
 .hv-card__hl { color: var(--ink-2); font-weight: 500; }
+
+/* ======== 主动式收藏陪伴（V1.4）：水彩纸墨气质，克制、轻 ======== */
+.link-btn { display: inline-flex; align-items: center; gap: 2px; padding: 0; border: 0; background: transparent; font: inherit; font-size: 12.5px; color: var(--accent); cursor: pointer; }
+.link-btn:hover { text-decoration: underline; }
+.link-btn:disabled { color: var(--ink-3); cursor: default; text-decoration: none; }
+.link-btn--strong { font-weight: 700; }
+.icon-mini { width: 22px; height: 22px; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: 11px; background: transparent; color: var(--ink-3); cursor: pointer; }
+.icon-mini:hover { background: var(--paper-sub); color: var(--ink-2); }
+.select { height: 30px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: 8px; background: var(--paper); font: inherit; font-size: 13px; color: var(--ink); }
+.input--chip { width: 120px; height: 26px; padding: 0 10px; border-radius: 13px; font-size: 12.5px; flex-shrink: 0; }
+
+/* 收藏 / 已收藏 轻按钮 */
+.fav-toggle { display: inline-flex; align-items: center; gap: 3px; height: 22px; padding: 0 8px; border: 1px solid var(--line-strong); border-radius: 11px; background: transparent; font: inherit; font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.fav-toggle:hover { border-color: var(--accent); color: var(--accent); }
+.fav-toggle--on { border-color: color-mix(in srgb, var(--accent) 45%, var(--line-strong)); background: var(--accent-soft); color: var(--accent-pressed); }
+.fav-toggle:disabled { opacity: 0.6; cursor: default; }
+
+/* 「看山翻了翻你的收藏」回忆卡 */
+.recall-card { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: linear-gradient(180deg, var(--paper-sub), var(--paper)); flex-shrink: 0; }
+.recall-card__head { display: flex; align-items: center; gap: 10px; }
+.recall-card__title { margin: 0; flex: 1; font-family: var(--serif, var(--font)); font-size: 13.5px; font-weight: 700; letter-spacing: 0.04em; color: var(--ink); }
+.recall-item { display: flex; flex-direction: column; gap: 3px; padding-top: 8px; border-top: 1px dashed var(--line); }
+.recall-item__title { margin: 0; font-size: 13.5px; font-weight: 600; line-height: 20px; color: var(--ink); }
+.recall-item__news { font-weight: 700; color: var(--accent-pressed); }
+.recall-item__acts { display: flex; gap: 14px; margin-top: 2px; }
+.recall-item__found { display: flex; flex-direction: column; gap: 6px; margin-top: 4px; }
+
+/* 延伸回答列表 */
+.disc-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.disc-item { display: flex; flex-direction: column; gap: 3px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); }
+.disc-item__title { margin: 0; font-size: 13px; font-weight: 700; line-height: 19px; color: var(--ink); }
+.disc-item__meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 10px; }
+.disc-item__acts { margin-left: auto; display: inline-flex; align-items: center; gap: 10px; }
+
+/* 主动气泡带进随手问的「看山刚想和你聊的」参考条 */
+.nudge-bar { display: flex; flex-direction: column; gap: 4px; padding: 8px 10px; border: 1px dashed color-mix(in srgb, var(--accent) 40%, var(--line-strong)); border-radius: 12px; background: var(--accent-soft); }
+.nudge-bar__head { display: flex; align-items: center; gap: 10px; }
+.nudge-bar__title { flex: 1; font-size: 12.5px; font-weight: 700; color: var(--accent-pressed); }
+.nudge-bar__seed { margin: 0; font-size: 12.5px; color: var(--ink-2); }
+.nudge-bar__items { margin: 0; padding-left: 16px; display: flex; flex-direction: column; gap: 2px; font-size: 12.5px; }
+
+/* 我的收藏 */
+.fav-add-entry { align-self: flex-start; padding: 6px 12px; border: 1px dashed var(--line-strong); border-radius: 10px; background: transparent; font: inherit; font-size: 13px; color: var(--accent); cursor: pointer; }
+.fav-add-entry:hover { background: var(--accent-soft); }
+.fav-add { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper-sub); }
+.fav-folder { display: flex; align-items: center; gap: 8px; }
+.fav-watch { display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0; font-size: 12px; color: var(--ink-2); cursor: pointer; white-space: nowrap; }
+.fav-similar { display: flex; flex-direction: column; gap: 6px; }
+
+/* 个人 Access Secret（默认折叠） */
+.pk-section { display: flex; flex-direction: column; margin-top: 16px; border-top: 1px solid var(--line); }
+.pk-body { display: flex; flex-direction: column; gap: 8px; padding: 4px 0 8px; }

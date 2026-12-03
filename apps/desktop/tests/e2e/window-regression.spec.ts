@@ -114,7 +114,7 @@ test('每个功能首页左上角都能返回快捷菜单', async () => {
       ['playground', '游乐场'],
       ['memory', '看山记得'],
       ['settings', '设置'],
-      ['favorites', '我的知乎收藏'],
+      ['favorites', '我的收藏'],
     ];
     for (const [route, title] of routes) {
       await pet.evaluate((r) => window.kanshan.pet.openPanel({ route: r }), route);

@@ -33,6 +33,19 @@ import {
 import { IconCheck, IconChevron, IconClose, IconExternal } from '../../design-system/icons';
 import { latestTask, openUrl, usePanel } from '../store';
 import type { PageProps } from '../types';
+import { FavToggle } from './companion/FavToggle';
+import type { ZhihuEvidence as EvidenceForFav } from '../../../../shared/api/types';
+
+/** 证据卡收进看山本地收藏：标题用所在问题，摘录当摘要。 */
+const evidenceDraft = (e: EvidenceForFav) => ({
+  title: e.questionTitle?.trim() || `${e.authorName?.trim() || '知友'}的回答`,
+  url: e.url,
+  summary: e.excerpt,
+  authorName: e.authorName,
+  likeCount: e.voteUpCount,
+  commentCount: e.commentCount,
+  contentType: e.sourceType === 'article' ? ('article' as const) : ('answer' as const),
+});
 import { TaskBanners } from './TaskBanners';
 
 type View = { kind: 'input' } | { kind: 'plan'; plan: DecisionPlan; angles: SearchAngle[] } | { kind: 'task'; taskId: string };
@@ -1160,7 +1173,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
             >
               <p className="t-meta">摘录不是全文；点「看原回答」去知乎看完整内容。</p>
               {view.evidence.map((e) => (
-                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} />
+                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} extra={<FavToggle draft={evidenceDraft(e)} />} />
               ))}
             </Fold>
           )}
@@ -1181,7 +1194,7 @@ function TaskView({ taskId, now, close, notice, pendingBanner, onDismissNotice, 
             </div>
             <div className="drawer__body">
               {view.evidence.filter((e) => e.evidenceId === drawer).map((e) => (
-                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} comments={2} />
+                <EvidenceCard key={e.evidenceId} e={e} onOpenUrl={openUrl} similarTo={similarOf(e.evidenceId)} comments={2} extra={<FavToggle draft={evidenceDraft(e)} />} />
               ))}
             </div>
           </div>

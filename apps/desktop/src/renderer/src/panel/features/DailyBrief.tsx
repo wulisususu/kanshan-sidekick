@@ -13,6 +13,7 @@ import { Banner, Button, DataTag, PanelPage, Skeleton, StateView, useDelayedFlag
 import { TextCover } from '../../design-system/winter';
 import { IconExternal } from '../../design-system/icons';
 import { openUrl, usePanel } from '../store';
+import { FavToggle } from './companion/FavToggle';
 import type { PageProps } from '../types';
 
 /** 列表缩略图：有配图就淡入显示；没有配图或加载失败时用文字封面，不留灰色空框。 */
@@ -174,6 +175,9 @@ export function DailyBrief({ navigate, close, toast }: PageProps) {
             <p className="t-meta">
               热榜第 {detail.rank} 条 · {hhmm(detail.fetchedAt)} 更新{detail.summary ? ' · 摘要来自热榜，不是全文' : ''}
             </p>
+            <div>
+              <FavToggle draft={{ title: detail.title.replace(/^［示意］/, ''), url: detail.url, summary: detail.summary, contentType: 'question' }} label="收进看山收藏" />
+            </div>
           </div>
         </div>
       </PanelPage>

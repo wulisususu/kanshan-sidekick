@@ -49,7 +49,7 @@ test('桌宠窗口启动，安全边界生效', async () => {
   const env = await pet.evaluate(() => ({ require: typeof (window as unknown as { require?: unknown }).require, process: typeof (window as unknown as { process?: unknown }).process, bridge: Object.keys(window.kanshan) }));
   expect(env.require).toBe('undefined');
   expect(env.process).toBe('undefined');
-  expect(env.bridge.sort()).toEqual(['api', 'app', 'drafts', 'game', 'heart', 'memory', 'panel', 'pet', 'prefs', 'qaHistory', 'service', 'stage', 'tasks']);
+  expect(env.bridge.sort()).toEqual(['api', 'app', 'companion', 'drafts', 'favorites', 'game', 'heart', 'memory', 'panel', 'pet', 'prefs', 'qaHistory', 'service', 'stage', 'tasks']);
   const prefs = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((w) => ({ ci: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.contextIsolation, ni: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.nodeIntegration, sb: (w.webContents as unknown as WithPrefs).getLastWebPreferences()?.sandbox })));
   expect(prefs.every((p) => p.ci === true && p.ni === false && p.sb === true)).toBe(true);
   await pet.screenshot({ path: join(SHOTS, '01-pet.png') });
@@ -274,7 +274,7 @@ test('知乎账号：绑定需确认 → 我的收藏 → 选一篇带去随手�
   await panel.screenshot({ path: join(SHOTS, '14-zhihu-account.png') });
 
   await panel.getByRole('button', { name: '打开我的收藏' }).click();
-  await expect(panel.getByText('我的知乎收藏')).toBeVisible();
+  await expect(panel.getByText(/知乎收藏来自：知乎授权/)).toBeVisible();
   const first = panel.locator('.list-item:has(.clamp-2)').first();
   await expect(first).toBeVisible({ timeout: 10_000 });
   await panel.screenshot({ path: join(SHOTS, '15-favorites.png') });
@@ -296,6 +296,9 @@ test('知乎账号：绑定需确认 → 我的收藏 → 选一篇带去随手�
   await panel.getByRole('button', { name: '解除绑定' }).click();
   await panel.getByRole('alertdialog').getByRole('button', { name: '解除绑定' }).click();
   await expect(panel.getByRole('button', { name: '绑定知乎账号' })).toBeVisible();
+  // 三轨收藏：解绑后不再读知乎收藏，也不整页堵死——照常看本地收藏，并温和提示可以去连接
   await pet.evaluate(() => window.kanshan.pet.openPanel({ route: 'favorites' }));
-  await expect(panel.getByText('还没有绑定知乎账号')).toBeVisible();
+  await expect(panel.getByText('当前使用本地收藏；绑定知乎或填入个人密钥后可同步知乎收藏夹。')).toBeVisible();
+  await panel.getByRole('radiogroup', { name: '收藏视图' }).getByRole('radio', { name: '收藏夹' }).click();
+  await expect(panel.getByText('连接知乎后可以看收藏夹')).toBeVisible();
 });

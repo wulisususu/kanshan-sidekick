@@ -15,5 +15,6 @@ export const IconBall = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={1
 /** 浮空小岛：「谢邀·入戏」入口。 */
 export const IconIsland = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={20} height={20} strokeWidth={1.7} {...p}><path d="M3 13c3-1.6 15-1.6 18 0-1.5 3.6-5 6-9 6s-7.5-2.4-9-6z" /><path d="M9 12.4V8l3-3 3 3v4.4" /><path d="M12 19v2" /></svg>);
 export const IconBookmark = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><path d="M6 4h12v16l-6-4-6 4z" /></svg>);
+export const IconStar = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><path d="M12 4l2.4 4.9 5.4.8-3.9 3.8.9 5.4L12 16.4l-4.8 2.5.9-5.4-3.9-3.8 5.4-.8z" /></svg>);
 export const IconGear = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={18} height={18} strokeWidth={1.8} {...p}><circle cx="12" cy="12" r="3" /><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1" /></svg>);
 export const IconImage = (p: SVGProps<SVGSVGElement>) => (<svg {...base} width={22} height={22} strokeWidth={1.6} {...p}><rect x="3" y="5" width="18" height="14" rx="2" /><path d="M3 15l5-4 4 3 3-2 6 4" /></svg>);

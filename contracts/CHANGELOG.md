@@ -1,5 +1,12 @@
 # API Contract Changelog
 
+## 2026-12-03 — V1.4 主动式收藏陪伴（相似发现）
+
+- 新增 tag `Favorites Companion`：`POST /api/v1/favorites/discover`。请求 `FavoritesDiscoverRequest`（1–3 条收藏摘要 `seeds`、≤5 个 `focusKeywords`、≤50 个 `excludeUrls`、`mode: proactive | chat-recall`），响应 `FavoritesDiscoverData`（`opener` / `reason` / `suggestedPrompt` / ≤3 条真实知乎 `items` / `queries` / `generatedBy: model | template`）。
+- 不传任何知乎凭证；搜索走既有 6 小时缓存；模型可选（超时降级为模板），失败不整条报错。
+- 新增设备级额度 `discoverDevice`（默认每天 20 次，`QUOTA_DISCOVER_PER_DEVICE`），出现在 `GET /usage` 的 `resources` 里（`scope: device`），不占 `askDevice` / `planDevice` / `decisionDevice`。
+- 向后兼容：只新增路由与可选资源。旧服务返回 404 时，桌面端退到个人 Access Secret 本机直连或老收藏回顾。
+
 ## 2026-12-03 — V1.3 决策报告跟进动作
 
 - `DecisionReport.followUp?`：`{ kind: 'clarify', questions: string[1..3], source?: 'tradeoff' | 'analysis' }` 或 `{ kind: 'search', subQuestion }`。一个报告最多一个动作；缺失表示照常展示（旧快照、旧服务）。
