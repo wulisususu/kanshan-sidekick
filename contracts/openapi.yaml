@@ -13,7 +13,7 @@ info:
     - 未知路由返回 404 + VALIDATION_ERROR（message「接口不存在」，details 为 path/not_found），不另设错误码；
       `/api/v1/` 下未携带有效会话时先返回 401 AUTH_REQUIRED。
 servers:
-  - url: https://kanshan.wulisu.icu
+  - url: https://kanshan.wulisu.top
     description: 看山后端公网入口
 tags:
   - name: Session

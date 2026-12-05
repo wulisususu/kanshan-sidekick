@@ -35,7 +35,7 @@ npm run mock:check    # 校验共享 Mock fixtures / SSE 场景
 
 | 环境变量 | 作用 |
 |---|---|
-| 不设置 | 默认 **真实服务**：直连内置的 `https://kanshan.wulisu.icu`，匿名 deviceId 自动领会话，不需要体验码；首启不弹向导 |
+| 不设置 | 默认 **真实服务**：直连内置的 `https://kanshan.wulisu.top`，匿名 deviceId 自动领会话，不需要体验码；首启不弹向导 |
 | `KANSHAN_API_BASE=https://…` | 改连其他后端（联调 / 自建服务器） |
 | `KANSHAN_ASSETS_DIR=<dir>` | 官方刘看山动作 GIF 所在目录；默认读仓库根目录未入库的 `刘看山素材/刘看山动态` |
 | `KANSHAN_AURORA_DIR=<dir>` | 极光套装动作目录；默认读仓库 `assets/aurora`（动画 WebP）。设置 › 看山的套装 可在经典 / 极光间切换，选中的套装缺素材时退回另一套 |

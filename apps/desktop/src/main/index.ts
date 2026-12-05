@@ -48,7 +48,7 @@ if (!app.requestSingleInstanceLock()) app.quit();
 
 const isDev = !app.isPackaged;
 /** 内置默认服务地址：下载打开即直连（匿名 deviceId 自动领会话，不填体验码），环境变量可覆盖。 */
-const DEFAULT_API_BASE = 'https://kanshan.wulisu.icu';
+const DEFAULT_API_BASE = 'https://kanshan.wulisu.top';
 const API_BASE = process.env.KANSHAN_API_BASE?.trim() || null;
 /** 生效服务地址（env 覆盖 > 内置默认）。 */
 const apiBase = () => API_BASE ?? DEFAULT_API_BASE;
