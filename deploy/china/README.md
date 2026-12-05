@@ -4,7 +4,7 @@
 
 | 项目 | 值 |
 |---|---|
-| 服务器 | 124.223.176.99（Ubuntu 24.04，root，`ssh zzz`） |
+| 服务器 | `<服务器公网 IP>`（Ubuntu 24.04，root，`ssh zzz`） |
 | 代码 | `/opt/kanshan-sidekick`（服务账户 `kanshan`，只读；随版本更新整体覆盖） |
 | 数据 | `/var/lib/kanshan/kanshan.db`（SQLite，重启不丢；备份见下） |
 | 密钥 | `/etc/kanshan/secrets.env`（640 root:kanshan）、`access-codes.env`、`zhihu-oauth.env` |
@@ -53,7 +53,7 @@ ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/access-code.sh remove jud
 ## HTTPS 上线（需要 DNS 先就位）
 
 ```bash
-# DNS：<域名> A 124.223.176.99（Cloudflare 必须关掉橙云 / 设为 DNS only，否则 SSE 可能被缓冲、证书走代理）
+# DNS：<域名> A <服务器公网 IP>（Cloudflare 必须关掉橙云 / 设为 DNS only，否则 SSE 可能被缓冲、证书走代理）
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-nginx.sh http <域名>'
 ssh zzz 'certbot certonly --webroot -w /var/www/html -d <域名> --non-interactive --agree-tos --keep-until-expiring'
 ssh zzz 'cd /opt/kanshan-sidekick && bash deploy/china/install-nginx.sh full <域名>'
