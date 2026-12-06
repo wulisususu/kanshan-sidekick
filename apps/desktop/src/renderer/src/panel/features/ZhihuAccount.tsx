@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { ApiResult, ZhihuAccountData, ZhihuBindFailure } from '../../../../shared/api/types';
 import { bridge } from '../../lib/bridge';
-import { errorText, hhmm } from '../../lib/format';
+import { dayTime, errorText, hhmm } from '../../lib/format';
 import { Banner, Button, ConfirmDialog, DataTag, PanelPage, Skeleton, StateView } from '../../design-system';
 import type { PageProps } from '../types';
 import { PersonalKeySection } from './PersonalKey';
@@ -95,7 +95,7 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
       {confirmUnbind && (
         <ConfirmDialog
           title="解除绑定？"
-          body={<>看山会删除保存的知乎授权，之后不再读取你的收藏。<br />知乎目前没有提供撤销授权的接口，已发放的授权最长 1 小时后自然失效。</>}
+          body={<>看山会删除保存的知乎授权，之后不再读取你的收藏。<br />知乎目前没有提供撤销授权的接口：看山这边会立即删除、不再使用；知乎那边已发放的授权要等到期才失效。</>}
           confirmLabel="解除绑定"
           danger
           onConfirm={() => void unbind()}
@@ -181,8 +181,8 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
       <>
         {accountCard}
         <p className="t-meta" style={{ lineHeight: '20px', margin: '8px 0' }}>
-          绑定于 {hhmm(d.boundAt)}
-          {d.tokenExpiresAt ? `；知乎授权 ${hhmm(d.tokenExpiresAt)} 到期，之后需要重新授权（知乎不提供自动续期）` : ''}
+          绑定于 {dayTime(d.boundAt)}
+          {d.tokenExpiresAt ? `；知乎授权 ${dayTime(d.tokenExpiresAt)} 到期，之后需要重新授权（知乎不提供自动续期）` : ''}
         </p>
         <div style={{ display: 'flex', gap: 8, margin: '12px 0' }}>
           <Button variant="primary" onClick={() => navigate('favorites')}>打开我的收藏</Button>
@@ -218,7 +218,7 @@ export function ZhihuAccountPage({ onBack, close, navigate, toast }: { onBack: (
       />
       {browserFailed && <Banner tone="warn">没能自动打开系统浏览器。请检查默认浏览器设置后重试。</Banner>}
       {scopeNote}
-      <p className="t-meta" style={{ lineHeight: '20px' }}>知乎目前没有提供撤销授权的接口：解除绑定会删除看山保存的授权，已发放的授权最长 1 小时后自然失效。</p>
+      <p className="t-meta" style={{ lineHeight: '20px' }}>知乎目前没有提供撤销授权的接口：解除绑定会立即删除看山保存的授权、不再使用；知乎那边已发放的授权要等到期才失效。</p>
     </>,
   );
 }

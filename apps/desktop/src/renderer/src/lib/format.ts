@@ -7,6 +7,24 @@ export function hhmm(iso: string | null | undefined): string {
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
+/**
+ * 可能不在今天的时间点（例如知乎授权到期）：今天 / 明天 / 昨天只写时分，其余补上日期，跨年再补年份。
+ * 只写时分会出现“绑定于 23:10；授权 23:09 到期”这种看着像已过期、其实是一个月后的歧义。
+ */
+export function dayTime(iso: string | null | undefined, now: Date = new Date()): string {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const t = hhmm(iso);
+  const day = (x: Date) => new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime();
+  const diff = Math.round((day(d) - day(now)) / 86_400_000);
+  if (diff === 0) return `今天 ${t}`;
+  if (diff === 1) return `明天 ${t}`;
+  if (diff === -1) return `昨天 ${t}`;
+  const md = `${d.getMonth() + 1}月${d.getDate()}日`;
+  return d.getFullYear() === now.getFullYear() ? `${md} ${t}` : `${d.getFullYear()}年${md} ${t}`;
+}
+
 export function dateLabel(iso: string | null | undefined): string {
   if (!iso) return '—';
   const d = new Date(iso);

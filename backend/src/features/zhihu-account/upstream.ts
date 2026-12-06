@@ -65,7 +65,9 @@ export class ZhihuOAuthClient {
       if (!token) throw new UpstreamError('zhihu', res.ok ? 'auth' : httpStatusKind(res.status), res.ok ? null : res.status, '换取知乎 token 失败');
       const raw = body ? body.expires_in : undefined;
       const n = typeof raw === 'number' ? raw : typeof raw === 'string' && /^\d{1,10}$/.test(raw) ? Number(raw) : NaN;
-      // 文档：expires_in 秒（实测 3600）。缺失时按文档值 3600 处理，并限制在 1 分钟到 30 天之间。
+      // 文档写 expires_in=3600（秒）；2026-12-06 线上实测返回值远大于此（落库时都触到了 30 天上限），
+      // 且绑定 6.7 小时后 token 仍能调用 /user——所以不是毫秒，按秒处理。
+      // 缺失时按文档值 3600 处理；限制在 1 分钟到 30 天之间（超过 30 天也只用 30 天，到时请用户重新授权）。
       const expiresInSec = Number.isFinite(n) ? Math.min(30 * 86400, Math.max(60, Math.floor(n))) : 3600;
       return { accessToken: token, expiresInSec };
     } finally {
