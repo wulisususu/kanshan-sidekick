@@ -1,7 +1,7 @@
 {
   "name": "kanshan-desktop",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "刘看山 AI 桌面伙伴 · Electron 客户端",
   "main": "out/main/index.js",
   "type": "module",

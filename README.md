@@ -135,7 +135,7 @@ flowchart LR
 
 ### 直接体验（推荐）
 
-1. 打开 [Releases](https://github.com/wulisususu/kanshan-sidekick/releases/latest)，下载 `Kanshan-win-x64-v0.1.0.zip`（约 172 MB，SHA-256 见发布说明）。
+1. 打开 [Releases](https://github.com/wulisususu/kanshan-sidekick/releases/latest)，下载最新版本里的 `Kanshan-win-x64-v*.zip`（目前是 v0.1.1，约 172 MB，SHA-256 见发布说明）。
 2. 解压整个压缩包，双击 `Kanshan.exe`。
 3. 程序未做代码签名，首次打开如出现「Windows 已保护你的电脑」，点「更多信息」→「仍要运行」。
 
