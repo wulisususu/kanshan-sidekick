@@ -136,5 +136,5 @@ ls -t /var/backups/kanshan-deploy/*.tar.gz | head -1
 
 
 - 上游密钥缺失时服务仍会启动，`/api/v1/health` 返回 `status=degraded`，随手问 / 帮我拿主意 / 看山报会按“能力未开放”返回，不会伪造数据。
-- 知乎账号绑定默认关闭（`ZHIHU_OAUTH_ENABLED=false`）：官方回调不返 `state`，本项目默认要求 `state` 一致，真实授权会因缺 `state` 被拒。开启前必须确认协议并登记回调地址。
+- 知乎账号绑定默认关闭（`ZHIHU_OAUTH_ENABLED=false`）：知乎 OAuth 会回传 `state`（2026-12-06 实测），本项目默认强制 `state` 一致。开启前需配齐 App ID / App Key / 回调地址 / token 加密密钥 / Access Secret，并在知乎登记回调地址。
 - 后端单实例（SQLite），不要同时起多个进程指向同一个库。

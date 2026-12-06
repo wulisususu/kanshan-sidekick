@@ -292,7 +292,7 @@ export interface paths {
         /**
          * 发起绑定
          * @description 生成一次性绑定尝试（10 分钟内有效）。客户端用系统浏览器打开 openUrl，由服务端设置只对回调路径有效的
-         *     HttpOnly Cookie 后跳转到知乎授权页；回调时用这个 Cookie（以及知乎回传时的 state）把授权结果关联到本次尝试。
+         *     HttpOnly Cookie 后带随机 state 跳转到知乎授权页；回调时用这个 Cookie 和知乎原样回传的 state 把授权结果关联到本次尝试。
          *     授权完成后状态为 awaiting_confirm，用户在客户端确认账号后才生效。再次发起会作废尚未完成的旧尝试。
          */
         post: operations["startZhihuBinding"];
@@ -352,7 +352,8 @@ export interface paths {
         /**
          * 知乎授权回调（登记的 redirect_uri）
          * @description 公开路由，由知乎重定向到这里。必须带有 begin 设置的 Cookie，且对应尝试未使用、未过期；
-         *     回调带 state 时必须与尝试一致。成功后在服务端交换 token、读取账号基础信息，状态变为 awaiting_confirm。
+         *     并且必须带回与本次尝试一致的 state（缺失或不一致都拒绝；仅服务端显式 ZHIHU_OAUTH_ALLOW_MISSING_STATE=true 时放宽缺失）。
+         *     成功后在服务端交换 token、读取账号基础信息，状态变为 awaiting_confirm。
          *     同一尝试只能回调一次（重放被拒绝）。返回 HTML 说明页面，不包含 token 或授权码。
          */
         get: operations["zhihuOAuthCallback"];

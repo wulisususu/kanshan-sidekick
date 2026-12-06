@@ -1,10 +1,10 @@
 /**
  * 知乎账号绑定与收藏夹路由（契约 V1.2，tags: Zhihu Account）。
  *
- * 请求关联（官方回调实测不返 state，见 docs/reference/收藏夹授权联调交接_2026-11-16.md）：
+ * 请求关联（知乎 OAuth 会回传 state，见 docs/reference/知乎OAuth协议核对_2026-11-16.md 第六节）：
  *   1. 桌面端 POST /zhihu/account/bind（带应用会话）→ 一次性浏览器入口 k；
  *   2. 系统浏览器打开 /zhihu/oauth/begin?k=…：k 作废，下发只对回调路径有效的 HttpOnly Cookie，带 state 跳转知乎；
- *   3. 知乎回调 /zhihu/oauth/callback：必须带这个 Cookie（同一浏览器），尝试未用过、未过期；带 state 时必须一致；
+ *   3. 知乎回调 /zhihu/oauth/callback：必须带这个 Cookie（同一浏览器），尝试未用过、未过期；必须带回一致的 state；
  *   4. 回调成功只进入 awaiting_confirm：桌面端显示授权得到的昵称，用户确认后才生效（防止别人把自己的账号塞进来）。
  * 未绑定 / 待确认 / 过期时收藏接口返回 409，绝不改用 Access Secret 所属账号。
  */

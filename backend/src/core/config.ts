@@ -95,7 +95,7 @@ export interface AppConfig {
     apiKey: Secret | null;
   };
   /**
-   * 知乎账号绑定（OAuth）。默认关闭：官方回调实测不返 state、没有撤销 / 刷新接口，需要显式开启。
+   * 知乎账号绑定（OAuth）。默认关闭：需要赛事分配的 App ID / App Key，且官方没有撤销 / 刷新接口，需要显式开启。
    * 开启后还要求 App ID / App Key / 已登记的 HTTPS 回调 / token 加密密钥 / Access Secret 齐全才对外开放。
    */
   zhihuOAuth: {
@@ -109,8 +109,9 @@ export interface AppConfig {
     /** 用户 OAuth token 落库加密用的 32 字节密钥（base64）。 */
     tokenKey: Secret | null;
     /**
-     * 回调不带 state 时是否接受（默认 false = 拒绝）。只有官方确认不支持 state、且负责人书面接受
-     * “回调路径 Cookie + 用户确认账号”的剩余风险后才能打开；打开时启动会给出警告。
+     * 回调不带 state 时是否接受（默认 false = 拒绝）。
+     * 2026-12-06 实测：知乎 OAuth 会原样回传 state，标准 CSRF 校验可用，保持 false。
+     * 仅在确认上游不再回传 state 时才临时改为 true。
      */
     allowMissingState: boolean;
   };

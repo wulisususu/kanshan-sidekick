@@ -297,7 +297,7 @@ async function main(): Promise<void> {
     console.log(`SKIP  E 知乎账号：${upstream ? '后端未开启 OAuth（FEATURE_DISABLED）' : '连接真实知乎时不自动授权'}`);
   } else {
     check('E 初始未绑定，符合契约', acc0.ok && acc0.data.status === 'unbound' && valid('ZhihuAccountData', acc0.data));
-    // 知乎实测不回传 state：默认必须拒绝
+    // 不带 state 的回调必须被拒绝（标准 CSRF 校验）
     await control({ oauthEchoState: false });
     const b0 = await client.zhihuBind();
     if (b0.ok && b0.data.openUrl) {

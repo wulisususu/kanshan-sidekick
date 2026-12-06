@@ -1,7 +1,7 @@
 /**
  * 知乎 OAuth 与用户数据接口（依据官方 Skill 包 0.7.5：oauth.md、hackathon-oauth.md、hackathon-user-profile-api.md、user-api.md）。
  *
- * - 授权页：GET {oauthBase}/authorize?redirect_uri&app_id&response_type=code（另带 state；知乎目前实测不回传）。
+ * - 授权页：GET {oauthBase}/authorize?redirect_uri&app_id&response_type=code（另带 state；知乎会原样回传，2026-12-06 实测）。
  * - 换 token：POST {oauthBase}/access_token（表单 app_id / app_key / grant_type / redirect_uri / code），
  *   成功看 access_token 是否存在，不把业务字段 code=20000 当错误。
  * - 基础信息：GET {oauthBase}/user，Authorization: Bearer <用户 token>。uid 可能超过 JS 安全整数，这里不读 uid。

@@ -12,11 +12,11 @@
  *       quota = 返回 30001（模拟额度耗尽 / 频率限制；真实额度不应为测试而主动耗尽）
  *       deepseekJson：决策分析的 JSON 调用。invalid = 引用不存在的证据 E99（修复后仍不合格）；balance = 402 余额不足
  *       GET /__stats 查看各接口被调用次数。
- * 知乎 OAuth（ZHIHU_OAUTH_BASE=http://127.0.0.1:18931）：/authorize 直接 302 回 redirect_uri?authorization_code=…（与官方实测一致，不回传 state）；
+ * 知乎 OAuth（ZHIHU_OAUTH_BASE=http://127.0.0.1:18931）：/authorize 直接 302 回 redirect_uri?authorization_code=…（默认不回传 state，用来验证缺 state 时被拒绝）；
  *       /access_token、/user 按官方文档格式返回；/api/v1/user/favlists、favlist_contents、collections 需要 X-OAuth-Token，
  *       不带时返回“［测试替身］开发者本人”的收藏，用来发现错误回退。
  *       控制：{"oauth":"ok|deny"}（deny = 回调带 error=access_denied）、{"oauthTokens":"ok|revoked"}（revoked = 用户数据接口返回 20001）、
- *       {"oauthEchoState":true|false}（默认 false，与知乎实测一致；true = 模拟知乎支持并回传 state）。
+ *       {"oauthEchoState":true|false}（默认 false = 模拟缺 state，走拒绝路径；true = 与知乎 2026-12-06 实测一致，原样回传 state）。
  */
 import { readFileSync } from 'node:fs';
 import { createServer } from 'node:http';

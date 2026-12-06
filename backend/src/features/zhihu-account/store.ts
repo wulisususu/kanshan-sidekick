@@ -9,7 +9,7 @@
  * 发起新尝试、解除绑定会把同一归属下未结束的尝试（含 exchanging）标为 cancelled；
  * 晚到的授权结果发现尝试已不是 exchanging 就丢弃，不会把 token 写回、也不会覆盖后来确认的账号。
  *
- * 请求关联默认要求回调带回与本次尝试一致的 state（协议级校验）；知乎实测不回传 state，
+ * 请求关联默认要求回调带回与本次尝试一致的 state（协议级校验）；知乎会原样回传 state，
  * 只有运维显式设置 ZHIHU_OAUTH_ALLOW_MISSING_STATE=true（接受风险）时才退回“Cookie + 用户确认账号”。
  *
  * 绑定记录：awaiting_confirm（回调成功，等用户在客户端确认账号）→ bound；token 到期或被知乎拒绝 → expired（删掉 token）。
